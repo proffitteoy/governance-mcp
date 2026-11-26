@@ -30,8 +30,9 @@ if (process.argv[2] === "--wait-production") {
   process.exit(0);
 }
 
-const runId = Number(process.argv[2]);
-assert.ok(Number.isSafeInteger(runId) && runId > 0, "Usage: node pilot/verify-service.mjs RUN_ID");
+const serviceMode=process.argv[2] === "--service";
+const runId = serviceMode ? undefined : Number(process.argv[2]);
+assert.ok(serviceMode || Number.isSafeInteger(runId) && runId > 0, "Usage: node pilot/verify-service.mjs --service [TARGET] | LEGACY_RUN_ID");
 let endpoint = process.env.GOVERNANCE_ENDPOINT;
 let key = process.env.GOVERNANCE_KEY;
 let actionsIdentity = false;
@@ -91,6 +92,49 @@ try {
     }
   }
   assert.equal(init.result.protocolVersion,"2025-06-18");
+  if (serviceMode) {
+    const tools=await post(mcpUrl,{jsonrpc:"2.0",id:2,method:"tools/list"});
+    for(const name of ["governance_workflow","governance_get_skill","governance_read_context"]) {
+      assert.ok(tools.result.tools.some(tool=>tool.name===name));
+    }
+    const call=async(name,args)=> {
+      const rpc=await post(mcpUrl,{jsonrpc:"2.0",id:3,method:"tools/call",params:{name,arguments:args}});
+      assert.ok(!rpc.error && !rpc.result?.isError,"MCP tool failed");
+      return rpc.result.structuredContent;
+    };
+    const results=[];
+    const targets=[process.argv[3] ?? "https://github.com/gduf-community/ai-data-competitions-ui/pull/231",policy.runner.repository];
+    for(const target of targets) {
+      const request={target,action:"start"};
+      const rest=await post(endpoint,request),mcp=await call("governance_workflow",request);
+      assert.deepEqual(rest,mcp);
+      assert.equal(rest.status,"in_progress");
+      assert.equal(rest.executor,"calling_ai");
+      const loaded=[];
+      for(const descriptor of rest.skills) {
+        const skill=await call("governance_get_skill",{name:descriptor.name,target});
+        assert.ok(skill.content.length>1000);
+        assert.equal(createHash("sha256").update(skill.content).digest("hex"),descriptor.sha256);
+        loaded.push({name:skill.name,sha256:skill.sha256});
+      }
+      const document=rest.instructions.find(file=>file.path==="README.md") ?? rest.instructions.find(file=>file.type==="file");
+      assert.ok(document,"Target instructions are unavailable");
+      const file=await call("governance_read_context",document.readWith.arguments);
+      assert.ok(typeof file.content === "string" && file.content.length>0);
+      const resumed=await call("governance_workflow",{target,action:"resume",checkpoint:rest.checkpoint});
+      assert.equal(resumed.status,"in_progress");
+      const patches=rest.target.pullRequest ? await call("governance_read_context",{target,section:"files",limit:5}) : null;
+      results.push({target:rest.target,status:rest.status,executor:rest.executor,skills:loaded,
+        instructionFile:{path:file.path,sha:file.sha},changedFiles:patches?.files.map(file=>file.path),
+        checkpointStorage:resumed.checkpointStorage,restMcpMatch:true});
+    }
+    if(actionsIdentity) {
+      assert.equal((await send(endpoint,{target:targets[0],action:"record",report:{summary:"not permitted for CI identity"}})).status,403);
+    }
+    console.log(JSON.stringify({transport:server ? "local_packaged_functions" : "deployed_functions",
+      productionRevision:init.result.deployment?.revision,service:"skills_governance",restMcpMatch:true,
+      actionsReadOnly:actionsIdentity,targets:results},null,2));
+  } else {
   const request = {action:"status",repository:policy.repository,pullRequest:policy.pullRequest,runId};
   const rest = await post(endpoint,request);
   const rpc = await post(mcpUrl,{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"governance_workflow",arguments:request}});
@@ -104,6 +148,7 @@ try {
   }
   console.log(JSON.stringify({transport:server ? "local_packaged_functions" : "deployed_functions",restMcpMatch:true,
     productionRevision:init.result.deployment?.revision,actionsReadOnly:actionsIdentity,...rest},null,2));
+  }
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));
 }

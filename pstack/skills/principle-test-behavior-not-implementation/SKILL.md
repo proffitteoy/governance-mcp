@@ -15,6 +15,6 @@ Judge each test against two imagined edits:
 
 Keep a test that catches the first edit and survives the second. Rewrite or delete the rest. Drive the code through its public interface with a concrete input, and derive the expected value from the requirement. What an external service receives is behavior. A call to an internal helper is not. Pair "this never happens" with a case where it does happen. Assert the error type that callers branch on, not the message.
 
-## Registration display acceptance
+## Apply to the requested repository or PR
 
-Read the pinned formatting entry and competition-card consumer locally. Propose the commitment that structured dates take precedence, legacy text is preserved when dates are absent, and a missing window is shown as pending. Use the named registration-window/v2 operation. Render the real card and inspect its registration-time field with all three states, then apply the same checks to a controlled legacy-first consumer. Keep source and credentials on the caller side.
+Read the target repository's AGENT.md, AGENTS.md, README and relevant docs first. For a PR, inspect the actual diff, its callers and existing tests at the supplied revision. State the observable behavior before choosing assertions. Execute checks with the caller's authorized tools and environment. Preserve a real failing example when available; distinguish assertion failures from setup or infrastructure errors. Record the target revision, commands and observed results so later changes can be checked against the same behavior. The MCP service supplies context and this method; the calling AI performs the analysis and authorized work.

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { zipSync } from "fflate";
-import { govern, githubClient, policy } from "./coordinator.mjs";
+import { verifyPilot as govern, githubClient, policy } from "./coordinator.mjs";
 
 const runnerSha = "a".repeat(40);
 const target = {repository:policy.repository,pullRequest:231,revision:policy.revision,baseRevision:policy.baseRevision,
