@@ -40,7 +40,7 @@ task 的 govern 默认加载 pstack/poteto-mode。仅提供仓库 URL 不说明�
 - 搜索位置没有项目技能时进入 create；有验证候选时进入 maintain。树被截断、候选超过 30、读取失败或已有技能无法分类时返回 context_required 和原因，转入调查，不把搜索失败或非英语格式视为项目缺失。
 - resume 沿用 checkpoint 中的任务。通用任务可读取 session-pickup playbook；不会把所有续接变成验证维护。
 
-capabilities 仅是客户端自报的能力列表。未报告为 unreported；缺项为 capability_required；reported_available 仍不是实际运行证明。专用 SDK、Canvas、hook 与自动化运行环境在目录中保持可识别。
+capabilities 仅是客户端自报的能力列表，声明保存在 checkpoint 中。首次未报告为 unreported；缺项为 capability_required；reported_available 仍不是实际运行证明。续接省略声明时按历史声明保留缺项，来源标为 checkpoint_capabilities；历史声明满足要求时仍为 unreported，不据此宣称当前可用。显式传入当前列表（包括空数组）会替换历史声明；旧 checkpoint 没有该字段时仍为 unreported。专用 SDK、Canvas、hook 与自动化运行环境在目录中保持可识别。
 
 ## 读取接口
 
@@ -63,9 +63,9 @@ governance_read_context 的 section：
 
 ## checkpoint 和结果
 
-checkpoint 由调用方保存。内容包括 target、task、skillVersions、libraryVersion，可附 verificationPath、summary 和 findings。libraryVersion 覆盖完整来源清单、文件身份、技能元数据与适配说明，任何配套文件变化均保守地要求复查。
+checkpoint 由调用方保存。内容包括 target、task、skillVersions、libraryVersion，可附 capabilities、verificationPath、summary 和 findings。libraryVersion 覆盖完整来源清单、文件身份、技能元数据与适配说明，任何配套文件变化均保守地要求复查。
 
-target、任务、主 Skill 或资源包变化时返回 context_changed，旧记录位于 previousCheckpoint，旧覆盖为 unverified；不把旧报告静默转为新版本的覆盖。record 最多接受 20 条简短发现，始终标为 caller_reported，不标独立通过。请求体上限 32 KiB。
+target、任务、主 Skill 或资源包变化时返回 context_changed，旧记录位于 previousCheckpoint，旧覆盖为 unverified；不把旧报告静默转为新版本的覆盖。record 必须携带审查开始时返回的 checkpoint 和 report；其他 action 提交 report 时同样要求 checkpoint，在读取目标前拒绝缺少 checkpoint 的报告。record 最多接受 20 条简短发现，报告来源始终标为 caller_reported，不标独立通过；存在能力缺项时顶层状态仍为 capability_required。请求体上限 32 KiB。
 
 任务数据不进入服务数据库。start 仅准备方法与上下文；status 仅查询当前状态；服务没有隐式的定期目标任务或通用自动修复循环。
 

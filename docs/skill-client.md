@@ -22,7 +22,7 @@
 | /loop、stop/response hooks、Cursor Automations | 需要宿主真实支持。读取方法不创建循环或自动化；没有该能力时报告不可运行的步骤和可独立完成的部分。 |
 | Cursor Canvas、Cursor SDK、cloud agents | 需要对应运行环境及凭据。HTML 版 PR review 与 Cursor Canvas 版是不同技能，不互相冒充。 |
 
-`requirements` 是方法需要的能力，不是权限授予。调用方可以通过 `capabilities` 报告已有能力；服务返回缺项。未报告时标记为 unreported，不推定已具备。验证材料的发现结果只说明读到了哪些文件，行为检查与形式证明仍需实际运行。
+`requirements` 是方法需要的能力，不是权限授予。调用方可以通过 `capabilities` 报告已有能力；服务返回缺项并将声明保存在 checkpoint 中。续接省略声明时保留历史缺项，来源标为 `checkpoint_capabilities`；历史可用声明仍标为 `unreported`，不推定当前具备。显式传入当前声明（包括空数组）会替换历史声明。旧 checkpoint 没有能力字段时仍为 `unreported`。验证材料的发现结果只说明读到了哪些文件，行为检查与形式证明仍需实际运行。
 
 ## 范围、证据和续接
 
@@ -30,4 +30,4 @@
 
 执行后记录目标版本、实际命令、观察结果、证据路径及未验证部分。源码检查、CI、真实用户行为和模型证明各自有覆盖范围。无法运行、环境错误、未找到反例，都不自动表示行为通过。
 
-checkpoint 由调用方保存在会话、工作区或仓库中。服务比较目标版本和整个固定资源包与本适配说明的版本；变化后保留旧记录并将旧覆盖标记为 unverified。调用方报告始终标为 caller_reported。没有隐藏的后台模型、自动修复或目标任务数据库。
+checkpoint 由调用方保存在会话、工作区或仓库中。提交 report 必须携带审查开始时返回的 checkpoint；`record` 同时要求 report。服务比较目标版本和整个固定资源包与本适配说明的版本；变化后保留旧记录并将旧覆盖标记为 unverified。调用方报告来源始终标为 caller_reported，不表示完整方法已执行或独立验证通过。没有隐藏的后台模型、自动修复或目标任务数据库。

@@ -115,6 +115,59 @@ test("long-term checkpoints retain caller findings and invalidate coverage on ch
   assert.deepEqual(changed.previousCheckpoint.findings,saved.checkpoint.findings);
 });
 
+test("checkpoint capability gaps survive omissions without claiming historical availability is current",async()=> {
+  const state=fixture(),options={github:state.get},input={target:state.repository,task:"review"};
+  const capabilities=["command_execution","subagents"];
+  const initial=await govern({...input,action:"start",capabilities},options);
+  assert.deepEqual(initial.checkpoint.capabilities,capabilities);
+  const report={summary:"Local review completed; another model remains unavailable."};
+  for(const action of ["resume","status","record"]) {
+    const resumed=await govern({...input,action,checkpoint:initial.checkpoint,...(action==="record"?{report}:{})},options);
+    assert.equal(resumed.status,"capability_required",action);
+    assert.deepEqual(resumed.execution.missing,["multiple_models"],action);
+    assert.equal(resumed.execution.evidence,"checkpoint_capabilities",action);
+    assert.deepEqual(resumed.checkpoint.capabilities,capabilities,action);
+    assert.equal(resumed.independentlyVerified,false);
+    assert.equal(resumed.next.arguments.capabilities,undefined,"historical declarations must not be forwarded as current");
+    if(action==="record") assert.equal(resumed.checkpoint.summary,report.summary);
+  }
+  const updated=await govern({...input,action:"resume",checkpoint:initial.checkpoint,
+    capabilities:[...capabilities,"multiple_models"]},options);
+  assert.equal(updated.execution.status,"reported_available");
+  assert.equal(updated.execution.evidence,"caller_reported_capabilities");
+  const historical=await govern({...input,action:"resume",checkpoint:updated.checkpoint},options);
+  assert.equal(historical.execution.status,"unreported","previous availability does not prove current availability");
+  assert.equal(historical.execution.evidence,"checkpoint_capabilities");
+  const revoked=await govern({...input,action:"resume",checkpoint:updated.checkpoint,capabilities:[]},options);
+  assert.deepEqual(revoked.checkpoint.capabilities,[]);
+  assert.deepEqual(revoked.execution.missing,["subagents","multiple_models","command_execution"]);
+  const legacy={...initial.checkpoint};delete legacy.capabilities;
+  assert.equal((await govern({...input,action:"resume",checkpoint:legacy},options)).execution.status,"unreported");
+  for(const capabilities of [null,["unknown"],["subagents","subagents"]])
+    await assert.rejects(govern({...input,action:"resume",checkpoint:{...initial.checkpoint,capabilities}},options));
+});
+
+test("reports require a checkpoint and cannot transfer coverage to a changed PR revision",async()=> {
+  const state=fixture(),options={github:state.get},input={target:`https://github.com/${state.repository}/pull/${state.pullRequest}`};
+  const report={summary:"Reviewed the original revision.",findings:["Follow up on the original behavior."]};
+  for(const action of ["record","start","resume","status","inspect"])
+    await assert.rejects(govern({...input,action,report},options),/checkpoint/i,action);
+  assert.deepEqual(state.calls,[],"unbound reports must be rejected before reading a moving target");
+  const initial=await govern({...input,action:"start"},options);
+  await assert.rejects(govern({...input,action:"record",checkpoint:initial.checkpoint},options),/report/i);
+  const saved=await govern({...input,action:"record",checkpoint:initial.checkpoint,report},options);
+  assert.equal(saved.status,"caller_reported");
+  assert.equal(saved.reportSource,"caller_reported");
+  assert.equal(saved.independentlyVerified,false);
+  state.revision="9".repeat(40);
+  const changed=await govern({...input,action:"record",checkpoint:saved.checkpoint,report},options);
+  assert.equal(changed.status,"context_changed");
+  assert.equal(changed.previousCoverage,"unverified");
+  assert.equal(changed.previousCheckpoint.summary,report.summary);
+  assert.equal(changed.checkpoint.summary,undefined);
+  assert.equal(changed.checkpoint.findings,undefined);
+});
+
 test("the complete source pack retains upstream bytes, licenses, both same-name variants and original verification gates",()=> {
   const manifest=JSON.parse(readFileSync("skill-library.json","utf8"));
   assert.equal(Object.keys(manifest.sources).length,13);
@@ -335,6 +388,20 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
     assert.ok(!result.error&&!result.result?.isError,JSON.stringify(result));
     return result.result.structuredContent;
   };
+  const review=await call("governance_workflow",{...request,task:"review",capabilities:["subagents","command_execution"]});
+  const report={summary:"Reviewed the fixed target; another model is still unavailable."};
+  const recording={target:request.target,action:"record",checkpoint:review.checkpoint,report};
+  const recorded=await (await post("workflow",recording)).json();
+  assert.deepEqual(await call("governance_workflow",recording),recorded);
+  assert.equal(recorded.status,"capability_required");
+  assert.deepEqual(recorded.execution.missing,["multiple_models"]);
+  assert.equal(recorded.reportSource,"caller_reported");
+  assert.equal(recorded.checkpoint.summary,report.summary);
+  const unbound={target:request.target,action:"record",report};
+  assert.equal((await post("workflow",unbound)).status,400);
+  const rejected=await rpc("tools/call",{name:"governance_workflow",arguments:unbound});
+  assert.equal(rejected.error.code,-32602);
+  assert.match(rejected.error.message,/checkpoint/i);
   const ids=[];
   for(let offset=0;;){
     const page=await call("governance_list_skills",{offset,limit:11});ids.push(...page.skills.map(s=>s.id));

@@ -189,11 +189,16 @@ const checkpointSchema = {type:"object",additionalProperties:false,required:["ta
     baseRevision:{type:"string",pattern:"^[a-f0-9]{40}$"},ref:{type:"string"}}},
   skillVersions:{type:"object",additionalProperties:{type:"string",pattern:"^[a-f0-9]{64}$"}},
   libraryVersion:{type:"string",pattern:"^[a-f0-9]{64}$"},task:{enum:tasks},
+  capabilities:capabilitiesSchema,
   verificationPath:{type:"string",maxLength:500},
   summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},
 }};
 export const governanceInputSchema = {type:"object",additionalProperties:false,
-  anyOf:[{required:["target"]},{required:["repository"]}],properties:{...targetProperties,
+  anyOf:[{required:["target"]},{required:["repository"]}],
+  allOf:[
+    {if:{required:["action"],properties:{action:{const:"record"}}},then:{required:["checkpoint","report"]}},
+    {if:{required:["report"]},then:{required:["checkpoint"]}},
+  ],properties:{...targetProperties,
     action:{enum:["inspect","start","resume","status","record"],default:"inspect"},
     task:{enum:tasks,default:"govern",description:"The user's intended work. verify/maintain discover existing project verification before choosing create or maintain. Omit to load the task router."},
     capabilities:capabilitiesSchema,
@@ -458,6 +463,8 @@ export async function govern(input,options={}) {
   fields(input,[...Object.keys(targetProperties),"action","task","capabilities","verificationPath","checkpoint","report","runId"]);
   const selection=normalizeTarget(input),action=input.action ?? "inspect";
   requireValue(["inspect","start","resume","status","record"].includes(action),"Choose inspect, start, resume, status or record.");
+  if(action==="record" || input.report!==undefined)
+    requireValue(input.checkpoint!==undefined,"Recording a report requires the checkpoint from the reviewed target; start the task first.");
   executionRequirements([],input.capabilities);
   if(input.verificationPath!==undefined) requireValue(typeof input.verificationPath==="string" && input.verificationPath.length<=500 &&
     !input.verificationPath.startsWith("/") && !input.verificationPath.includes("\\") &&
@@ -470,7 +477,8 @@ export async function govern(input,options={}) {
   const snap=await targetSnapshot(selection,options.github ?? githubClient());
   const previous=input.checkpoint;
   if (previous !== undefined) {
-    fields(previous,["target","skillVersions","libraryVersion","task","verificationPath","summary","findings"]);
+    fields(previous,["target","skillVersions","libraryVersion","task","capabilities","verificationPath","summary","findings"]);
+    executionRequirements([],previous.capabilities);
     requireValue(previous.target && typeof previous.target === "object" && !Array.isArray(previous.target) &&
       typeof previous.target.repository === "string" && sha(previous.target.revision) &&
       previous.skillVersions && typeof previous.skillVersions === "object" && !Array.isArray(previous.skillVersions) &&
@@ -503,12 +511,19 @@ export async function govern(input,options={}) {
   }
   requireValue(action !== "record" || report,"record requires the caller's report.");
   const checkpoint={target:snap.target,skillVersions:versions,libraryVersion,task};
+  const capabilities=input.capabilities??previous?.capabilities;
+  if(capabilities!==undefined) checkpoint.capabilities=[...capabilities];
   const verificationPath=input.verificationPath??previous?.verificationPath;
   if(verificationPath!==undefined) checkpoint.verificationPath=verificationPath;
   const retained=changed ? undefined : (report ?? previous);
   if (retained?.summary !== undefined) checkpoint.summary=retained.summary;
   if (retained?.findings !== undefined) checkpoint.findings=retained.findings;
-  const execution=executionRequirements(selected.skill.requirements,input.capabilities);
+  const execution=executionRequirements(selected.skill.requirements,capabilities);
+  if(input.capabilities===undefined && capabilities!==undefined) {
+    execution.evidence="checkpoint_capabilities";
+    // Keep unresolved gaps, but do not promote historical availability to a current declaration.
+    if(execution.status==="reported_available") execution.status="unreported";
+  }
   return {target:snap.target,overview:snap.overview,status:changed ? "context_changed" :
       selected.verification?.status==="incomplete" ? "context_required" : execution.status==="capability_required" ? "capability_required" :
       action === "record" ? "caller_reported" : action === "inspect" || action === "status" ? "ready" : "in_progress",
