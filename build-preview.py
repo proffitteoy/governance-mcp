@@ -1,0 +1,46 @@
+"""Create and verify a fresh Vercel Build Output API v3 directory (offline)."""
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SHARED = (
+    "http.mjs", "workflow.mjs", "pstack/LICENSE",
+    "pstack/skills/correct/SKILL.md",
+    "pstack/skills/maintain-verification-skill/SKILL.md",
+    "pstack/skills/principle-test-behavior-not-implementation/SKILL.md",
+)
+
+
+def build(output):
+    output.mkdir(parents=True, exist_ok=False)
+    expected = {}
+
+    def emit(name, content):
+        path = output / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        expected[name] = content
+
+    emit("config.json", b'{"version":3}\n')
+    (output / "static").mkdir()
+    for route in ("workflow", "mcp"):
+        prefix = f"functions/api/{route}.func/"
+        entry = f"api/{route}.mjs"
+        config = {"runtime": "nodejs24.x", "launcherType": "Nodejs",
+                  "handler": entry, "shouldAddHelpers": True}
+        emit(prefix + ".vc-config.json", (json.dumps(config) + "\n").encode())
+        for name in (*SHARED, entry):
+            emit(prefix + name, (ROOT / name).read_bytes())
+
+    observed = {p.relative_to(output).as_posix(): p.read_bytes()
+                for p in output.rglob("*") if p.is_file()}
+    if observed != expected or any((output / "static").iterdir()):
+        raise RuntimeError("Unexpected build output")
+    print(f"Verified {len(observed)} files, 2 Node functions, 0 static files")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2:
+        sys.exit("Usage: python3 build-preview.py [fresh-output-directory]")
+    build(Path(sys.argv[1] if len(sys.argv) == 2 else ".vercel/output"))

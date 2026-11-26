@@ -1,0 +1,66 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { advance, advancePR, baseline, commitment, draftInputSchema, draftOperation, inputSchema, operation } from "./workflow.mjs";
+
+const protocol = "2025-06-18";
+const tool = { name:"registration_workflow", description:"Plan or report the pinned registration display contract. Read both files locally first. Baseline: " +
+  JSON.stringify(baseline) + ". Commitment: " + commitment + ". Operation: " + operation, inputSchema };
+const draftTool = {
+  name:"application_draft_clear_workflow",
+  description:"Plan or report application-draft removal feedback for Web #19. Bind caller-observed candidate and base checks to the exact pull request, commits and reviewed blobs. CI metadata is not behavioral evidence.",
+  inputSchema:draftInputSchema,
+};
+const tools = new Map([[tool.name,[tool,advance]],
+  [draftTool.name,[draftTool,input => advancePR(input,draftOperation)]]]);
+function authenticated(header) {
+  const expected = process.env.GOVERNANCE_KEY_SHA256;
+  if (!/^[a-f0-9]{64}$/.test(expected ?? "") || typeof header !== "string" || !/^Bearer [^\s]{16,512}$/.test(header)) return false;
+  return timingSafeEqual(Buffer.from(expected, "hex"), createHash("sha256").update(header.slice(7)).digest());
+}
+function rpc(body) {
+  const { method, params, id } = body;
+  const fail = (code,message) => ({jsonrpc:"2.0",id:id ?? null,error:{code,message}});
+  if (body.jsonrpc !== "2.0" || typeof method !== "string") return fail(-32600,"Invalid request");
+  let result;
+  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{}}, serverInfo:{name:"governance",version:"0.1.0"}};
+  else if (method === "ping") result = {};
+  else if (method === "tools/list") result = {tools:[...tools.values()].map(([descriptor]) => descriptor)};
+  else if (method === "tools/call" && tools.has(params?.name)) {
+    try { result = {content:[{type:"text",text:JSON.stringify(tools.get(params.name)[1](params.arguments))}]}; }
+    catch { return fail(-32602,"Invalid workflow input"); }
+  } else return fail(-32601,"Method or tool unavailable");
+  return {jsonrpc:"2.0", id, result};
+}
+export function endpoint(mcp) {
+  return async function handle(req,res) {
+    const send = (status, data) => {
+      res.statusCode = status;
+      res.setHeader("Cache-Control","no-store");
+      if (data !== undefined) res.setHeader("Content-Type","application/json");
+      res.end(data === undefined ? undefined : JSON.stringify(data));
+    };
+    if (req.headers.origin && req.headers.origin !== process.env.GOVERNANCE_ALLOWED_ORIGIN) return send(403);
+    if (!authenticated(req.headers.authorization)) return send(401);
+    if (req.method !== "POST") { res.setHeader("Allow","POST"); return send(405); }
+    if (mcp && req.headers["mcp-protocol-version"] && req.headers["mcp-protocol-version"] !== protocol) return send(400);
+    if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] ?? "")) return send(415);
+    try {
+      let body = req.body;
+      if (body === undefined) {
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 8192) return send(413);
+          chunks.push(chunk);
+        }
+        body = Buffer.concat(chunks).toString();
+      }
+      if (Buffer.byteLength(typeof body === "string" ? body : JSON.stringify(body)) > 8192) return send(413);
+      if (typeof body === "string") body = JSON.parse(body);
+      if (!mcp) return send(200,body?.operation === draftOperation ?
+        advancePR(body,draftOperation) : advance(body));
+      if (body?.jsonrpc === "2.0" && body.id === undefined && typeof body.method === "string") return send(202);
+      return send(200,rpc(body));
+    } catch { return send(400,{error:"invalid request"}); }
+  };
+}
