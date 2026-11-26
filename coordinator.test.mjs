@@ -137,3 +137,14 @@ test("artifact redirects never receive GitHub credentials; other redirects are r
   await assert.rejects(githubClient("synthetic",async()=>new Response(null,{status:302,headers:{location:"https://example.com/steal"}}))(
     "repos/owner/repo/actions/artifacts/1/zip"),/Unexpected artifact host/);
 });
+
+test("a successful GitHub workflow dispatch accepts the empty HTTP 204 response", async () => {
+  let sent;
+  const client = githubClient("synthetic",async (url,options) => {
+    sent = options;
+    return new Response(null,{status:204});
+  });
+  assert.equal(await client("repos/owner/repo/actions/workflows/governance-pilot.yml/dispatches",{ref:"main"}),null);
+  assert.equal(sent.method,"POST");
+  assert.equal(sent.body,JSON.stringify({ref:"main"}));
+});

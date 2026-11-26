@@ -47,8 +47,9 @@ export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetche
         /(?:\.blob\.core\.windows\.net|\.actions\.githubusercontent\.com)$/.test(url.hostname), "Unexpected artifact host.", 502);
       return bounded(await fetcher(url, {redirect:"error", signal:AbortSignal.timeout(15000)}), 65536);
     }
+    if (response.status === 204) return null;
     const raw = await bounded(response, 2_000_000);
-    return response.status === 204 ? null : JSON.parse(raw.toString("utf8"));
+    return JSON.parse(raw.toString("utf8"));
   };
 }
 
