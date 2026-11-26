@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { advance, advancePR, baseline, commitment, draftInputSchema, draftOperation, inputSchema, operation, skillCatalog, readGovernanceSkill } from "./workflow.mjs";
+import { advance, advancePR, baseline, commitment, draftInputSchema, draftOperation, inputSchema, operation } from "./workflow.mjs";
+import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, listResources, readMcpResource } from "./skills.mjs";
 import { govern, governanceInputSchema, GovernanceError, githubClient, deployment, getSkill, readContext, skillInputSchema, contextInputSchema } from "./coordinator.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
 
@@ -16,16 +17,21 @@ for (const descriptor of [tool,draftTool]) descriptor.annotations = {
 };
 const governanceTool = {
   name:"governance_workflow",
-  description:"Start or resume long-term governance for any accessible GitHub PR or repository. Read target context, obtain the applicable complete Skills, and return a versioned checkpoint for the calling AI to continue its work. No pre-registration or fixed PR is required.",
+  description:"Start or resume a user-supplied PR/repository task. Choose a task or load the task router; verify/maintain discover project verification first. Returns actual revisions, a complete Skill entry point, required client capabilities, and a checkpoint bound to the resource library. The calling AI executes the work.",
   inputSchema:governanceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
 };
-const skillTool = {name:"governance_get_skill",description:"Load the complete governance Skill Markdown for the calling AI to follow: behavior tests, recurring mistake correction, or verification maintenance. Accepts an optional target PR/repository.",inputSchema:skillInputSchema,
+const catalogTool = {name:"governance_list_skills",description:"Search the pinned plugin library by task words, plugin or kind. Returns qualified ids, complete descriptions, runtime requirements and source identities. Paginate using nextOffset. Automation setup instructions are distinguished from ordinary skills.",inputSchema:listSkillInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
-const contextTool = {name:"governance_read_context",description:"Read actual GitHub PR/repository context: instructions, text files/directories, paginated PR patches, conversation or CI metadata. The calling AI uses this context while following a governance Skill.",inputSchema:contextInputSchema,
+const skillTool = {name:"governance_get_skill",description:"Read an original, complete Skill by its plugin-qualified id from governance_list_skills. Returns exact source/hash, separate MCP client adaptation, requirements and a resource directory. Follow referenced playbooks, templates and scripts with governance_read_resource. Loading a skill does not execute it.",inputSchema:skillInputSchema,
+  annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
+const resourceTool = {name:"governance_read_resource",description:"Read a bundled playbook, reference, agent definition, script, template, image or license. List directories; paginate text/items with nextOffset. Resolve original relative links by passing the containing file as relativeTo. Every file is pinned and hash checked; no code is executed.",inputSchema:resourceInputSchema,
+  annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
+const contextTool = {name:"governance_read_context",description:"Read actual GitHub PR/repository instructions, files/directories, paginated PR patches, conversations, commit history or CI metadata (Actions, check runs and external statuses). The calling AI uses this context while following a Skill; CI metadata is not behavior proof.",inputSchema:contextInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
 const tools = new Map([[governanceTool.name,[governanceTool,govern]],
-  [skillTool.name,[skillTool,getSkill]],[contextTool.name,[contextTool,readContext]],
+  [catalogTool.name,[catalogTool,listSkills]],[skillTool.name,[skillTool,getSkill]],
+  [resourceTool.name,[resourceTool,readResource]],[contextTool.name,[contextTool,readContext]],
   [tool.name,[tool,advance]],[draftTool.name,[draftTool,input => advancePR(input,draftOperation)]]]);
 async function authenticated(header) {
   const expected = process.env.GOVERNANCE_KEY_SHA256;
@@ -43,14 +49,15 @@ async function rpc(body, options) {
   if (body.jsonrpc !== "2.0" || typeof method !== "string" ||
       !(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) return fail(-32600,"Invalid request");
   let result;
-  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{},resources:{}}, serverInfo:{name:"governance",version:"0.3.0"},deployment};
+  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{},resources:{}}, serverInfo:{name:"governance",version:"0.4.0"},deployment};
   else if (method === "ping") result = {};
   else if (method === "tools/list") result = {tools:[...tools.values()].map(([descriptor]) => descriptor)};
-  else if (method === "resources/list") result = {resources:skillCatalog.map(skill=>({uri:skill.uri,name:skill.name,description:skill.description,mimeType:"text/markdown"}))};
-  else if (method === "resources/read") {
-    const skill=skillCatalog.find(skill=>skill.uri===params?.uri);
-    if (!skill) return fail(-32602,"Choose a Skill URI from resources/list");
-    result={contents:[{uri:skill.uri,mimeType:"text/markdown",text:readGovernanceSkill(skill.name).content}]};
+  else if (["resources/list","resources/read","resources/templates/list"].includes(method)) {
+    try {
+      result=method==="resources/list" ? listResources(params?.cursor) : method==="resources/read" ? readMcpResource(params?.uri) :
+        {resourceTemplates:[{uriTemplate:"governance://library/{+path}",name:"Pinned skill library",
+          description:"Original skill files and their complete scripts, templates, references, images and licenses. Discover paths with governance_read_resource."}]};
+    } catch(error) { return fail(-32602,error instanceof TypeError ? error.message : "Resource unavailable; verify the bundled library build."); }
   }
   else if (method === "tools/call" && tools.has(params?.name)) {
     try {
@@ -60,7 +67,8 @@ async function rpc(body, options) {
     catch (error) {
       if (error instanceof GovernanceError && error.status !== 400) {
         result = {isError:true,content:[{type:"text",text:error.message}]};
-      } else return fail(-32602,"Invalid workflow input or dependency unavailable; inspect configuration and retry.");
+      } else if(error instanceof TypeError || error instanceof GovernanceError) return fail(-32602,error.message);
+      else result={isError:true,content:[{type:"text",text:"Dependency unavailable or bundled resource failed integrity checks; inspect the service build and retry."}]};
     }
   } else return fail(-32601,"Method or tool unavailable");
   return {jsonrpc:"2.0", id, result};
@@ -98,8 +106,8 @@ export function endpoint(mcp) {
       if (typeof body === "string") body = JSON.parse(body);
       if (identity === "actions") {
         const request = mcp ? body?.params?.arguments : body;
-        const metadata = mcp && ["initialize","ping","tools/list","resources/list","resources/read","notifications/initialized"].includes(body?.method);
-        const read = mcp && body?.method === "tools/call" && [skillTool.name,contextTool.name].includes(body.params?.name) ||
+        const metadata = mcp && ["initialize","ping","tools/list","resources/list","resources/read","resources/templates/list","notifications/initialized"].includes(body?.method);
+        const read = mcp && body?.method === "tools/call" && [catalogTool.name,skillTool.name,resourceTool.name,contextTool.name].includes(body.params?.name) ||
           ["inspect","start","resume","status"].includes(request?.action ?? "inspect") && (!mcp ||
           (body?.method === "tools/call" && body.params?.name === governanceTool.name));
         if (!metadata && !read) return send(403,{error:"Actions identity is read-only"});
