@@ -34,8 +34,8 @@
 |---|---|
 | `GOVERNANCE_KEY_SHA256` | 随机服务密钥的 SHA-256；沿用已有接口鉴权 |
 | `GOVERNANCE_ALLOWED_ORIGIN` | 可选，允许的浏览器 Origin |
-| `GOVERNANCE_GITHUB_TOKEN` | 读取治理私仓 Actions/工件，派发工作流需要 Actions 写权限；凭据只留在协调器 |
-| `GOVERNANCE_RUNNER_SHA` | 审查过的工作流完整提交 SHA；必填，不接受自动信任最新提交 |
+| `GOVERNANCE_GITHUB_TOKEN` | 可选的手工 GitHub 凭据；正式工作流使用随请求传递的短期读取令牌，派发另需 Actions 写权限 |
+| `GOVERNANCE_RUNNER_SHA` | 手工覆盖的已审查执行器提交；正式生产默认使用构建时固化的部署提交 |
 | `GOVERNANCE_RUNNER_REF` | 指向该 SHA 的分支或 tag，默认 `main`；变更时停止派发并要求重新审查 |
 
 工作流不持 Vercel 服务密钥，Git checkout 不保存凭据。新分支在 `push` 上运行真实试点以供上线前审查；合并后支持手工触发和每周复查。Vercel Git 构建运行 `npm ci --ignore-scripts` 和 `python3 build-preview.py`，生成两个独立 Node 24 Functions。

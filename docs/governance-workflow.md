@@ -72,3 +72,9 @@ GOVERNANCE_ENDPOINT=https://YOUR-DEPLOYMENT/api/workflow \
 此正式读取路径不需要长期 GitHub Token 或手工配置 runner SHA。保留旧服务密钥；需要由主账号通过 MCP 派发时，可单次提供 GitHub 令牌。OIDC 同时精确支持 GitHub 传统 subject 和包含账号/仓库数字 ID 的不可变 subject；两者均须通过同一签名、仓库 ID、main、工作流、生产提交及有效期校验。首次生产调用的 401 就来自旧 subject 假设，定位记录见 [生产诊断运行](https://github.com/proffitteoy/governance-mcp/actions/runs/45803719034)。
 
 当前正式目标仍是待审查的 Web #231；Web 产品 PR 合并及合并后 main 回归是产品治理的后续阶段，不由回执自动触发。
+
+## 首次生产 API 验收通过
+
+2026-11-26，生产版本 `b340d48838bfb49597963fb047ff326edd2e7cc8` 的 [正式执行 45804244359](https://github.com/proffitteoy/governance-mcp/actions/runs/45804244359) 和 [生产验收 45804436397](https://github.com/proffitteoy/governance-mcp/actions/runs/45804436397) 均成功。生产工件实际记录 `transport: deployed_functions`、`restMcpMatch: true`、`actionsReadOnly: true`，生产 REST/MCP 对同一正式执行一致返回 `awaiting_review`、`positive: passed`、`negative: rejected`、`independentlyVerified: true`。无长期 GitHub 凭据被存入 Vercel。
+
+对应行为工件 ID `15109155403`，ZIP 摘要 `sha256:b052c0c0d9fcae98fe808ac9a8b94d2cb23681fd18021d9aa4d505e739df8a3e`。生产验收 JSON 在该运行的 `production-governance` 工件中保留。当前生产版本可通过[健康入口](https://governance-mcp.vercel.app/api/workflow?health=1)查询，后续 main 发布按同一流程自动正式运行。
