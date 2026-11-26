@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "test \"$VERCEL_ENV\" = preview && python3 build-preview.py",
+  "outputDirectory": ".vercel/output/static",
+  "git": {
+    "deploymentEnabled": {
+      "prototype/pair-evidence": false
+    }
+  }
+}
