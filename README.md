@@ -65,9 +65,9 @@ task 支持 govern、investigate、explain、rationale、review、fix、feature�
 
 - verify/maintain 先检查已知项目技能目录中的正文和 feature map。有可识别的验证材料才选择维护，否则选择创建。形式验证独立判断。发现结果是源码候选，不是运行通过。
 - 可用 `verificationPath` 直接读取其它目录的项目 SKILL.md，不依赖整仓目录树。目录树被截断、无法读取、候选过多或已有技能无法自动分类时返回 `context_required`，不会把搜索或识别失败当作“没有验证”。
-- `capabilities` 可报告当前客户端的实际能力；缺项返回 `capability_required`。未报告时明确标记 unreported，不能据此声称已经执行。
+- `capabilities` 可报告当前客户端的实际能力，并保存在 checkpoint 中；缺项返回 `capability_required`。续接省略声明时保留上次缺项，来源标为 `checkpoint_capabilities`；历史可用声明不视为当前可用，标为 `unreported`。能力声明均不证明已经执行。
 - `action` 支持 inspect、start、resume、status、record。调用方保留返回的 checkpoint，下次连同目标传回。checkpoint 绑定任务、目标提交、选定主 Skill 和整个资源包及适配说明的版本，配套模板或脚本变化同样使旧覆盖失效。
-- record 接受 `report: {summary, findings}`。结果始终标为 `caller_reported`；有版本变化时保留旧记录并返回 `context_changed`、`previousCoverage: unverified`。
+- record 必须携带审查开始时返回的 checkpoint 和 `report: {summary, findings}`；其他 action 附带 report 时也必须携带 checkpoint。报告来源始终标为 `caller_reported`，能力缺项仍优先返回 `capability_required`；有版本变化时保留旧记录并返回 `context_changed`、`previousCoverage: unverified`。
 
 服务不保存目标任务数据库。调用方 AI 遵守用户授权、目标仓库规范及宿主规则，使用自己的命令、Git、浏览器和代理工具完成工作。技能不增加发布、合并、消息发送或修改全局配置的权限。
 
