@@ -23,12 +23,14 @@ function fixture() {
     zip:zipSync({"receipt.json":raw,"provenance.json":Buffer.from(JSON.stringify(proof))}),reads:0,calls:[]};
   state.get = async (path,body) => {
     state.calls.push([path,body]);
+    if (path === "user") return {login:state.actor ?? policy.runner.actor};
     if (path.endsWith("pulls/231")) {
       state.reads++;
       const pr = structuredClone(state.pr);
       if (state.move && state.reads > 1) pr.head.sha = "b".repeat(40);
       return pr;
     }
+    if (path.startsWith(`repos/${policy.repository}/actions/runs?`)) return {workflow_runs:[]};
     if (path.includes("/contents/")) {
       const [name,ref] = path.split("/contents/")[1].split("?ref=");
       const key = Object.entries(policy.paths).find(([,p])=>p===name)?.[0];
@@ -116,6 +118,10 @@ test("dispatch uses the reviewed ref and refuses a moved ref", async () => {
   state.refMoved = true;
   const count = state.calls.filter(([p])=>p.endsWith("/dispatches")).length;
   await assert.rejects(call(state,request),/Runner ref moved/);
+  assert.equal(state.calls.filter(([p])=>p.endsWith("/dispatches")).length,count);
+  state.refMoved = false;
+  state.actor = "ai-account";
+  await assert.rejects(call(state,request),/primary GitHub account/);
   assert.equal(state.calls.filter(([p])=>p.endsWith("/dispatches")).length,count);
 });
 

@@ -27,6 +27,9 @@ test("HTTP API and MCP share the plan, evidence and iteration", async t => {
     authorization:"Bearer " + key,"content-type":"application/json",accept:"application/json, text/event-stream",
     "mcp-protocol-version":"2025-06-18"}, body:JSON.stringify(data)});
   const call = async (method, params) => (await post("mcp",{jsonrpc:"2.0",id:1,method,params})).json();
+  for (const body of [null,[],false,{jsonrpc:"2.0",id:{},method:"ping"}]) {
+    assert.equal((await (await post("mcp",body)).json()).error.code,-32600);
+  }
   assert.equal((await call("initialize",{protocolVersion:"2025-06-18"})).result.protocolVersion,"2025-06-18");
   assert.equal((await post("mcp",{jsonrpc:"2.0",method:"notifications/initialized"})).status,202);
   const toolNames = (await call("tools/list",{})).result.tools.map(tool => tool.name);

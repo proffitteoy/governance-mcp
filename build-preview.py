@@ -28,7 +28,7 @@ def build(output):
         prefix = f"functions/api/{route}.func/"
         entry = f"api/{route}.mjs"
         config = {"runtime": "nodejs24.x", "launcherType": "Nodejs",
-                  "handler": entry, "shouldAddHelpers": True}
+                  "handler": entry, "shouldAddHelpers": True, "maxDuration": 60}
         emit(prefix + ".vc-config.json", (json.dumps(config) + "\n").encode())
         dependency = ROOT / "node_modules/fflate"
         if not (dependency / "package.json").is_file():

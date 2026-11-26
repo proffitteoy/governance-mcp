@@ -32,7 +32,7 @@ async function bounded(response, limit) {
 // Tokens go only to api.github.com. Signed artifact downloads use no credentials.
 export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetcher = fetch) {
   return async (path, body) => {
-    requireValue(typeof path === "string" && /^repos\/[\w.-]+\/[\w.-]+\//.test(path) && !path.includes(".."), "Invalid GitHub path.");
+    requireValue(path === "user" || (typeof path === "string" && /^repos\/[\w.-]+\/[\w.-]+\//.test(path) && !path.includes("..")), "Invalid GitHub path.");
     const headers = {accept:"application/vnd.github+json", "x-github-api-version":"2022-11-28"};
     if (token) headers.authorization = `Bearer ${token}`;
     if (body) headers["content-type"] = "application/json";
@@ -59,15 +59,18 @@ async function snapshot(get) {
     ref?.repo?.full_name === policy.repository && sha(ref.sha)), "Unexpected PR identity.", 502);
   const target = {repository:policy.repository,pullRequest:policy.pullRequest,
     revision:pr.head.sha,baseRevision:pr.base.sha};
-  for (const [key, path] of Object.entries(policy.paths)) {
+  if (pr.merged || pr.state !== "open" || target.revision !== policy.revision || target.baseRevision !== policy.baseRevision) {
+    return {pr,target};
+  }
+  await Promise.all(Object.entries(policy.paths).map(async ([key, path]) => {
     const record = await get(`${prefix}contents/${path}?ref=${target.revision}`);
     requireValue(record.type === "file" && record.path === path && sha(record.sha), "Unexpected file identity.", 502);
     target[key] = record.sha;
-    if (key === "check") continue;
+    if (key === "check") return;
     const base = await get(`${prefix}contents/${path}?ref=${target.baseRevision}`);
     requireValue(base.type === "file" && base.path === path && sha(base.sha), "Unexpected base file identity.", 502);
     target[key === "app" ? "baseApp" : "baseStorage"] = base.sha;
-  }
+  }));
   return {pr,target};
 }
 
@@ -98,6 +101,8 @@ export async function govern(input, {github = githubClient(), runnerSha = proces
   const prefix = `repos/${policy.runner.repository}/`;
   const workflow = `.github/workflows/${policy.runner.workflow}`;
   if (input.action === "start") {
+    const actor = await github("user");
+    requireValue(actor.login === policy.runner.actor, "Dispatch requires the configured primary GitHub account.", 403);
     // GitHub must know this workflow on the default branch before dispatch is enabled.
     const registered = await github(`${prefix}actions/workflows/${policy.runner.workflow}`);
     requireValue(registered.path === workflow && registered.state === "active", "Install the reviewed workflow on main before dispatch.", 409);
@@ -144,14 +149,22 @@ export async function govern(input, {github = githubClient(), runnerSha = proces
     "Receipt provenance mismatch.", 409);
   requireValue(receipt.target && same(receipt.target,target) && receipt.evidence?.target && same(receipt.evidence.target,target) &&
     advancePR(receipt,policy.operation).status === "caller_reported_pass", "Behavior evidence is stale or unsuccessful.", 409);
-  // A second read catches changes during artifact collection. No claim of atomicity with a later merge.
-  const latest = await snapshot(github);
-  if (latest.pr.state !== "open" || latest.pr.merged || !same(target,latest.target)) {
+  const ciRuns = await github(`repos/${policy.repository}/actions/runs?head_sha=${target.revision}&event=pull_request&per_page=10`);
+  const ci = (ciRuns.workflow_runs ?? []).filter(ci => ci.head_sha === target.revision && ci.event === "pull_request" &&
+    ci.repository?.full_name === policy.repository && Number.isSafeInteger(ci.id) && ci.id > 0).map(ci => ({
+      runId:ci.id,headSha:ci.head_sha,status:ci.status,conclusion:ci.conclusion,
+      url:`https://github.com/${policy.repository}/actions/runs/${ci.id}`,source:"github",scope:"ci_only"}));
+  // Blob identities are immutable for these commits. Re-read PR refs last.
+  // This catches collection-time changes, without claiming atomicity with a later merge.
+  const latest = await github(`repos/${policy.repository}/pulls/${policy.pullRequest}`);
+  if (latest.number !== policy.pullRequest || latest.state !== "open" || latest.merged ||
+      [latest.head,latest.base].some(ref => ref?.repo?.full_name !== policy.repository) ||
+      latest.head.sha !== target.revision || latest.base.sha !== target.baseRevision) {
     return {...result,status:"stale",next:"inspect_current_pr_and_rerun"};
   }
   return {...result,status:"awaiting_review",next:"maintainer_review_then_post_merge_regression",
     independentlyVerified:true,verificationScope:"github_provenance_and_paired_receipt",
     evidence:{positive:receipt.evidence.positive,negative:receipt.evidence.negative,
       receiptSha256:digest(raw),artifactId:artifact.id,artifactDigest:artifact.digest},
-    ci:receipt.evidence.ci ?? null};
+    ci};
 }

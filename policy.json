@@ -17,6 +17,7 @@
   "receiptSha256": "2ca6ae373afe29959c72341327b279c0e084e74e3e9f833c05766b325b0fd442",
   "runner": {
     "repository": "proffitteoy/governance-mcp",
+    "actor": "proffitteoy",
     "workflow": "governance-pilot.yml",
     "artifact": "governance-231"
   }

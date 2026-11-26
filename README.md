@@ -20,7 +20,7 @@
 {"action":"inspect","repository":"gduf-community/ai-data-competitions-ui","pullRequest":231}
 ```
 
-`action` 可为 `inspect`、`start`、`status`；`status` 可附正整数 `runId`，不指定时查询固定执行器提交的最新运行。客户端只传目标和意图，不传命令、源码或 `passed`。`start` 要求工作流已安装到默认分支，先检查执行 ref 与固定 SHA 一致。并发请求由 Actions 串行化，重复调用仍可能产生新运行。
+`action` 可为 `inspect`、`start`、`status`；`status` 可附正整数 `runId`，不指定时查询固定执行器提交的最新运行。客户端只传目标和意图，不传命令、源码或 `passed`。`start` 要求工作流已安装到默认分支，先核实实际 GitHub 身份为主账号 `proffitteoy`，并检查执行 ref 与固定 SHA 一致。并发请求由 Actions 串行化，重复调用仍可能产生新运行。
 
 主要状态：`configuration_required`、`ready`、`queued`、`running`、`execution_failed`、`evidence_unavailable`、`stale`、`awaiting_review`、`post_merge_unverified`。每个结果包含 `next`。`awaiting_review` 仅证明 GitHub 来源和配对回执匹配，始终 `mergeAllowed: false`。CI 结果不能代替行为断言。合并后的实际 main 需要另一次回归；当前不自动合并或宣称合并后通过。
 

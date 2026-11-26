@@ -10,6 +10,9 @@ const draftTool = {
   description:"Plan or report application-draft removal feedback for Web #19. Bind caller-observed candidate and base checks to the exact pull request, commits and reviewed blobs. CI metadata is not behavioral evidence.",
   inputSchema:draftInputSchema,
 };
+for (const descriptor of [tool,draftTool]) descriptor.annotations = {
+  readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false,
+};
 const governanceTool = {
   name:"governance_workflow",
   description:"Inspect, start or resume the reviewed PR governance lifecycle. Reads actual GitHub identities and retained Actions evidence; returns the next action. Does not accept caller pass/fail claims or merge PRs.",

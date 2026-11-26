@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+const policy = JSON.parse(readFileSync(new URL("./policy.json", import.meta.url), "utf8"));
 const methods = {
   behavior: readFileSync(new URL("./pstack/skills/principle-test-behavior-not-implementation/SKILL.md",import.meta.url),"utf8"),
   correct: readFileSync(new URL("./pstack/skills/correct/SKILL.md",import.meta.url),"utf8"),
@@ -50,17 +51,13 @@ export function advance(request) {
   return {...plan,status:"caller_reported_pass",next:"retain_regression_and_recheck_on_change"};
 }
 
-export const draftOperation = "application-draft-clear/v1";
-export const draftCommitment = "draft_removal_feedback_matches_storage_outcome";
+export const draftOperation = policy.operation;
+export const draftCommitment = policy.commitment;
 const cases = new Map([[draftOperation, {
   commitment: draftCommitment,
-  repository: "gduf-community/ai-data-competitions-ui",
+  repository: policy.repository,
   stage: "application_draft_clear",
-  context: [
-    "src/components/competitions/application-form.tsx",
-    "src/lib/safe-storage.ts",
-    "tests/form-models.test.ts",
-  ],
+  context: Object.values(policy.paths),
   methods: {
     behavior: methods.behavior.split("## Registration display acceptance")[0] +
       "## Application draft acceptance\n\nExercise clear and invalid-draft restore. Allow removal on the success path; deny it on the other. Check what applicants are told against whether their draft actually remains. No confirmation of removal unless it succeeded.",

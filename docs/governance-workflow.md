@@ -1,32 +1,61 @@
-# 竞赛平台治理：从 Issue 到合并后复查
+# 从 PR 到可追溯治理证据
 
-## 当前能用什么
+## 2026-11-26 的验收结果
 
-- [生产部署](https://vercel.com/proffitteoys-projects/governance-mcp/2g7j5ZLRxcGZMDd2GH4RLVnpKa93) 已上线。REST `POST /api/workflow` 和 MCP `POST /api/mcp` 都要求 Bearer 凭据；无凭据或错误凭据返回 401。MCP 先初始化，再列出或调用工具。
-- 服务按规则解释**调用方提交的证据**，不读取或执行竞赛平台 PR 代码，也不独立证明结果。无合格回执返回 `unverified`；`caller_reported_pass` 只表示调用方报告候选通过、基线命中预期失败且证据身份匹配。
-- 私仓的 [执行器与提交工具 PR #2](https://github.com/proffitteoy/governance-mcp/pull/2) 是试点，不是已安装的组织工作流。**没有组织自动触发、合并门禁或合并后自动复查。** 获取运行时密钥走现有安全配置，不把明文放进仓库、日志或 PR。
-- 宿主资格是执行器的先决条件，不是服务发布的先决条件。初次标准 Ubuntu [实机探针](https://github.com/proffitteoy/governance-mcp/actions/runs/45774249343) 已进入探针步骤，但当前身份创建 cgroup 子组被拒。修复在同一 workflow 用 systemd 建立一次性委派子组；[第三次实跑](https://github.com/proffitteoy/governance-mcp/actions/runs/45774772167/job/139755668358) 用普通身份完成 CPU、内存、PID 上限读回和整组清理，返回 `qualified: true`。这只证明该运行的宿主能力，尚未接到真实候选执行。 未做真实验收前不能执行未审查候选，也不能用跳过或合成测试代替。
+[Web PR #231](https://github.com/gduf-community/ai-data-competitions-ui/pull/231) 的精确候选与基线已在治理仓的 [真实 Actions 运行 45792102292](https://github.com/proffitteoy/governance-mcp/actions/runs/45792102292) 通过配对验收。执行器提交是 `f9aa35694835d512d13a52219830295ab7ac91d2`，候选 `805ddc4a098dbc4073d81b644d481f6b7e187c78`，基线 `efaff8e0287c2a1f20ec7a130909d83ddc44c8e2`，checker `84b1a059d67ad95f31787958103af8dda11c369f`。
 
-## 一次 PR 应该怎么走
+候选通过；基线命中 `clearDraft: storage denial must not report deletion`。基础设施错误不会归为业务断言失败。此次运行包括普通身份下的隔离预检、离线执行、每任务 CPU/内存/PID 限额和清组，再由可信宿主重新核对 GitHub 目标及 Web CI。
 
-| 阶段 | 谁做 | 证据和下一步 |
+工件 `governance-231`：
+
+- Artifact ID：`15103645687`，保留至 2026-12-26。
+- ZIP 摘要：`sha256:b7e505b10607172598fb664cbc5ca37ec343e6215985d4295249e54de352a8fc`。
+- 回执摘要：`2ca6ae373afe29959c72341327b279c0e084e74e3e9f833c05766b325b0fd442`。
+- 打包后的 REST 和 MCP 已读取该真实工件，两端一致返回 `awaiting_review`、`independentlyVerified: true`、`mergeAllowed: false`。
+
+这里的行为检查覆盖原 PR checker 对真实表单处理函数的观察，并使用受控存储替身；不代表浏览器整站验收。`independentlyVerified` 的范围是 GitHub 执行来源与配对回执，服务本身不执行 PR 代码。
+
+## 为什么旧流程没有闭环
+
+1. 原生产入口仅解释调用方填写的 `positive/negative` 并返回 Skill 正文，没有读取实际任务和持久执行结果的协调器。
+2. 执行器在 #2、说明在 #4，主分支没有真正接入。#1 另含历史双仓证据 API，不能当作当前 #231 的证据。
+3. 最近的 [失败运行](https://github.com/proffitteoy/governance-mcp/actions/runs/45784129895) 在 Bubblewrap 建立 UID 映射时被 Ubuntu AppArmor 拒绝，尚未进入候选执行。新工作流仅为一次性 Runner 的 `/usr/bin/bwrap` 安装允许 user namespace 的进程配置，保留宿主全局限制和负载的 seccomp 过滤；预检通过后才获取 Web 输入。
+
+本整合分支吸收 #2 的执行器和 #4 的流程文档，保留已上线接口兼容性。#1 的历史快照查询未引入当前服务。旧 PR 不需要再按原顺序盲目合并；整合 PR 完成审查后再决定关闭或保留历史分支。
+
+## 执行模型
+
+| 步骤 | 负责者 | 可核查的产物 |
 |---|---|---|
-| Issue → 可测承诺 | 实现者或审查者 | 选一个独立可验收行为，写出触发、预期与失败信号。没有精确业务断言时，不让 AI 或 CI 猜测通过。 |
-| PR → 固定被测版本 | 可信协调方 | 从 GitHub 读取仓库、PR 编号、完整 head/base、代码和 checker 的 blob。先读改动和测试；首轮只允许人工确认的目标。 |
-| 验证候选，也验证基线 | 不持密钥的隔离执行器 | **同一个经过审查的 checker** 在候选与基线上运行；候选应通过，基线应因为预期业务断言而失败。超时、依赖错误、隔离失效不算基线被拒。 |
-| 回传 → 给审查者结论 | 独立可信提交方 | 通过可信工件传回回执和摘要，重新读取当前 PR 身份；只持必要的读取和提交权限，不执行候选。普通 CI 检查单独展示，不充当行为证据。 |
-| 合并 → 保住回归 | 仓库维护者与后续自动化 | 人工审查决定是否合并，不能由回执直接触发合并。把行为测试留在仓库；合并后单独在实际 main 提交跑回归。head/base/checker 变动时，旧结果只作历史，不标当前通过。 |
+| 明确承诺 | 实现者、维护者 | 单个可观察行为、失败断言、经过审查的 checker |
+| `inspect` | Vercel 协调器 | GitHub 当前 PR、head/base、文件 blob、策略版本；漂移则 `stale` |
+| `start` | Vercel 协调器 | 确认已注册工作流、执行 ref 与固定 SHA 一致，再请求 Actions；返回 `queued` |
+| 候选与基线 | 无凭据的隔离执行器 | 同一 checker 的正例、预期反例；无法运行则失败，不伪造通过 |
+| 工件发布 | 可信 Runner 宿主 | 复读 GitHub，检查 CI，上传回执与执行来源；不持 Vercel 服务密钥 |
+| `status` | Vercel 协调器 | 核对执行器 SHA、运行状态、工件摘要、回执目标，并再次读 PR；缺证据不通过 |
+| 审查和合并 | 维护者 | 人工决定；回执不能触发合并或替代独立审批 |
+| 合并后复查 | 后续经过审查的回归任务 | 实际 main 版本上的新结果；目前明确返回 `post_merge_unverified` |
 
-保留一次验收记录：承诺和规则版本、目标与 checker 身份、候选和基线结论、执行器来源、回执摘要、实际 CI 运行及后续负责人。绿色 CI 和合格的行为证据是两栏；状态无法判定时显式写 `unverified`。重复出现的失败先用独立实例验证，再考虑固化为可复用治理规则。
+工作流可人工触发，并在 main 上每周一 UTC 02:17（北京时间 10:17）运行。每个执行器版本串行运行。进程重启后 `status` 从 GitHub 重建状态；失败重试创建新运行，旧记录保留。工件保留 30 天，过期返回 `evidence_unavailable`。PR、基线、checker 或执行器变更需要重新审查，不自动扩大许可范围。
 
-## 唯一真实试点：报名草稿清除反馈
+## Vercel 上线情况与缺项
 
-[Web Issue #19](https://github.com/gduf-community/ai-data-competitions-ui/issues/19) → [Web PR #231](https://github.com/gduf-community/ai-data-competitions-ui/pull/231)。只修一个可测行为：删除本地草稿失败时不能提示删除成功。已核 head `805ddc4a098dbc4073d81b644d481f6b7e187c78`、base `efaff8e0287c2a1f20ec7a130909d83ddc44c8e2`、checker blob `84b1a059d67ad95f31787958103af8dda11c369f`。
+在用户已登录的 [控制台](https://vercel.com/proffitteoys-projects/governance-mcp) 核实：生产 Ready，仍对应主分支 `6deb3d6`；整合分支首个 [Preview](https://vercel.com/proffitteoys-projects/governance-mcp/9ZCGX47UgwrHza5UGmJ6y8ud5UCG) 也已 Ready，对应 `f9aa356`。这证明构建部署完成，不代表新协调器已经用线上凭据跑通。
 
-同一 checker 对候选通过，基线因为错误成功提示被预期断言拒绝；[该 head 的 Web CI](https://github.com/gduf-community/ai-data-competitions-ui/actions/runs/45754315704) 4 个作业成功。精确回执已走过 **Preview** 的 REST/MCP 调用方报告通路；**生产**验证的是接口、鉴权和两端结果一致，使用合成样例，不能说该 PR 已在生产自动复验。PR 尚未合并，不存在可核实的合并后结果。
+当前项目变量仅有生产的 `GOVERNANCE_KEY_SHA256`，以及限定旧 `prototype/pair-evidence` 分支的 Preview 摘要。新分支缺 Preview 鉴权配置，新协调器还缺 `GOVERNANCE_GITHUB_TOKEN`、`GOVERNANCE_RUNNER_SHA` 和适当的 `GOVERNANCE_RUNNER_REF`。连接器目前只可见 math-vault，无法通过它配置本项目。不要把密钥复制到聊天、仓库或日志中。
 
-## 下一步顺序
+上线顺序：
 
-1. 私仓资格探针已修复并实测。接入执行器时仍要确保每次执行都用专属委派组，任务启动前上限已生效，失败要停止并保留诊断。
-2. 在私仓走完一次受控触发、按精确身份验证、保存可追溯回执、可信提交和结果复查。先固定已审查目标，不让任意 PR 自动获得执行机会。
-3. 再接组织仓库的人工触发试点，先只向审查者展示证据，不作合并门禁。拿到一批受控记录后才扩展触发和规则；由组织维护者决定何时纳入必需检查。
+1. 审查整合 PR。现有真实运行用 `push` 触发；`workflow_dispatch` 要求该工作流先进入默认分支，其远程派发路径尚未真实执行。
+2. 在 Vercel 为目标环境配置鉴权、最小 GitHub 权限和已审查执行器 SHA/ref。读取治理私仓 Actions 工件只需要读取权限；派发还需 Actions 写权限。
+3. 对目标部署执行下面的客户端，复核真实工件在部署后的 REST/MCP 上一致，再决定生产切换。生产环境目前未做此项验收。
+
+```sh
+# GOVERNANCE_KEY 由部署方安全注入；不在命令行内写值。
+GOVERNANCE_ENDPOINT=https://YOUR-DEPLOYMENT/api/workflow \
+  node pilot/verify-service.mjs 45792102292
+```
+
+不设置 `GOVERNANCE_ENDPOINT` 时，客户端启动本地服务。可用 `PREVIEW_OUTPUT=/path/to/output` 选择打包产物；用 `GOVERNANCE_GITHUB_TOKEN` 和 `GOVERNANCE_RUNNER_SHA` 安全配置读取身份与执行器版本。客户端不读取或执行 Web 产品代码。
+
+仍待后续验收：部署环境的真实调用、默认分支的远程派发、#231 的人工合并，以及合并后实际 main 的回归。当前不宣称组织范围自动治理已经完成。
