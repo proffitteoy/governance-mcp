@@ -1,4 +1,8 @@
 import argparse
+import hashlib
+import tempfile
+import subprocess
+import copy
 import importlib.util
 import contextlib
 import io
@@ -17,59 +21,82 @@ spec.loader.exec_module(caller)
 
 class CallerTest(unittest.TestCase):
     def setUp(self):
-        self.args = argparse.Namespace(pr=1, checkout=".", checker="1"*40, run_id=3)
-        self.target = dict(revision="2"*40, baseRevision="3"*40, pullRequest=1)
-        self.receipt = dict(operation=caller.spec["OPERATION"], commitment=caller.spec["COMMITMENT"],
-                            target=self.target, evidence=dict(operation=caller.spec["OPERATION"],
-                            target=self.target, positive="passed", negative="rejected"))
-        self.run = dict(id=3, repository=dict(full_name=caller.REPO), event="pull_request",
-                        head_sha=self.target["revision"], status="completed", conclusion="success",
-                        pull_requests=[dict(number=1, head=dict(sha=self.target["revision"]),
-                                            base=dict(sha=self.target["baseRevision"]))])
-        self.send = Mock(return_value={**self.receipt, "status": "caller_reported_pass"})
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.args = argparse.Namespace(pr=1, receipt=Path(directory.name)/"receipt.json", run_id=None)
+        self.pr = dict(number=1, head=dict(repo=dict(full_name=caller.REPO), sha="1"*40),
+                       base=dict(repo=dict(full_name=caller.REPO), sha="2"*40))
+        self.latest = self.pr
+        self.after = self.pr
+        self.check = caller.CHECKER
+        self.reads = 0
+        self.target = caller.target(self.pr, 1, self.get)
+        self.ev = dict(target=self.target,operation=caller.OPERATION,positive="passed",negative="rejected")
+        self.receipt = dict(target=self.target,operation=caller.OPERATION,commitment=caller.COMMITMENT,evidence=self.ev)
+        self.send = Mock(return_value={**self.receipt,"status":"caller_reported_pass"})
 
-    def exercise(self, changed=False):
-        targets = [self.target, dict(self.target, baseRevision="4"*40) if changed else self.target, self.target]
-        with patch.object(caller, "target", side_effect=targets), patch.object(caller, "generate", return_value=self.receipt):
-            return caller.execute(self.args, Mock(side_effect=[{}, self.run, {}, {}]), self.send)
+    def get(self, path):
+        if path == "pulls/1":
+            self.reads += 1
+            return [self.pr,self.latest,self.after][self.reads-1]
+        if path == "actions/runs/3":
+            return dict(id=3, repository=dict(full_name=caller.REPO), event="pull_request",
+                        head_sha="1"*40, status="completed", conclusion="success",
+                        pull_requests=[self.pr])
+        filename, revision = path.removeprefix("contents/").split("?ref=")
+        return dict(path=filename,type="file",sha=self.check if filename==caller.CHECK else revision)
 
-    def test_submit(self):
-        self.exercise()
-        self.send.assert_called_once_with(self.receipt)
-        self.assertEqual(self.receipt["evidence"]["ci"]["runId"], 3)
+    def write(self):
+        raw = caller.json.dumps(self.receipt).encode()
+        self.args.receipt.write_bytes(raw)
+        self.args.receipt_sha256 = hashlib.sha256(raw).hexdigest()
 
-    def test_changed_while_submitting(self):
-        with patch.object(caller, "target", side_effect=[self.target, self.target, {}]), patch.object(caller, "generate", return_value=self.receipt):
-            with self.assertRaisesRegex(ValueError, "during submission"):
-                caller.execute(self.args, Mock(side_effect=[{}, self.run, {}, {}]), self.send)
+    def test_submit_cli_without_executor(self):
+        self.write()
+        argv = ["pilot","1",str(self.args.receipt),"--receipt-sha256",self.args.receipt_sha256,
+                "--run-id","3","--submit"]
+        with patch("sys.argv", argv), patch.dict(os.environ,{"GOVERNANCE_KEY":"synthetic"}), patch.object(caller,"github",self.get), patch.object(caller,"governance",self.send), patch.object(subprocess,"Popen",side_effect=AssertionError("executed child")), contextlib.redirect_stdout(io.StringIO()):
+            caller.main()
+        self.send.assert_called_once()
+        self.assertEqual(self.send.call_args.args[0]["evidence"]["ci"]["runId"],3)
 
-    def test_mismatched_service_target(self):
+    def test_reject_before_send(self):
+        for change in ("head","base","checker","blob","missing","ci","digest"):
+            with self.subTest(change=change):
+                self.latest = copy.deepcopy(self.pr)
+                self.reads = 0
+                self.check = caller.CHECKER
+                candidate = copy.deepcopy(self.receipt)
+                if change in ("head","base"):
+                    self.latest[change]["sha"] = "9"*40
+                elif change=="checker":
+                    self.check = "3"*40
+                elif change=="blob":
+                    candidate["evidence"]["target"]["storage"] = "4"*40
+                elif change=="missing":
+                    del candidate["evidence"]["positive"]
+                    self.args.run_id = 3
+                elif change=="ci":
+                    candidate["evidence"]["ci"] = dict(runId=3,headSha="1"*40,conclusion="failure")
+                raw = caller.json.dumps(candidate).encode()
+                self.args.receipt.write_bytes(raw)
+                self.args.receipt_sha256 = hashlib.sha256(raw).hexdigest() if change!="digest" else "0"*64
+                with self.assertRaises(ValueError):
+                    caller.execute(self.args,self.get,self.send)
+                self.send.assert_not_called()
+
+    def test_moved_after_submission(self):
+        self.write()
+        self.after = copy.deepcopy(self.pr)
+        self.after["head"]["sha"] = "9"*40
+        with self.assertRaisesRegex(ValueError,"during submission"):
+            caller.execute(self.args,self.get,self.send)
+
+    def test_wrong_reply(self):
+        self.write()
         self.send.return_value["target"] = {}
-        with self.assertRaisesRegex(ValueError, "Service"):
-            self.exercise()
-
-    def test_moved_base(self):
-        with self.assertRaisesRegex(ValueError, "changed"):
-            self.exercise(True)
-        self.send.assert_not_called()
-
-    def test_green_without_behavior(self):
-        del self.receipt["evidence"]
-        with self.assertRaisesRegex(ValueError, "behavior"):
-            self.exercise()
-        self.send.assert_not_called()
-
-    def test_wrong_run(self):
-        self.run["pull_requests"][0]["number"] = 2
-        with self.assertRaisesRegex(ValueError, "CI run"):
-            self.exercise()
-        self.send.assert_not_called()
-
-    def test_old_checker_receipt(self):
-        self.receipt["evidence"]["target"] = dict(self.target, check="5"*40)
-        with self.assertRaisesRegex(ValueError, "stale"):
-            self.exercise()
-        self.send.assert_not_called()
+        with self.assertRaisesRegex(ValueError,"Service"):
+            caller.execute(self.args,self.get,self.send)
 
 
 class TransportTest(unittest.TestCase):
@@ -85,20 +112,6 @@ class TransportTest(unittest.TestCase):
             self.assertEqual(url, caller.PREVIEW)
             self.assertEqual(headers["Authorization"], "Bearer service-test")
             self.assertEqual(headers["x-vercel-trusted-oidc-idp-token"], "identity-test")
-
-    def test_checker_environment(self):
-        with patch.dict(os.environ, {"GOVERNANCE_KEY":"service-test","GH_TOKEN":"github-test",
-                                     "VERCEL_OIDC_TOKEN":"identity-test"}), patch.object(caller.subprocess, "run") as run:
-            run.return_value = Mock(returncode=0, stdout=b"{}")
-            caller.generate(".", {})
-            self.assertEqual(set(run.call_args.kwargs["env"]), {"HOME","PATH","GIT_CONFIG_NOSYSTEM"})
-
-    def test_arbitrary_endpoint_is_private_error(self):
-        with patch("sys.argv", ["pilot","231",".","--checker","x","--submit","https://invalid.example/private-marker"]), contextlib.redirect_stderr(io.StringIO()) as err, patch.object(caller, "exchange") as send:
-            with self.assertRaises(SystemExit):
-                caller.main()
-            send.assert_not_called()
-            self.assertNotIn("private-marker", err.getvalue())
 
     def test_http_submission_with_synthetic_identity(self):
         captured = []

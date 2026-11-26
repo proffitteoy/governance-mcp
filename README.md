@@ -78,20 +78,22 @@ PREVIEW_OUTPUT="$tmp/output" node --test workflow.test.mjs
 缺行为证据不能靠 CI 绿灯补足，任一目标身份变更须重新运行。
 候选通过且基线被拒仅表示 `caller_reported_pass`，不表示服务已独立核实 GitHub、运行记录或行为。
 
-### 复现报名草稿 PR 的行为回执
+### 分两段验证和提交报名草稿回执
 
-1. 读取本仓约定的平台 PR（GitHub REST `GET /repos/gduf-community/ai-data-competitions-ui/pulls/<number>`），保存原始 JSON 到本地 `pr.json`。检出并审查响应给出的 head 和 base；在调用方安装同一 lockfile 的依赖。
-2. 在不放入服务密钥、最好禁止联网的独立环境运行 `python3 pilot/application-draft-receipt.py /path/to/reviewed/web pr.json > receipt.json`。检查器只接受来自该 Web 仓的同仓 PR；用两份隔离的 worktree 执行同一份候选测试。基线的预期失败不计作运行基础设施错误。
-3. 由单独的调用进程把同一 JSON 发送给 REST 或 MCP 工具。先去掉 `evidence` 检查无回执状态，再提交完整回执；如已查到实际 PR CI，可另附匹配的 run ID、head SHA 和结论。最终再读一次 GitHub 的 head：如果已更新，不继续沿用旧回执。服务端不自行查 GitHub，旧回执和新目标相对比不匹配时才拒绝沿用。
-
-### 调用方一键验证报名草稿 PR
-
-在隔离的调用方环境准备 Web clone、目标 head/base 对象以及从相同锁文件安装的依赖。先审查候选 checker，固定其 Git blob。以下命令默认只输出本地 JSON，实时读取 GitHub 两次；无需服务凭据。
+**阶段一：隔离执行器。** 由调用方准备一次性 VM 或容器，使用可信治理工具副本和已审查的 Web PR。执行器只能访问所需 checkout、锁定依赖和输出目录。不要挂载提交方 HOME、凭据文件、宿主 socket、治理仓可写目录或共享进程空间。启动执行器前准备好 PR 的 GitHub REST JSON、head/base 对象和依赖；运行 checker 时关闭网络。Linux 上可在无凭据的专用执行账户使用仓内 Bubblewrap 入口。它创建独立的挂载、PID 和网络命名空间，只读挂载指定 Git 对象库、依赖、PR JSON 与运行时，在临时文件系统生成 worktree。宿主需提供 Bubblewrap、Python、Git、Node 及标准 Debian 系统目录。
 
 ```sh
-python3 pilot/draft-pr.py 231 /path/to/web --checker 84b1a059d67ad95f31787958103af8dda11c369f --run-id 45754315704
+sh pilot/isolated-draft.sh /path/to/web pr.json > receipt.json
 ```
 
-可省略 `--run-id`。提供时要求 GitHub 的 pull_request 运行同时匹配仓库、PR、head 和 base。私有读取使用调用方已有的 `GH_TOKEN`。向可信 Preview 提交时，在调用进程提供 `GOVERNANCE_KEY` 并加 `--submit https://governance-p6lmuftv4-proffitteoys-projects.vercel.app/api/workflow`。凭据只用于对应的 HTTPS 请求，HTTP 重定向被拒绝。回执生成子进程使用独立环境，测试进程由已有生成器再次清理环境。使用隔离执行器运行已审查代码；环境变量清理本身不提供操作系统隔离。提交地址固定为已验收 Preview。若当前环境有已授权 VERCEL_OIDC_TOKEN，只随治理请求发送。服务回复须匹配完整目标、操作和承诺。提交前后均复读 PR；这些请求无法组成原子事务，调用方须按回执中的 revision 使用结果。
+候选与基线均运行候选 checker，基线须命中预期断言。执行器退出后由可信调度方收集 JSON 并登记其 SHA-256。经只读工件通道交给提交方，从可信运行记录单独取得摘要。摘要绑定传输的字节；执行结果的可信度仍取决于执行器及工件来源。工作树和清空环境变量都不能替代系统隔离。
 
-运行调用方受控测试：`python3 -B pilot/test_draft_pr.py`。
+**阶段二：可信提交方。** 只需治理工具和回执 JSON，无需 Web checkout、Node 或执行器。下面的命令从 GitHub 重新核对仓库、PR、head/base、五个文件 blob、固定 checker 和指定 Actions 运行。默认只验证并输出回执；添加 `--submit` 才向固定 Preview 提交。
+
+```sh
+python3 -I pilot/draft-pr.py 231 receipt.json --receipt-sha256 "$EXECUTOR_RECEIPT_SHA256" --run-id 45754315704 --submit
+```
+
+服务密钥 `GOVERNANCE_KEY` 和现有 Preview 身份 `VERCEL_OIDC_TOKEN` 只配置在提交方。GitHub 读取可使用独立的 `GH_TOKEN`。已有 CI 字段必须匹配真实运行；行为证据须同时满足候选通过和基线被拒。提交前后复读 PR，返回结论只适用于回执中的提交。复读与 HTTP 提交不能组成原子事务。
+
+运行回归测试：`python3 -B pilot/test_draft_pr.py`。
