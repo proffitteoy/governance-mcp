@@ -21,6 +21,6 @@ First, read recent commits, reverts, review comments, agent instruction files, a
 3. **Test the behavior.** Fix or delete any test that still passes when the behavior it checks breaks, or that fails when only the internals change.
 4. **Write docs or agent rules last, only for judgment calls.** Nothing fails when an agent skips them.
 
-## Apply to this pilot
+## Apply to the requested repository or PR
 
-Inspect authorized history read-only. Record two independent occurrences before calling a class recurrent. For the registration window, retain the wrong-precedence counterexample in the caller's pilot. This is a candidate class until two occurrences are established. Limit edits to the governance review branch. Report the rule, the observable failure and its source.
+Read the target repository's AGENT.md, AGENTS.md, README and relevant docs before changing code. Inspect the supplied PR, affected consumers, recent corrections and authorized history. Record two independent occurrences before calling a class recurrent. Use the caller's authorized tools to make the smallest effective correction and prove that its check detects the original mistake. Preserve unrelated work. Report the concrete defect, its source, the correction and observed verification; keep unproven findings separate. Carry remaining findings and target revisions into the next governance checkpoint.

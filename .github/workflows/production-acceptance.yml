@@ -1,14 +1,15 @@
-name: Production governance acceptance
+name: Production MCP acceptance
 on:
   workflow_run:
-    workflows: ['Reviewed PR governance']
+    workflows: ['Governance service checks']
     types: [completed]
     branches: [main]
   workflow_dispatch:
     inputs:
-      run_id:
-        description: Completed main-branch governance run
-        required: true
+      target:
+        description: GitHub PR or repository to inspect through the production MCP
+        default: https://github.com/gduf-community/ai-data-competitions-ui/pull/231
+        required: false
         type: string
 permissions:
   contents: read
@@ -35,13 +36,14 @@ jobs:
         env:
           GOVERNANCE_ENDPOINT: https://governance-mcp.vercel.app/api/workflow
           GOVERNANCE_GITHUB_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          TARGET: ${{ inputs.target || 'https://github.com/gduf-community/ai-data-competitions-ui/pull/231' }}
         run: |
           set -eu
-          node pilot/verify-service.mjs "$RUN_ID" > "$RUNNER_TEMP/production.json"
+          node pilot/verify-service.mjs --wait-production
+          node pilot/verify-service.mjs --service "$TARGET" > "$RUNNER_TEMP/production.json"
           cat "$RUNNER_TEMP/production.json"
-          printf '### Production governance accepted\n\nREST and MCP read the actual main-branch execution and agree.\n\nProduction: https://governance-mcp.vercel.app\n\nSource: `%s`\n\nExecution: %s\n' \
-            "$GITHUB_SHA" "$RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Production MCP accepted\n\nThe client supplied PR/repository targets, loaded complete Skills, read source context and resumed governance through production.\n\nProduction: https://governance-mcp.vercel.app\n\nSource: `%s`\n' \
+            "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: production-governance

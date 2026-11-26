@@ -1,9 +1,24 @@
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 const policy = JSON.parse(readFileSync(new URL("./policy.json", import.meta.url), "utf8"));
 const methods = {
   behavior: readFileSync(new URL("./pstack/skills/principle-test-behavior-not-implementation/SKILL.md",import.meta.url),"utf8"),
   correct: readFileSync(new URL("./pstack/skills/correct/SKILL.md",import.meta.url),"utf8"),
   maintain: readFileSync(new URL("./pstack/skills/maintain-verification-skill/SKILL.md",import.meta.url),"utf8")
+};
+const skillNames = {behavior:"principle-test-behavior-not-implementation",correct:"correct",maintain:"maintain-verification-skill"};
+export const skillCatalog = Object.entries(skillNames).map(([key,name]) => ({name,
+  description:methods[key].match(/description: "(.*)"/)?.[1] ?? name,
+  sha256:createHash("sha256").update(methods[key]).digest("hex"),
+  uri:`governance://skills/${name}`}));
+export function readGovernanceSkill(name) {
+  const key = Object.keys(skillNames).find(key => skillNames[key] === name);
+  if (!key) throw new TypeError("Choose a skill from the governance skill catalog");
+  return {...skillCatalog.find(skill => skill.name === name),content:methods[key],format:"markdown"};
+}
+const registrationMethods = {...methods,
+  behavior:methods.behavior + "\n\n## Registration display acceptance\n\nStructured dates take precedence over legacy text; missing dates preserve legacy text, otherwise show pending. Inspect the actual formatter and competition-card consumer.",
+  maintain:methods.maintain + "\n\n## Registration compatibility adapter\n\nCompare the observed entry, consumer and verifier blob IDs with the reviewed baseline. Changed identities invalidate previous evidence.",
 };
 export const entryPath = "src/lib/competition-date.ts";
 export const consumerPath = "src/components/competitions/competition-card.tsx";
@@ -39,7 +54,7 @@ export function advance(request) {
       request.commitment !== commitment || request.operation !== operation) throw Error("invalid plan");
   const {target, evidence} = request;
   const plan = { project: "gduf-community/ai-data-competitions-ui", target, commitment, operation,
-    context: [entryPath, consumerPath], methods, stage: "registration_display", independentlyVerified: false };
+    context: [entryPath, consumerPath], methods:registrationMethods, stage: "registration_display", independentlyVerified: false };
   if (!same(target, baseline)) return {...plan, status:"unverified", next:"review_changed_context_and_rebaseline"};
   if (evidence === undefined) return {...plan, status:"unverified", next:"run_allowlisted_pilot_locally"};
   if (!shape(evidence, ["target","operation","positive","negative"]) || !validTarget(evidence.target) ||

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { unzipSync } from "fflate";
-import { advancePR } from "./workflow.mjs";
+import { advancePR, skillCatalog, readGovernanceSkill } from "./workflow.mjs";
 
 export const policy = JSON.parse(readFileSync(new URL("./policy.json", import.meta.url), "utf8"));
 export const deployment = (() => {
@@ -19,7 +19,11 @@ const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const same = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]);
 
 async function bounded(response, limit) {
-  requireValue(response.ok, `Dependency returned HTTP ${response.status}; retry after checking access.`, 502);
+  if (!response.ok) {
+    const error = new GovernanceError(`GitHub returned HTTP ${response.status}; check repository access or retry later.`,response.status===404 ? 404 : 502);
+    error.upstreamStatus = response.status;
+    throw error;
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of response.body) {
@@ -36,7 +40,7 @@ async function bounded(response, limit) {
 // Tokens go only to api.github.com. Signed artifact downloads use no credentials.
 export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetcher = fetch) {
   return async (path, body) => {
-    requireValue(path === "user" || (typeof path === "string" && /^repos\/[\w.-]+\/[\w.-]+\//.test(path) && !path.includes("..")), "Invalid GitHub path.");
+    requireValue(path === "user" || (typeof path === "string" && /^repos\/[\w.-]+\/[\w.-]+(?:\/|$)/.test(path) && !path.includes("..")), "Invalid GitHub path.");
     const headers = {accept:"application/vnd.github+json", "x-github-api-version":"2022-11-28"};
     if (token) headers.authorization = `Bearer ${token}`;
     if (body) headers["content-type"] = "application/json";
@@ -79,14 +83,8 @@ async function snapshot(get) {
   return {pr,target};
 }
 
-export const governanceInputSchema = {
-  type:"object",additionalProperties:false,required:["action","repository","pullRequest"],
-  properties:{action:{enum:["inspect","start","status"]},repository:{const:policy.repository,type:"string"},
-    pullRequest:{const:policy.pullRequest,type:"integer"},runId:{type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER}},
-};
-
 // GitHub stores execution history and artifacts. No in-memory job state is relied on.
-export async function govern(input, {github = githubClient(), runnerSha = process.env.GOVERNANCE_RUNNER_SHA ?? deployment.revision,
+export async function verifyPilot(input, {github = githubClient(), runnerSha = process.env.GOVERNANCE_RUNNER_SHA ?? deployment.revision,
   runnerRef = process.env.GOVERNANCE_RUNNER_REF ?? "main"} = {}) {
   requireValue(input && typeof input === "object" && !Array.isArray(input) &&
     Object.keys(input).every(k => ["action","repository","pullRequest","runId"].includes(k)) &&
@@ -172,4 +170,235 @@ export async function govern(input, {github = githubClient(), runnerSha = proces
     evidence:{positive:receipt.evidence.positive,negative:receipt.evidence.negative,
       receiptSha256:digest(raw),artifactId:artifact.id,artifactDigest:artifact.digest},
     ci};
+}
+
+const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/;
+const targetProperties = {
+  target:{type:"string",maxLength:2048,description:"GitHub PR/repository URL, or owner/repository."},
+  repository:{type:"string",maxLength:200,description:"Repository in owner/name form; alternative to target."},
+  pullRequest:{type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER},
+  ref:{type:"string",minLength:1,maxLength:200,description:"Optional branch, tag or commit for repository governance."},
+};
+const checkpointSchema = {type:"object",additionalProperties:false,required:["target","skillVersions"],properties:{
+  target:{type:"object",additionalProperties:false,required:["repository","revision"],properties:{
+    repository:{type:"string"},pullRequest:{type:"integer",minimum:1},revision:{type:"string",pattern:"^[a-f0-9]{40}$"},
+    baseRevision:{type:"string",pattern:"^[a-f0-9]{40}$"},ref:{type:"string"}}},
+  skillVersions:{type:"object",additionalProperties:{type:"string",pattern:"^[a-f0-9]{64}$"}},
+  summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},
+}};
+export const governanceInputSchema = {type:"object",additionalProperties:false,
+  anyOf:[{required:["target"]},{required:["repository"]}],properties:{...targetProperties,
+    action:{enum:["inspect","start","resume","status","record"],default:"inspect"},
+    checkpoint:checkpointSchema,
+    report:{type:"object",additionalProperties:false,required:["summary"],properties:{
+      summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}}}},
+    runId:{type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER,
+      description:"Optional legacy #231 evidence lookup only. Omit for normal PR/repository governance."},
+  }};
+export const skillInputSchema = {type:"object",additionalProperties:false,required:["name"],properties:{
+  name:{enum:skillCatalog.map(skill=>skill.name)},...targetProperties}};
+export const contextInputSchema = {type:"object",additionalProperties:false,
+  anyOf:[{required:["target"]},{required:["repository"]}],properties:{...targetProperties,
+    section:{enum:["overview","files","discussion","ci"],default:"overview"},
+    path:{type:"string",maxLength:500,description:"Read a repository file/directory at the exact target revision."},
+    side:{enum:["head","base"],default:"head"},page:{type:"integer",minimum:1,maximum:1000},
+    limit:{type:"integer",minimum:1,maximum:30,default:20},
+  }};
+
+function fields(input, allowed) {
+  requireValue(input && typeof input === "object" && !Array.isArray(input) &&
+    Object.keys(input).every(key=>allowed.includes(key)),"Unexpected request fields.");
+}
+
+export function normalizeTarget(input) {
+  requireValue(input && typeof input === "object","Provide a GitHub PR or repository target.");
+  let selected;
+  function parse(value) {
+    requireValue(typeof value === "string" && value.length <= 2048,"Provide a GitHub URL or owner/repository.");
+    if (repositoryPattern.test(value) && !value.includes("..")) return {repository:value};
+    let url;
+    try { url = new URL(value); } catch { throw new GovernanceError("Expected a GitHub PR URL, repository URL or owner/repository."); }
+    requireValue(url.protocol === "https:" && url.hostname === "github.com" && !url.port && !url.username && !url.password,
+      "Use an HTTPS github.com PR or repository URL.");
+    const match = url.pathname.match(/^\/([A-Za-z0-9][A-Za-z0-9_.-]*)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/pull\/([1-9]\d*))?\/?$/);
+    requireValue(match && !match[1].includes("..") && !match[2].includes(".."),"Expected a repository URL or /owner/repo/pull/number.");
+    const target = {repository:`${match[1]}/${match[2]}`};
+    if (match[3]) target.pullRequest = Number(match[3]);
+    return target;
+  }
+  if (input.target !== undefined) selected = parse(input.target);
+  if (input.repository !== undefined) {
+    const alternate = parse(input.repository);
+    requireValue(!selected || (selected.repository.toLowerCase() === alternate.repository.toLowerCase() &&
+      (alternate.pullRequest === undefined || alternate.pullRequest === selected.pullRequest)),"Conflicting repository targets.");
+    selected ??= alternate;
+  }
+  requireValue(selected,"Provide target or repository.");
+  if (input.pullRequest !== undefined) {
+    requireValue(positiveRequest(input.pullRequest) && (selected.pullRequest === undefined || selected.pullRequest === input.pullRequest),
+      "Invalid or conflicting PR number.");
+    selected.pullRequest = input.pullRequest;
+  }
+  if (selected.pullRequest !== undefined) requireValue(positiveRequest(selected.pullRequest),"Invalid PR number.");
+  if (input.ref !== undefined) {
+    requireValue(typeof input.ref === "string" && /^[\w./-]{1,200}$/.test(input.ref) && !input.ref.includes("..") &&
+      selected.pullRequest === undefined,"ref is available for repository targets; PR revisions come from GitHub.");
+    selected.ref = input.ref;
+  }
+  return selected;
+}
+const positiveRequest = value => Number.isSafeInteger(value) && value > 0;
+
+async function targetSnapshot(selection, get) {
+  const prefix = `repos/${selection.repository}`;
+  let repository, pr, revision, baseRevision;
+  if (selection.pullRequest !== undefined) {
+    pr = await get(`${prefix}/pulls/${selection.pullRequest}`);
+    requireValue(pr.number === selection.pullRequest && pr.base?.repo?.full_name?.toLowerCase() === selection.repository.toLowerCase() &&
+      sha(pr.head?.sha) && sha(pr.base?.sha),"GitHub returned an inconsistent PR identity.",502);
+    repository = pr.base.repo;
+    revision = pr.head.sha;
+    baseRevision = pr.base.sha;
+  } else {
+    repository = await get(prefix);
+    requireValue(repository.full_name?.toLowerCase() === selection.repository.toLowerCase() &&
+      typeof repository.default_branch === "string","GitHub returned an inconsistent repository identity.",502);
+    revision = (await get(`${prefix}/commits/${encodeURIComponent(selection.ref ?? repository.default_branch)}`)).sha;
+    requireValue(sha(revision),"GitHub did not return a commit for this repository.",502);
+  }
+  const target = {repository:repository.full_name,...(pr ? {pullRequest:pr.number,baseRevision} :
+    {ref:selection.ref ?? repository.default_branch}),revision};
+  const sourceRepository = pr?.head?.repo?.full_name ?? repository.full_name;
+  requireValue(repositoryPattern.test(sourceRepository),"PR source repository is unavailable.",502);
+  return {target,sourceRepository,overview:pr ? {
+    kind:"pull_request",url:`https://github.com/${target.repository}/pull/${pr.number}`,title:pr.title,
+    description:(pr.body ?? "").slice(0,8000),descriptionTruncated:(pr.body?.length ?? 0)>8000,
+    state:pr.merged ? "merged" : pr.state,draft:Boolean(pr.draft),headBranch:pr.head.ref,baseBranch:pr.base.ref,
+    changedFiles:pr.changed_files,additions:pr.additions,deletions:pr.deletions,mergeRevision:pr.merged ? pr.merge_commit_sha : null,
+  } : {kind:"repository",url:`https://github.com/${target.repository}`,description:repository.description,
+    defaultBranch:repository.default_branch,private:Boolean(repository.private)}};
+}
+
+function pageRequest(input) {
+  const page=input.page ?? 1,limit=input.limit ?? 20;
+  requireValue(positiveRequest(page) && page<=1000 && positiveRequest(limit) && limit<=30,"Use page >= 1 and limit between 1 and 30.");
+  return {page,limit};
+}
+async function instructionFiles(snapshot,get) {
+  const files = await get(`repos/${snapshot.sourceRepository}/contents?ref=${snapshot.target.revision}`);
+  requireValue(Array.isArray(files),"Repository root is unavailable.",502);
+  return files.filter(file=>/^(AGENTS?\.md|README(?:\.[\w-]+)?|docs)$/i.test(file.name)).map(file=>({
+    path:file.path,type:file.type,sha:file.sha,
+    readWith:{tool:"governance_read_context",arguments:{repository:snapshot.target.repository,
+      ...(snapshot.target.pullRequest ? {pullRequest:snapshot.target.pullRequest} : {ref:snapshot.target.revision}),path:file.path}},
+  }));
+}
+
+export function getSkill(input) {
+  fields(input,["name",...Object.keys(targetProperties)]);
+  const skill = readGovernanceSkill(input.name);
+  return {...skill,...(input.target !== undefined || input.repository !== undefined ? {target:normalizeTarget(input)} : {}),
+    executor:"calling_ai",instructions:"Read this complete Skill, then use the target context and your authorized tools. Follow the target repository's instructions. Record observed evidence and carry unresolved findings into the next checkpoint."};
+}
+
+export async function readContext(input,{github=githubClient()}={}) {
+  fields(input,[...Object.keys(targetProperties),"section","path","side","page","limit"]);
+  const selection=normalizeTarget(input),snap=await targetSnapshot(selection,github);
+  const {page,limit}=pageRequest(input);
+  requireValue(input.side === undefined || ["head","base"].includes(input.side),"Choose head or base.");
+  if (input.path !== undefined) {
+    requireValue(typeof input.path === "string" && input.path.length<=500 && !input.path.startsWith("/") &&
+      !input.path.includes("\\") && !input.path.split("/").some(part=>["..",".git",""].includes(part)),"Use a relative repository path without traversal.");
+    requireValue(input.side !== "base" || snap.target.baseRevision,"A base side is available only for PR targets.");
+    const revision=input.side === "base" ? snap.target.baseRevision : snap.target.revision;
+    const repository=input.side === "base" ? snap.target.repository : snap.sourceRepository;
+    const file=await github(`repos/${repository}/contents/${input.path.split("/").map(encodeURIComponent).join("/")}?ref=${revision}`);
+    if (Array.isArray(file)) return {target:snap.target,path:input.path,revision,entries:file.slice((page-1)*limit,page*limit)
+      .map(file=>({path:file.path,type:file.type,sha:file.sha})),page,limit,hasMore:file.length>page*limit};
+    requireValue(file.type === "file" && file.path === input.path && sha(file.sha),"Requested file is unavailable.",502);
+    if (file.encoding !== "base64" || typeof file.content !== "string" || file.size>200000) {
+      return {target:snap.target,path:file.path,revision,sha:file.sha,status:"content_unavailable",next:"read_with_authorized_repository_tools"};
+    }
+    const bytes=Buffer.from(file.content,"base64");
+    requireValue(!bytes.includes(0),"This context tool reads text files only.");
+    const content=bytes.toString("utf8");
+    return {target:snap.target,path:file.path,revision,sha:file.sha,content:content.slice(0,30000),truncated:content.length>30000};
+  }
+  const section=input.section ?? "overview";
+  requireValue(["overview","files","discussion","ci"].includes(section),"Choose overview, files, discussion or ci.");
+  if (section === "overview") return {...snap,sourceRepository:snap.sourceRepository,instructions:await instructionFiles(snap,github),skills:skillCatalog};
+  if (section === "files") {
+    requireValue(snap.target.pullRequest,"Changed files are available for PR targets; use path for repository directories.");
+    const files=await github(`repos/${snap.target.repository}/pulls/${snap.target.pullRequest}/files?per_page=${limit}&page=${page}`);
+    requireValue(Array.isArray(files),"PR file list is unavailable.",502);
+    return {target:snap.target,files:files.map(file=>({path:file.filename,previousPath:file.previous_filename,
+      status:file.status,sha:file.sha,additions:file.additions,deletions:file.deletions,patch:file.patch?.slice(0,10000) ?? null,
+      patchTruncated:!file.patch || file.patch.length>10000})),page,limit,hasMore:files.length===limit};
+  }
+  if (section === "discussion") {
+    requireValue(snap.target.pullRequest,"Discussion is available for PR targets.");
+    const prefix=`repos/${snap.target.repository}`;
+    const [comments,reviews,inline]=await Promise.all([
+      github(`${prefix}/issues/${snap.target.pullRequest}/comments?per_page=${limit}&page=${page}`),
+      github(`${prefix}/pulls/${snap.target.pullRequest}/reviews?per_page=${limit}&page=${page}`),
+      github(`${prefix}/pulls/${snap.target.pullRequest}/comments?per_page=${limit}&page=${page}`),
+    ]);
+    requireValue([comments,reviews,inline].every(Array.isArray),"PR conversation is unavailable.",502);
+    const present=comment=>({id:comment.id,author:comment.user?.login,body:comment.body?.slice(0,4000),
+      truncated:(comment.body?.length ?? 0)>4000,url:comment.html_url,state:comment.state,path:comment.path,
+      line:comment.line,updatedAt:comment.updated_at ?? comment.submitted_at});
+    return {target:snap.target,comments:comments.map(present),reviews:reviews.map(present),inlineComments:inline.map(present),
+      page,limit,hasMore:[comments,reviews,inline].some(list=>list.length===limit)};
+  }
+  const runs=await github(`repos/${snap.target.repository}/actions/runs?head_sha=${snap.target.revision}&per_page=${limit}&page=${page}`);
+  return {target:snap.target,runs:(runs.workflow_runs ?? []).map(run=>({id:run.id,name:run.name,headSha:run.head_sha,
+    status:run.status,conclusion:run.conclusion,url:run.html_url,scope:"ci_only"})),page,limit,hasMore:(runs.workflow_runs?.length ?? 0)===limit};
+}
+
+export async function govern(input,options={}) {
+  fields(input,[...Object.keys(targetProperties),"action","checkpoint","report","runId"]);
+  const selection=normalizeTarget(input),action=input.action ?? "inspect";
+  requireValue(["inspect","start","resume","status","record"].includes(action),"Choose inspect, start, resume, status or record.");
+  if (input.runId !== undefined) {
+    requireValue(action === "status","runId is an optional legacy evidence lookup; omit it for normal governance.");
+    return verifyPilot({...selection,action,runId:input.runId},options);
+  }
+  const snap=await targetSnapshot(selection,options.github ?? githubClient());
+  const versions=Object.fromEntries(skillCatalog.map(skill=>[skill.name,skill.sha256]));
+  const previous=input.checkpoint;
+  if (previous !== undefined) {
+    fields(previous,["target","skillVersions","summary","findings"]);
+    requireValue(previous.target && typeof previous.target === "object" && !Array.isArray(previous.target) &&
+      typeof previous.target.repository === "string" && sha(previous.target.revision) &&
+      previous.skillVersions && typeof previous.skillVersions === "object" && !Array.isArray(previous.skillVersions),"Use a checkpoint returned by governance_workflow.");
+    requireValue((previous.summary===undefined || typeof previous.summary === "string" && previous.summary.length<=2000) &&
+      (previous.findings===undefined || Array.isArray(previous.findings) && previous.findings.length<=20 &&
+        previous.findings.every(item=>typeof item === "string" && item.length<=500)),"Invalid checkpoint report.");
+  }
+  const changed=Boolean(previous && (!same(previous.target,snap.target) || !same(previous.skillVersions,versions)));
+  const report=input.report;
+  if (report !== undefined) {
+    fields(report,["summary","findings"]);
+    requireValue(typeof report.summary === "string" && report.summary.length<=2000 &&
+      (report.findings===undefined || (Array.isArray(report.findings) && report.findings.length<=20 &&
+        report.findings.every(item=>typeof item === "string" && item.length<=500))),"Use a short summary and up to 20 textual findings.");
+  }
+  requireValue(action !== "record" || report,"record requires the caller's report.");
+  const checkpoint={target:snap.target,skillVersions:versions};
+  const retained=changed ? undefined : (report ?? previous);
+  if (retained?.summary !== undefined) checkpoint.summary=retained.summary;
+  if (retained?.findings !== undefined) checkpoint.findings=retained.findings;
+  const nextSkill=changed || action === "resume" || !snap.target.pullRequest ? "maintain-verification-skill" : "principle-test-behavior-not-implementation";
+  return {target:snap.target,overview:snap.overview,status:changed ? "context_changed" :
+      action === "record" ? "caller_reported" : action === "inspect" || action === "status" ? "ready" : "in_progress",
+    executor:"calling_ai",independentlyVerified:false,checkpoint,checkpointStorage:"caller",
+    ...(changed ? {previousCheckpoint:previous,previousCoverage:"unverified"} : {}),
+    ...(report ? {reportSource:"caller_reported"} : {}),
+    instructions:await instructionFiles(snap,options.github ?? githubClient()),skills:skillCatalog,
+    next:{tool:"governance_get_skill",arguments:{name:nextSkill,repository:snap.target.repository,
+      ...(snap.target.pullRequest ? {pullRequest:snap.target.pullRequest} : {ref:snap.target.revision})}},
+    workflow:["Read repository instructions and relevant source with governance_read_context.",
+      "Load the appropriate complete Skill with governance_get_skill; the calling AI performs the analysis and authorized work.",
+      "Verify concrete observations with the caller's tools. Distinguish observed checks from plans and reports.",
+      "Return a checkpoint with findings and evidence references; preserve it in the caller's workspace or repository for future governance."]};
 }

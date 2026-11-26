@@ -20,9 +20,10 @@ Pick one, and say which:
 
 Only edit the verification skill's own directory (its SKILL.md, features/, and any harness scripts it owns). Never edit product code during a run: a behavior the map describes that the app no longer does is either doc drift (fix the map) or a product regression (report it, don't paper over it in docs).
 
-## Pass for the registration display adapter
+## Apply to ongoing repository governance
 
-1. Inspect the entry and downstream card at the requested revision. Compare the observed entry, consumer and verifier blob IDs with the reviewed baseline.
-2. When a revision or blob changes, mark prior coverage unverified. Read the changed code and its consumers to determine whether the expectation or just the map changed.
-3. Run the permitted contract check in the caller's isolated executor. Record the positive result and the rejected counterexample. A skipped run remains unverified.
-4. If the behavior fails, investigate the observed case. Review the check if it accepts the deliberate deviation. After review rerun both cases before pinning a new baseline. Limit edits to governance assets in this pilot.
+1. Read the current repository instructions and verification documentation. Compare the supplied target and skill versions with the previous governance checkpoint.
+2. When the PR, repository revision or verification method changes, treat previous coverage as historical. Read the affected code and consumers before deciding which checks must be repeated.
+3. Use the caller's authorized tools to inspect source and exercise relevant behavior. Record actual commands, outcomes, links and missing coverage; skipped or unavailable checks remain unverified.
+4. Keep the verification map and its own harness aligned with observed behavior. Report product regressions for a separate authorized correction instead of rewriting expectations to hide them.
+5. Return updated findings, evidence and the next action. Preserve the checkpoint in the caller's workspace, conversation or repository for the next visit; the MCP service does not run an AI or silently schedule work for that target.
