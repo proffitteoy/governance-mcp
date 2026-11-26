@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "operation": "application-draft-clear/v1",
+  "commitment": "draft_removal_feedback_matches_storage_outcome",
+  "repository": "gduf-community/ai-data-competitions-ui",
+  "pullRequest": 231,
+  "revision": "805ddc4a098dbc4073d81b644d481f6b7e187c78",
+  "baseRevision": "efaff8e0287c2a1f20ec7a130909d83ddc44c8e2",
+  "checker": "84b1a059d67ad95f31787958103af8dda11c369f",
+  "paths": {
+    "app": "src/components/competitions/application-form.tsx",
+    "storage": "src/lib/safe-storage.ts",
+    "check": "tests/form-models.test.ts"
+  },
+  "testCase": "application draft feedback confirms deletion only after storage succeeds",
+  "baselineFailure": "clearDraft: storage denial must not report deletion",
+  "receiptSha256": "2ca6ae373afe29959c72341327b279c0e084e74e3e9f833c05766b325b0fd442",
+  "runner": {
+    "repository": "proffitteoy/governance-mcp",
+    "actor": "proffitteoy",
+    "repositoryId": "1472556142",
+    "ownerId": "204656371",
+    "audience": "https://governance-mcp.vercel.app",
+    "workflow": "governance-pilot.yml",
+    "artifact": "governance-231"
+  }
+}
