@@ -117,3 +117,7 @@ python3 -I pilot/draft-pr.py 231 receipt.json --receipt-sha256 "$EXECUTOR_RECEIP
 在可信调度身份下运行 `python3 -IB pilot/runner-capability.py /path/to/delegated-parent`。父目录须来自已获委派的 cgroup v2，且已为子组启用 cpu、memory、pids。工具只创建临时子组，使用半核 CPU 配额、64 MiB 内存和 8 个任务作为能力探针，逐项读回；这些值仅用于这个小型测试。受信探针先加入子组再派生一个休眠进程。只有核实两个 PID、整组终止、组变空且子目录移除成功后，命令才返回零和 `qualified: true`。其他结果均按拒绝处理。
 
 此结果仅描述该父目录和调用身份在运行时的能力。真正的调度器仍须把每个任务在启动候选代码前置入专属组，防止候选迁出或修改上限，并落实每次任务的清理。单元测试使用普通临时文件模拟控制器响应；可执行 `python3 -IB pilot/test_runner_capability.py -v`。合成用例不能用于授予 runner 资格。
+
+### 固定 #231 任务的 cgroup 接入
+
+两种隔离后端都从 `pilot/isolated-draft.sh` 启动。普通调度身份需设置 `GOVERNANCE_CGROUP_PARENT` 为已委派并启用 cpu、memory、pids 的父组。每次运行创建独立子组，任务预算为一核、1 GiB 和 64 个线程/进程。它与能力探针的低负载测试预算独立。宿主监督器读回限额、验证清组能力，子进程在 exec 隔离启动器之前加入子组并确认只有自身。两侧行为测试及其后代继承同一任务限额；沙箱内不挂载 cgroup 文件系统。监督器在组外，退出时清组并删除子目录，成功后才释放与固定试点摘要一致的回执。运行环境仍须由可信调度器管理监督器的生命周期（包括宿主监督器遭 SIGKILL 或断电时的回收）。内部启动脚本只供监督器调用。缺委派时直接失败，不回退。测试：`python3 -IB pilot/test_fixed_task_group.py -v`。

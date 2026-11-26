@@ -19,11 +19,11 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def configure(parent, group):
+def configure(parent, group, limits=LIMITS):
     for name in ("cgroup.controllers", "cgroup.subtree_control"):
         require(CONTROLLERS <= set((parent / name).read_text().split()), "Missing controllers: " + name)
     require((group / "cgroup.type").read_text().strip() == "domain", "Expected a domain cgroup")
-    for name, value in LIMITS.items():
+    for name, value in limits.items():
         # r+ also refuses to create a missing interface on a synthetic tree.
         with (group / name).open("r+") as stream:
             stream.write(value)
