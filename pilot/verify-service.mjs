@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { policy } from "../coordinator.mjs";
+import { authenticateActions } from "../actions-auth.mjs";
 
 if (process.argv[2] === "--wait-production") {
   const expected = process.env.GITHUB_SHA;
@@ -55,6 +56,12 @@ if (!endpoint) {
     assert.equal(identity.status,200,"GitHub could not issue the production identity");
     key = (await identity.json()).value;
     assert.ok(typeof key === "string");
+    const claim = JSON.parse(Buffer.from(key.split(".")[1],"base64url"));
+    console.error("Production identity metadata:",JSON.stringify(Object.fromEntries(
+      ["iss","aud","repository_id","repository_owner_id","ref","sub","workflow_ref","workflow_sha","sha","event_name"]
+        .map(name => [name,claim[name]]))));
+    assert.ok(await authenticateActions(key,{released:{revision:process.env.GITHUB_SHA,environment:"production"}}),
+      "GitHub issued an identity outside the deployed workflow policy");
     actionsIdentity = true;
   }
   assert.ok(key,"Set GOVERNANCE_KEY for the deployed endpoint");
