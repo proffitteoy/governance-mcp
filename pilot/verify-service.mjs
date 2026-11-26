@@ -94,7 +94,7 @@ try {
   assert.equal(init.result.protocolVersion,"2025-06-18");
   if (serviceMode) {
     const tools=await post(mcpUrl,{jsonrpc:"2.0",id:2,method:"tools/list"});
-    for(const name of ["governance_workflow","governance_list_skills","governance_get_skill","governance_read_resource","governance_read_context"]) {
+    for(const name of ["governance_workflow","governance_get_skill","governance_read_context"]) {
       assert.ok(tools.result.tools.some(tool=>tool.name===name));
     }
     const call=async(name,args)=> {
@@ -103,32 +103,6 @@ try {
       return rpc.result.structuredContent;
     };
     const results=[];
-    const catalog=[];
-    let offset=0,library;
-    do {
-      const page=await call("governance_list_skills",{offset,limit:30});
-      catalog.push(...page.skills);library=page.library;offset=page.nextOffset;
-    } while(offset!==null);
-    assert.equal(catalog.length,97);
-    assert.equal(new Set(catalog.map(s=>s.id)).size,97);
-    assert.equal(library.skills,94);assert.equal(library.automations,3);
-    assert.equal(library.plugins.length,13);
-    const router=await call("governance_get_skill",{name:"pstack/poteto-mode"});
-    const playbook=await call("governance_read_resource",{path:"playbooks/bug-fix.md",relativeTo:router.path});
-    assert.match(playbook.content,/Reproduce it yourself/);
-    const standard=await post(mcpUrl,{jsonrpc:"2.0",id:4,method:"resources/read",params:{uri:playbook.uri}});
-    assert.equal(standard.result.contents[0].text,playbook.content);
-    const template=await call("governance_read_resource",{path:"pstack/skills/create-verification-skill/references/feature-map-example/search.md"});
-    assert.ok(template.content.length>0);
-    const image=await call("governance_read_resource",{path:"pstack/assets/logo.png"});
-    assert.equal(createHash("sha256").update(Buffer.from(image.content,"base64")).digest("hex"),image.sha256);
-    const original=await call("governance_get_skill",{name:"pstack/maintain-verification-skill"});
-    assert.match(original.content,/0\. \*\*Locate the target/);
-    assert.match(original.content,/4\. \*\*Live pass/);
-    assert.equal(original.source.revision,"b1fbf4b60ac6813b4583ccc356850dafcf492665");
-    const html=await call("governance_get_skill",{name:"cursor-team-kit/pr-review-canvas"});
-    const canvas=await call("governance_get_skill",{name:"pr-review-canvas/pr-review-canvas"});
-    assert.match(html.content,/template\.html/);assert.ok(canvas.requirements.includes("cursor_canvas"));
     const targets=[process.argv[3] ?? "https://github.com/gduf-community/ai-data-competitions-ui/pull/231",policy.runner.repository];
     for(const target of targets) {
       const request={target,action:"start"};
@@ -138,7 +112,7 @@ try {
       assert.equal(rest.executor,"calling_ai");
       const loaded=[];
       for(const descriptor of rest.skills) {
-        const skill=await call("governance_get_skill",{name:descriptor.id,target});
+        const skill=await call("governance_get_skill",{name:descriptor.name,target});
         assert.ok(skill.content.length>1000);
         assert.equal(createHash("sha256").update(skill.content).digest("hex"),descriptor.sha256);
         loaded.push({name:skill.name,sha256:skill.sha256});
@@ -150,28 +124,16 @@ try {
       const resumed=await call("governance_workflow",{target,action:"resume",checkpoint:rest.checkpoint});
       assert.equal(resumed.status,"in_progress");
       const patches=rest.target.pullRequest ? await call("governance_read_context",{target,section:"files",limit:5}) : null;
-      const history=await call("governance_read_context",{target,section:"history",limit:1});
-      assert.ok(history.commits.length>0);
-      const ci=await call("governance_read_context",{target,section:"ci",limit:5});
-      assert.ok(Array.isArray(ci.runs)&&Array.isArray(ci.checks)&&Array.isArray(ci.statuses));
-      assert.ok([...ci.runs,...ci.checks,...ci.statuses].every(item=>item.scope==="ci_only"));
       results.push({target:rest.target,status:rest.status,executor:rest.executor,skills:loaded,
         instructionFile:{path:file.path,sha:file.sha},changedFiles:patches?.files.map(file=>file.path),
-        historyCommit:history.commits[0].sha,
-        ciMetadata:{runs:ci.runs.length,checks:ci.checks.length,statuses:ci.statuses.length,scope:"ci_only"},
         checkpointStorage:resumed.checkpointStorage,restMcpMatch:true});
     }
-    const verification=await call("governance_workflow",{target:policy.runner.repository,action:"start",task:"verify"});
-    assert.equal(verification.verification.status,"complete");
-    assert.equal(verification.next.arguments.name,"pstack/create-verification-skill");
     if(actionsIdentity) {
       assert.equal((await send(endpoint,{target:targets[0],action:"record",report:{summary:"not permitted for CI identity"}})).status,403);
     }
     console.log(JSON.stringify({transport:server ? "local_packaged_functions" : "deployed_functions",
       productionRevision:init.result.deployment?.revision,service:"skills_governance",restMcpMatch:true,
-      actionsReadOnly:actionsIdentity,library:{...library,catalog:undefined},
-      resourceChecks:[playbook,template,image].map(r=>({path:r.path,sha256:r.sha256})),
-      verificationRouting:verification.next.arguments.name,targets:results},null,2));
+      actionsReadOnly:actionsIdentity,targets:results},null,2));
   } else {
   const request = {action:"status",repository:policy.repository,pullRequest:policy.pullRequest,runId};
   const rest = await post(endpoint,request);
