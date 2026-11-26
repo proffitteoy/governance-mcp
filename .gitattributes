@@ -1,0 +1,4 @@
+pstack/** -text
+plugins/** -text
+docs/skill-client.md text eol=lf
+skill-library.json text eol=lf

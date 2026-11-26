@@ -1,21 +1,12 @@
 import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { readGovernanceSkill } from "./skills.mjs";
+export { skillCatalog, readGovernanceSkill } from "./skills.mjs";
 const policy = JSON.parse(readFileSync(new URL("./policy.json", import.meta.url), "utf8"));
 const methods = {
-  behavior: readFileSync(new URL("./pstack/skills/principle-test-behavior-not-implementation/SKILL.md",import.meta.url),"utf8"),
-  correct: readFileSync(new URL("./pstack/skills/correct/SKILL.md",import.meta.url),"utf8"),
-  maintain: readFileSync(new URL("./pstack/skills/maintain-verification-skill/SKILL.md",import.meta.url),"utf8")
+  behavior: readGovernanceSkill("pstack/principle-test-behavior-not-implementation").content,
+  correct: readGovernanceSkill("pstack/correct").content,
+  maintain: readGovernanceSkill("pstack/maintain-verification-skill").content
 };
-const skillNames = {behavior:"principle-test-behavior-not-implementation",correct:"correct",maintain:"maintain-verification-skill"};
-export const skillCatalog = Object.entries(skillNames).map(([key,name]) => ({name,
-  description:methods[key].match(/description: "(.*)"/)?.[1] ?? name,
-  sha256:createHash("sha256").update(methods[key]).digest("hex"),
-  uri:`governance://skills/${name}`}));
-export function readGovernanceSkill(name) {
-  const key = Object.keys(skillNames).find(key => skillNames[key] === name);
-  if (!key) throw new TypeError("Choose a skill from the governance skill catalog");
-  return {...skillCatalog.find(skill => skill.name === name),content:methods[key],format:"markdown"};
-}
 const registrationMethods = {...methods,
   behavior:methods.behavior + "\n\n## Registration display acceptance\n\nStructured dates take precedence over legacy text; missing dates preserve legacy text, otherwise show pending. Inspect the actual formatter and competition-card consumer.",
   maintain:methods.maintain + "\n\n## Registration compatibility adapter\n\nCompare the observed entry, consumer and verifier blob IDs with the reviewed baseline. Changed identities invalidate previous evidence.",
@@ -51,7 +42,7 @@ function validTarget(t) {
 const same = (a,b) => Object.keys(baseline).every(k => a[k] === b[k]);
 export function advance(request) {
   if (!shape(request, ["target","commitment","operation","evidence"]) || !validTarget(request.target) ||
-      request.commitment !== commitment || request.operation !== operation) throw Error("invalid plan");
+      request.commitment !== commitment || request.operation !== operation) throw new TypeError("invalid plan");
   const {target, evidence} = request;
   const plan = { project: "gduf-community/ai-data-competitions-ui", target, commitment, operation,
     context: [entryPath, consumerPath], methods:registrationMethods, stage: "registration_display", independentlyVerified: false };
@@ -59,7 +50,7 @@ export function advance(request) {
   if (evidence === undefined) return {...plan, status:"unverified", next:"run_allowlisted_pilot_locally"};
   if (!shape(evidence, ["target","operation","positive","negative"]) || !validTarget(evidence.target) ||
       evidence.operation !== operation || !["passed","failed","unverified"].includes(evidence.positive) ||
-      !["rejected","accepted","unverified"].includes(evidence.negative)) throw Error("invalid evidence");
+      !["rejected","accepted","unverified"].includes(evidence.negative)) throw new TypeError("invalid evidence");
   if (!same(evidence.target,target)) return {...plan,status:"unverified",next:"rerun_for_target"};
   if (evidence.positive === "unverified" || evidence.negative === "unverified") return {...plan,status:"unverified",next:"run_allowlisted_pilot_locally"};
   if (evidence.positive !== "passed" || evidence.negative !== "rejected") return {...plan,status:"caller_reported_failure",next:"inspect_contract_and_repeat"};
@@ -125,7 +116,7 @@ export function advancePR(request, workflow) {
   const selected = cases.get(workflow);
   if (!selected || !shape(request,["operation","commitment","target","evidence"]) ||
       request.operation !== workflow || request.commitment !== selected.commitment ||
-      !validPR(request.target,selected.repository)) throw Error("invalid plan");
+      !validPR(request.target,selected.repository)) throw new TypeError("invalid plan");
   const {target,evidence} = request;
   const plan = {
     project:selected.repository,target,commitment:selected.commitment,operation:workflow,
@@ -138,7 +129,7 @@ export function advancePR(request, workflow) {
   if (!shape(evidence,[...evidenceKeys,"ci"]) || !evidenceKeys.every(k => Object.hasOwn(evidence,k)) ||
       evidence.operation !== workflow || !validPR(evidence.target,selected.repository) ||
       !positives.includes(evidence.positive) || !negatives.includes(evidence.negative) ||
-      (Object.hasOwn(evidence,"ci") && !validCI(evidence.ci))) throw Error("invalid evidence");
+      (Object.hasOwn(evidence,"ci") && !validCI(evidence.ci))) throw new TypeError("invalid evidence");
   if (!samePR(evidence.target,target) || (evidence.ci && evidence.ci.headSha !== target.revision)) {
     return {...plan,status:"unverified",next:"rerun_for_target"};
   }
