@@ -3,6 +3,7 @@ on:
   push:
     branches: ['probe/ubuntu-cgroup-20261126-once']
 permissions: {}
+run-name: Verify reviewed cgroup probe on standard Ubuntu
 jobs:
   probe:
     runs-on: ubuntu-24.04
