@@ -86,6 +86,16 @@ PREVIEW_OUTPUT="$tmp/output" node --test workflow.test.mjs
 sh pilot/isolated-draft.sh /path/to/web pr.json > receipt.json
 ```
 
+默认入口要求创建网络命名空间。对已验证的 Debian 布局、Linux x86-64 LP64、Python 3.13、libseccomp.so.2 和 Node 24，可显式使用下列后端：
+
+```sh
+sh pilot/isolated-draft.sh --seccomp-x86_64 /path/to/web pr.json > receipt.json
+```
+
+该模式保留宿主网络命名空间。Bubblewrap 创建独立 user、PID、IPC 和 mount 命名空间，关闭新增 user namespace，清空环境并移除能力。libseccomp 在执行程序前安装原生 ABI 的系统调用允许列表；未列入的调用默认拒绝。socket 创建、连接、传输、io_uring、ptrace、process_vm、pidfd_getfd、setns 和挂载均不在允许列表。标准输入来自 /dev/null，输出使用管道，过滤器 FD 只交给 Bubblewrap。预检检查标记文件、环境、打开的 FD、命名空间、父子进程 socket 拒绝及过滤器状态。初始化、预检或行为断言未满足时，命令失败退出。
+
+此后端用 Web 锁定的 TypeScript 在单个 Node 测试进程内编译并加载整份原始 checker 和其真实依赖，候选和基线各用一个新进程。这样无须为 tsx 的编译子服务开放 socketpair。读入 Git 对象、依赖、PR 元数据、可信脚本和指定的系统运行文件；不挂载主目录、宿主工作区或凭据。部署时仍需可信的输入准备方、无凭据的专用执行账户及宿主资源限制。本机预检只覆盖列出的可观察条件，不构成对内核或所有候选代码的完整安全证明。
+
 候选与基线均运行候选 checker，基线须命中预期断言。执行器退出后由可信调度方收集 JSON 并登记其 SHA-256。经只读工件通道交给提交方，从可信运行记录单独取得摘要。摘要绑定传输的字节；执行结果的可信度仍取决于执行器及工件来源。工作树和清空环境变量都不能替代系统隔离。
 
 **阶段二：可信提交方。** 只需治理工具和回执 JSON，无需 Web checkout、Node 或执行器。下面的命令从 GitHub 重新核对仓库、PR、head/base、五个文件 blob、固定 checker 和指定 Actions 运行。默认只验证并输出回执；添加 `--submit` 才向固定 Preview 提交。

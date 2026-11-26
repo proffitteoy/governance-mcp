@@ -30,6 +30,11 @@ def identity(value):
 
 def exercise(directory, node, expected):
     cmd = [node, "--import", "tsx", "--test-reporter=tap", "--test", f"--test-name-pattern=^{CASE}$", CHECK]
+    if os.environ.get("GOVERNANCE_OFFLINE_BACKEND") == "seccomp":
+        # Each side already gets a fresh Node process. Avoid the test runner's
+        # extra supervisor process, which requires an IPC socketpair.
+        cmd = [node, "--experimental-test-isolation=none", "--test-reporter=tap", "--test",
+               f"--test-name-pattern=^{CASE}$", "/source/offline-check.cjs"]
     with tempfile.TemporaryDirectory(prefix="draft-pilot-home-") as clean_home:
         env = {"PATH": os.defpath, "HOME": clean_home, "CI": "1", "NO_COLOR": "1"}
         out = subprocess.run(cmd, cwd=directory, env=env, text=True, stdout=subprocess.PIPE,
@@ -69,6 +74,8 @@ def main():
     target = dict(repository=REPOSITORY, pullRequest=number, revision=revision, baseRevision=base_revision,
                   app=blob(revision,APP), storage=blob(revision,STORAGE), check=blob(revision,CHECK),
                   baseApp=blob(base_revision,APP), baseStorage=blob(base_revision,STORAGE))
+    if os.environ.get("GOVERNANCE_OFFLINE_BACKEND") == "seccomp" and target["check"] != "84b1a059d67ad95f31787958103af8dda11c369f":
+        raise ValueError("Unexpected reviewed checker")
     candidate_test = git(checkout, "show", f"{revision}:{CHECK}")
     with tempfile.TemporaryDirectory(prefix="governance-draft-") as root:
         root = Path(root)
@@ -89,6 +96,8 @@ def main():
                 git(checkout, "worktree", "remove", "--force", str(directory))
     result = dict(operation=OPERATION,commitment=COMMITMENT,target=target,
                   evidence=dict(operation=OPERATION,target=target,positive=positive,negative=negative))
+    if os.environ.get("GOVERNANCE_OFFLINE_BACKEND") == "seccomp" and (positive, negative) != ("passed", "rejected"):
+        raise ValueError(f"Offline behavior evidence incomplete: {positive}, {negative}")
     print(json.dumps(result, indent=2))
 
 
