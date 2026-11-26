@@ -2,166 +2,64 @@ name: One-time hosted cgroup probe
 on:
   push:
     branches: ['probe/ubuntu-cgroup-20261126-once']
-permissions: {}
-run-name: Verify reviewed cgroup probe on standard Ubuntu
+permissions:
+  contents: read
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 10
     steps:
-      - name: Run reviewed capability probe 8c1005c61a61bded47a6ca8788ff7a969a94d99d
-        shell: bash
+      - name: Read reviewed governance launcher
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 07b9868a7b2a2ff66a709fc6b4f32ad692896d66
+          persist-credentials: false
+      - name: Prepare fixed public objects and locked dependencies without hooks
         run: |
           set -eu
-          probe="$RUNNER_TEMP/runner-capability.py"
-          cat > "$probe" <<'PINNED_PROBE'
-          """Probe a pre-delegated cgroup v2 directory using only a harmless two-process task."""
-          import argparse
-          import json
-          import os
-          from pathlib import Path
-          import selectors
-          import signal
-          import subprocess
-          import sys
-          import tempfile
-          import time
-          
-          LIMITS = {"cpu.max": "50000 100000", "memory.max": "67108864", "pids.max": "8"}
-          CONTROLLERS = {"cpu", "memory", "pids"}
-          
-          
-          def require(condition, message):
-              if not condition:
-                  raise ValueError(message)
-          
-          
-          def configure(parent, group):
-              for name in ("cgroup.controllers", "cgroup.subtree_control"):
-                  require(CONTROLLERS <= set((parent / name).read_text().split()), "Missing controllers: " + name)
-              require((group / "cgroup.type").read_text().strip() == "domain", "Expected a domain cgroup")
-              for name, value in LIMITS.items():
-                  # r+ also refuses to create a missing interface on a synthetic tree.
-                  with (group / name).open("r+") as stream:
-                      stream.write(value)
-                  require((group / name).read_text().split() == value.split(), "Limit readback failed: " + name)
-          
-          
-          def members(group):
-              return {int(pid) for pid in (group / "cgroup.procs").read_text().split()}
-          
-          
-          def verify_placement(group, leader, child):
-              require(leader > 0 and child > 0 and leader != child and members(group) == {leader, child},
-                      "Task and descendant membership mismatch")
-          
-          
-          def kill_group(group):
-              fd = os.open(group / "cgroup.kill", os.O_WRONLY)
-              try:
-                  require(os.write(fd, b"1") == 1, "Group kill write failed")
-              finally:
-                  os.close(fd)
-          
-          
-          def verify_empty(group):
-              events = dict(line.split() for line in (group / "cgroup.events").read_text().splitlines())
-              return events.get("populated") == "0" and not members(group)
-          
-          
-          # This trusted stub joins the new leaf before forking its only descendant.
-          STUB = """
-          import os, signal, sys
-          with open(sys.argv[1], 'w') as stream:
-              stream.write('0')
-          child = os.fork()
-          signal.alarm(10)
-          if child:
-              print(child, flush=True)
-          signal.pause()
-          """
-          
-          
-          def finish(group, leader, child, wait):
-              verify_placement(group, leader, child)
-              kill_group(group)
-              require(wait(timeout=3) == -signal.SIGKILL, "Group kill did not terminate leader")
-              deadline = time.monotonic() + 3
-              while not verify_empty(group):
-                  require(time.monotonic() < deadline, "Group remained populated")
-                  time.sleep(.02)
-          
-          
-          def exercise(group):
-              with subprocess.Popen([sys.executable, "-I", "-c", STUB, str(group / "cgroup.procs")],
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    env={}, start_new_session=True) as task:
-                  try:
-                      with selectors.DefaultSelector() as poll:
-                          poll.register(task.stdout, selectors.EVENT_READ)
-                          require(poll.select(3), "Placement handshake timed out")
-                          child = int(os.read(task.stdout.fileno(), 64))
-                      finish(group, task.pid, child, task.wait)
-                  finally:
-                      # Recovery only for our own sleeping stub, including attach failures.
-                      if task.returncode is None:
-                          try:
-                              os.killpg(task.pid, signal.SIGKILL)
-                          except ProcessLookupError:
-                              pass
-          
-          
-          def probe(parent):
-              parent = parent.resolve(strict=True)
-              kind = subprocess.check_output(["/usr/bin/stat", "-f", "-c", "%T", str(parent)],
-                                             env={}, text=True, timeout=3).strip()
-              require(kind == "cgroup2fs", "Expected a real cgroup v2 filesystem")
-              group = Path(tempfile.mkdtemp(prefix="governance-probe-", dir=parent))
-              try:
-                  configure(parent, group)
-                  exercise(group)
-              finally:
-                  group.rmdir()  # Failure to remove the unique probe leaf rejects the result.
-          
-          
-          def main():
-              parser = argparse.ArgumentParser(description=__doc__)
-              parser.add_argument("parent", type=Path, help="Existing delegated parent; controllers already enabled")
-              args = parser.parse_args()
-              try:
-                  probe(args.parent)
-              except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                  print(json.dumps({"qualified": False, "reason": str(exc)}))
-                  return 1
-              print(json.dumps({"qualified": True, "scope": "cgroup capability only", "limits": LIMITS}))
-              return 0
-          
-          
-          if __name__ == "__main__":
-              sys.exit(main())
-          PINNED_PROBE
-          echo "64068d370bac2464baad4858fb8afbd6231cfddc0355bd247185e959e41a73c3  $probe" | sha256sum -c -
-          cat /proc/self/cgroup
-          findmnt -t cgroup2 || true
+          cat > "$RUNNER_TEMP/check-target" <<'CHECK'
+          set -eu
+          repo=gduf-community/ai-data-competitions-ui
+          curl -fsS "https://api.github.com/repos/$repo/pulls/231" -o "$1"
+          jq -e --arg repo "$repo" '.number==231 and .head.repo.full_name==$repo and .base.repo.full_name==$repo and .head.sha=="805ddc4a098dbc4073d81b644d481f6b7e187c78" and .base.sha=="efaff8e0287c2a1f20ec7a130909d83ddc44c8e2"' "$1"
+          CHECK
+          bash "$RUNNER_TEMP/check-target" "$RUNNER_TEMP/pr.json"
+          command -v bwrap || { sudo -n apt-get update -qq && sudo -n apt-get install -y bubblewrap; }
+          cd "$RUNNER_TEMP"
+          git init -q web
+          git -C web fetch -q --no-tags --depth=1 https://github.com/gduf-community/ai-data-competitions-ui.git 805ddc4a098dbc4073d81b644d481f6b7e187c78 efaff8e0287c2a1f20ec7a130909d83ddc44c8e2
+          test "$(git -C web rev-parse 805ddc4a098dbc4073d81b644d481f6b7e187c78:tests/form-models.test.ts)" = 84b1a059d67ad95f31787958103af8dda11c369f
+          mkdir locked
+          for file in package.json pnpm-lock.yaml; do
+            git -C web show "805ddc4a098dbc4073d81b644d481f6b7e187c78:$file" > "locked/$file"
+          done
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pm" pnpm@10.34.5
+          (cd locked && node "$RUNNER_TEMP/pm/node_modules/pnpm/bin/pnpm.cjs" install --frozen-lockfile --ignore-scripts --ignore-pnpmfile)
+          mv locked/node_modules web/node_modules
+      - name: Run pinned behavior in delegated task and verify receipt
+        run: |
+          set -eu
           uid=$(id -u)
           test "$uid" -ne 0
-          unit="governance-probe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.service"
-          # PID 1 creates this transient unit; all commands inside run as the job user.
-          set +e
+          unit="governance-fixed-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.service"
           sudo -n /usr/bin/systemd-run --quiet --wait --pipe --collect --unit="$unit" \
-            --uid="$uid" --gid="$(id -g)" -p 'Delegate=cpu memory pids' \
-            -p DelegateSubgroup=supervisor -p NoNewPrivileges=yes -p RuntimeMaxSec=30s \
-            /usr/bin/env -i PATH=/usr/bin:/bin /bin/bash -eu -c '
+            --uid="$uid" --gid="$(id -g)" -p 'Delegate=cpu memory pids' -p DelegateSubgroup=supervisor \
+            -p NoNewPrivileges=yes -p RuntimeMaxSec=300s \
+            /usr/bin/env -i PATH="$PATH" /bin/bash -eu -c '
               test "$(id -u)" = "$1"
-              test "$(id -u)" -ne 0
-              current=$(cut -d: -f3 /proc/self/cgroup)
-              test "$current" = "/system.slice/$2/supervisor"
+              test "$(cut -d: -f3 /proc/self/cgroup)" = "/system.slice/$2/supervisor"
               parent="/sys/fs/cgroup/system.slice/$2"
-              printf "probe_uid=%s delegated_parent=%s\n" "$(id -u)" "$parent"
               printf "+cpu +memory +pids\n" > "$parent/cgroup.subtree_control"
-              cat "$parent/cgroup.subtree_control"
-              exec /usr/bin/python3 -IB "$3" "$parent"
-            ' probe "$uid" "$unit" "$probe"
-          rc=$?
-          echo "delegated_run_exit=$rc"
-          exit "$rc"
+              export GOVERNANCE_CGROUP_PARENT="$parent"
+              exec sh "$3/pilot/isolated-draft.sh" "$4/web" "$4/pr.json"
+            ' fixed "$uid" "$unit" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" > "$RUNNER_TEMP/isolated.json"
+          echo '2ca6ae373afe29959c72341327b279c0e084e74e3e9f833c05766b325b0fd442  isolated.json' | (cd "$RUNNER_TEMP" && sha256sum -c -)
+          bash "$RUNNER_TEMP/check-target" "$RUNNER_TEMP/after.json"
+          jq '{target,evidence:{positive:.evidence.positive,negative:.evidence.negative}}' "$RUNNER_TEMP/isolated.json"
+      - name: Retain verified receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-231-${{ github.run_id }}
+          path: ${{ runner.temp }}/isolated.json
+          retention-days: 7
+          if-no-files-found: error
