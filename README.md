@@ -83,3 +83,15 @@ PREVIEW_OUTPUT="$tmp/output" node --test workflow.test.mjs
 1. 读取本仓约定的平台 PR（GitHub REST `GET /repos/gduf-community/ai-data-competitions-ui/pulls/<number>`），保存原始 JSON 到本地 `pr.json`。检出并审查响应给出的 head 和 base；在调用方安装同一 lockfile 的依赖。
 2. 在不放入服务密钥、最好禁止联网的独立环境运行 `python3 pilot/application-draft-receipt.py /path/to/reviewed/web pr.json > receipt.json`。检查器只接受来自该 Web 仓的同仓 PR；用两份隔离的 worktree 执行同一份候选测试。基线的预期失败不计作运行基础设施错误。
 3. 由单独的调用进程把同一 JSON 发送给 REST 或 MCP 工具。先去掉 `evidence` 检查无回执状态，再提交完整回执；如已查到实际 PR CI，可另附匹配的 run ID、head SHA 和结论。最终再读一次 GitHub 的 head：如果已更新，不继续沿用旧回执。服务端不自行查 GitHub，旧回执和新目标相对比不匹配时才拒绝沿用。
+
+### 调用方一键验证报名草稿 PR
+
+在隔离的调用方环境准备 Web clone、目标 head/base 对象以及从相同锁文件安装的依赖。先审查候选 checker，固定其 Git blob。以下命令默认只输出本地 JSON，实时读取 GitHub 两次；无需服务凭据。
+
+```sh
+python3 pilot/draft-pr.py 231 /path/to/web --checker 84b1a059d67ad95f31787958103af8dda11c369f --run-id 45754315704
+```
+
+可省略 `--run-id`。提供时要求 GitHub 的 pull_request 运行同时匹配仓库、PR、head 和 base。私有读取使用调用方已有的 `GH_TOKEN`。向可信 Preview 提交时，在调用进程提供 `GOVERNANCE_KEY` 并加 `--submit https://<trusted-host>/api/workflow`。凭据只用于对应的 HTTPS 请求，HTTP 重定向被拒绝。回执生成子进程使用独立环境，测试进程由已有生成器再次清理环境。使用隔离执行器运行已审查代码；环境变量清理本身不提供操作系统隔离。提交前的 GitHub 复读和服务请求是两个独立请求，调用方仍须按返回回执中的 revision 使用结果。
+
+运行调用方受控测试：`python3 -B pilot/test_draft_pr.py`。

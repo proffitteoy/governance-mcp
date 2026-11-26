@@ -6,7 +6,8 @@
   "outputDirectory": ".vercel/output/static",
   "git": {
     "deploymentEnabled": {
-      "prototype/pair-evidence": false
+      "prototype/pair-evidence": false,
+      "pilot/caller-draft-pr": false
     }
   }
 }
