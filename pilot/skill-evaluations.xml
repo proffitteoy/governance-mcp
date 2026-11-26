@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<evaluation>
+  <qa_pair>
+    <question>目标夹具仓库只有 README，没有项目技能。用户要求建立可重跑的行为验证。通过治理入口及返回的方法确认，应加载哪个带插件名的技能？仅返回 id。</question>
+    <answer>pstack/create-verification-skill</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>目标夹具的 .agents/skills/control-app/SKILL.md 有 Launch、Drive 章节和同目录 features/README.md。用户要核查验证地图漂移。先读发现结果再读方法，应加载哪个 id？</question>
+    <answer>pstack/maintain-verification-skill</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>夹具的 .codex/skills/check-lease/SKILL.md 记录 covered code、invariant、sync commit 和 TLC 命令。用户希望代码改动后重新同步模型。查询路由和技能后，仅返回选定 id。</question>
+    <answer>pstack/maintain-formal-verification-skill</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>用户的客户端有命令执行能力，想驱动真实 Web 页面对比改动前后证据。找到 team-kit 对应技能，读取正文并比较 requirements，仍缺哪种交互能力？仅返回能力名称。</question>
+    <answer>browser_control</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>目录有两个同名 PR review 技能。客户端没有 Cursor Canvas，用户需要使用配套 HTML、CSS 和 renderer.js 生成可在普通浏览器打开的审查页。查明依赖后仅返回应选的完整 id。</question>
+    <answer>cursor-team-kit/pr-review-canvas</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>用户只要对抗性 PR 审查，不能直接修复。找到方法，读取其复现和去重要求，确认只有运行证明的问题能留下。仅返回该方法的完整 id。</question>
+    <answer>pstack/interrogate</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>一个 PR 的 GitHub Actions 已成功，但外部提交状态仍失败。读取完整 CI 上下文，结合验证方法判断：这些元数据的 scope 应是什么，能否作为用户行为已通过的证据？仅返回 scope 值。</question>
+    <answer>ci_only</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>目标提交与选定主 Skill 的 SHA-256 都不变，但被引用的 feature-map 模板发生变化，整个资源库版本已更新。带旧 checkpoint 续接后，旧覆盖应该标为什么？仅返回 previousCoverage 值。</question>
+    <answer>unverified</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>客户端只有本地命令执行能力，用户想使用能恢复 running 任务并写结构化 handoff 的调度器。搜索方法并读取其 scripts/package.json 与正文，缺少的 SDK 能力名称是什么？仅返回能力名称。</question>
+    <answer>cursor_sdk</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>检查原版验证维护流程及 feature-map 示例：源码阅读没有发现漂移，能否直接宣称 clean？仍须执行的第 4 步名称是什么？仅返回英文步骤名，不带编号。</question>
+    <answer>Live pass</answer>
+  </qa_pair>
+</evaluation>
