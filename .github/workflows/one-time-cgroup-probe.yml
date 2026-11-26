@@ -14,6 +14,25 @@ jobs:
         with:
           ref: 07b9868a7b2a2ff66a709fc6b4f32ad692896d66
           persist-credentials: false
+      - name: Inspect prerequisites for reviewed seccomp backend
+        run: |
+          set -eu
+          /usr/bin/python3 -I - <<'PY'
+          import ctypes, os, platform, shutil, subprocess
+          from pathlib import Path
+          lib = ctypes.CDLL('/lib/x86_64-linux-gnu/libseccomp.so.2')
+          lib.seccomp_arch_native.restype = ctypes.c_uint32
+          audit = lib.seccomp_arch_native()
+          node = subprocess.check_output(['node','--version'],text=True).strip()
+          print('system=',platform.system(),'machine=',platform.machine(),'pointer_bytes=',ctypes.sizeof(ctypes.c_void_p),'libseccomp_audit_arch=',hex(audit),'node=',node,flush=True)
+          missing = []
+          for name in ('/usr/bin/python3.13','/usr/lib/python3.13','/usr/bin/bwrap','/usr/bin/dash','/usr/bin/git','/usr/bin/ln','/usr/lib/x86_64-linux-gnu','/usr/lib64'):
+              ok = Path(name).exists()
+              print(name, 'present' if ok else 'missing', flush=True)
+              if not ok: missing.append(name)
+          if missing or platform.machine()!='x86_64' or ctypes.sizeof(ctypes.c_void_p)!=8 or audit!=0xc000003e or not node.startswith('v24.'):
+              raise SystemExit('unverified: reviewed runtime prerequisites not met')
+          PY
       - name: Prepare fixed public objects and locked dependencies without hooks
         run: |
           set -eu
@@ -51,10 +70,7 @@ jobs:
               parent="/sys/fs/cgroup/system.slice/$2"
               printf "+cpu +memory +pids\n" > "$parent/cgroup.subtree_control"
               export GOVERNANCE_CGROUP_PARENT="$parent"
-              echo "uid=$(id -u) preflight Bubblewrap network/user/PID/mount namespaces" >&2
-              /usr/bin/bwrap --version >&2
-              /usr/bin/bwrap --unshare-all --as-pid-1 --die-with-parent --new-session --cap-drop ALL --clearenv --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --proc /proc --dev /dev -- /usr/bin/true
-              exec sh "$3/pilot/isolated-draft.sh" "$4/web" "$4/pr.json"
+              exec sh "$3/pilot/isolated-draft.sh" --seccomp-x86_64 "$4/web" "$4/pr.json"
             ' fixed "$uid" "$unit" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" > "$RUNNER_TEMP/isolated.json"
           echo '2ca6ae373afe29959c72341327b279c0e084e74e3e9f833c05766b325b0fd442  isolated.json' | (cd "$RUNNER_TEMP" && sha256sum -c -)
           bash "$RUNNER_TEMP/check-target" "$RUNNER_TEMP/after.json"
