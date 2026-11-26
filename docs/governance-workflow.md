@@ -3,9 +3,9 @@
 ## 当前能用什么
 
 - [生产部署](https://vercel.com/proffitteoys-projects/governance-mcp/2g7j5ZLRxcGZMDd2GH4RLVnpKa93) 已上线。REST `POST /api/workflow` 和 MCP `POST /api/mcp` 都要求 Bearer 凭据；无凭据或错误凭据返回 401。MCP 先初始化，再列出或调用工具。
-- 服务按规则解释**调用方提交的证据**，不读取或执行竞争平台 PR 代码，也不独立证明结果。无合格回执返回 `unverified`；`caller_reported_pass` 只表示调用方报告候选通过、基线命中预期失败且证据身份匹配。
+- 服务按规则解释**调用方提交的证据**，不读取或执行竞赛平台 PR 代码，也不独立证明结果。无合格回执返回 `unverified`；`caller_reported_pass` 只表示调用方报告候选通过、基线命中预期失败且证据身份匹配。
 - 私仓的 [执行器与提交工具 PR #2](https://github.com/proffitteoy/governance-mcp/pull/2) 是试点，不是已安装的组织工作流。**没有组织自动触发、合并门禁或合并后自动复查。** 获取运行时密钥走现有安全配置，不把明文放进仓库、日志或 PR。
-- 宿主资格是执行器的先决条件，不是服务发布的先决条件。初次标准 Ubuntu [实机探针](https://github.com/proffitteoy/governance-mcp/actions/runs/45774249343) 已进入探针步骤，但当前身份创建 cgroup 子组被拒。未通过这一关不能执行未审查候选，也不能用跳过或合成测试代替真实验收。
+- 宿主资格是执行器的先决条件，不是服务发布的先决条件。初次标准 Ubuntu [实机探针](https://github.com/proffitteoy/governance-mcp/actions/runs/45774249343) 已进入探针步骤，但当前身份创建 cgroup 子组被拒。修复在同一 workflow 用 systemd 建立一次性委派子组；[第三次实跑](https://github.com/proffitteoy/governance-mcp/actions/runs/45774772167/job/139755668358) 用普通身份完成 CPU、内存、PID 上限读回和整组清理，返回 `qualified: true`。这只证明该运行的宿主能力，尚未接到真实候选执行。 未做真实验收前不能执行未审查候选，也不能用跳过或合成测试代替。
 
 ## 一次 PR 应该怎么走
 
@@ -27,6 +27,6 @@
 
 ## 下一步顺序
 
-1. 先修并实测现有私仓 workflow；把宿主初始化与普通身份的资格检查分开，确认真实隔离和硬上限。测试失败保留明确状态。
+1. 私仓资格探针已修复并实测。接入执行器时仍要确保每次执行都用专属委派组，任务启动前上限已生效，失败要停止并保留诊断。
 2. 在私仓走完一次受控触发、按精确身份验证、保存可追溯回执、可信提交和结果复查。先固定已审查目标，不让任意 PR 自动获得执行机会。
 3. 再接组织仓库的人工触发试点，先只向审查者展示证据，不作合并门禁。拿到一批受控记录后才扩展触发和规则；由组织维护者决定何时纳入必需检查。
