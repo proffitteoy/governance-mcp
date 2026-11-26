@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -29,6 +30,7 @@ def identity(value):
 
 
 def exercise(directory, node, expected):
+    capture = runpy.run_path(str(Path(__file__).with_name("bounded.py")))["capture"]
     cmd = [node, "--import", "tsx", "--test-reporter=tap", "--test", f"--test-name-pattern=^{CASE}$", CHECK]
     if os.environ.get("GOVERNANCE_OFFLINE_BACKEND") == "seccomp":
         # Each side already gets a fresh Node process. Avoid the test runner's
@@ -37,16 +39,16 @@ def exercise(directory, node, expected):
                f"--test-name-pattern=^{CASE}$", "/source/offline-check.cjs"]
     with tempfile.TemporaryDirectory(prefix="draft-pilot-home-") as clean_home:
         env = {"PATH": os.defpath, "HOME": clean_home, "CI": "1", "NO_COLOR": "1"}
-        out = subprocess.run(cmd, cwd=directory, env=env, text=True, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, timeout=60, check=False)
-    lines = out.stdout.splitlines()
+        out = capture(cmd, cwd=directory, env=env, limit=65536, timeout=60, namespace_init=True)
+    output = out.stdout.decode("utf-8")
+    lines = output.splitlines()
     if len(lines) > 300:
         raise ValueError("Unexpected checker output")
     specific_pass = any(re.match(r"^ok \d+ - " + re.escape(CASE) + "$", line) for line in lines)
     specific_fail = any(re.match(r"^not ok \d+ - " + re.escape(CASE) + "$", line) for line in lines)
     if expected == "candidate":
         return "passed" if out.returncode == 0 and specific_pass else "failed" if specific_fail else "unverified"
-    if out.returncode == 1 and specific_fail and BASE_FAILURE in out.stdout:
+    if out.returncode == 1 and specific_fail and BASE_FAILURE in output:
         return "rejected"
     return "accepted" if out.returncode == 0 and specific_pass else "unverified"
 
@@ -63,6 +65,11 @@ def main():
     if type(number) is not int or number < 1 or head["repo"]["full_name"] != REPOSITORY or base["repo"]["full_name"] != REPOSITORY:
         raise ValueError("Not the intended repository's in-repo PR")
     revision, base_revision = identity(head["sha"]), identity(base["sha"])
+    if os.getpid() != 1 or os.environ.get("GOVERNANCE_OFFLINE_BACKEND") not in ("netns", "seccomp"):
+        raise ValueError("Use the isolated launcher with the resource supervisor")
+    if (number, revision, base_revision) != (231, "805ddc4a098dbc4073d81b644d481f6b7e187c78",
+                                             "efaff8e0287c2a1f20ec7a130909d83ddc44c8e2"):
+        raise ValueError("Only the reviewed #231 revisions are enabled")
     if revision == base_revision:
         raise ValueError("PR head equals base")
     node = shutil.which("node")
@@ -74,7 +81,7 @@ def main():
     target = dict(repository=REPOSITORY, pullRequest=number, revision=revision, baseRevision=base_revision,
                   app=blob(revision,APP), storage=blob(revision,STORAGE), check=blob(revision,CHECK),
                   baseApp=blob(base_revision,APP), baseStorage=blob(base_revision,STORAGE))
-    if os.environ.get("GOVERNANCE_OFFLINE_BACKEND") == "seccomp" and target["check"] != "84b1a059d67ad95f31787958103af8dda11c369f":
+    if target["check"] != "84b1a059d67ad95f31787958103af8dda11c369f":
         raise ValueError("Unexpected reviewed checker")
     candidate_test = git(checkout, "show", f"{revision}:{CHECK}")
     with tempfile.TemporaryDirectory(prefix="governance-draft-") as root:

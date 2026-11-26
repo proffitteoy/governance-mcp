@@ -29,14 +29,14 @@ if [ "$backend" = seccomp ]; then
         --ro-bind /usr/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu \
         --ro-bind /usr/lib64 /usr/lib64
 else
-    set -- /usr/bin/bwrap --unshare-all --ro-bind /usr /usr
+    set -- /usr/bin/python3 -I "$(dirname "$pilot")/bounded.py" /usr/bin/bwrap --unshare-all --ro-bind /usr /usr
 fi
-exec "$@" --die-with-parent --new-session --cap-drop ALL --clearenv \
+exec "$@" --as-pid-1 --die-with-parent --new-session --cap-drop ALL --clearenv \
     --symlink usr/bin /bin --symlink usr/lib /lib \
     --symlink usr/lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp \
     --dir /work --dir /source --dir /runtime --ro-bind "$node" /runtime/node \
     --ro-bind "$web/.git/objects" /source/objects --ro-bind "$web/node_modules" /source/node_modules \
-    --ro-bind "$pr" /source/pr.json --ro-bind "$pilot" /source/receipt.py \
+    --ro-bind "$(dirname "$pilot")/bounded.py" /source/bounded.py --ro-bind "$pr" /source/pr.json --ro-bind "$pilot" /source/receipt.py \
     --setenv GOVERNANCE_OFFLINE_BACKEND "$backend" --setenv HOME /tmp --setenv PATH /runtime:/usr/bin:/bin --setenv GIT_CONFIG_NOSYSTEM 1 \
     --chdir /work -- /bin/sh -ec '
         git init -q --template= /work/web

@@ -129,6 +129,8 @@ if sys.argv[1] != "child":
 
 
 def main():
+    import runpy
+    run_sandbox = runpy.run_path(str(Path(__file__).with_name("bounded.py")))["run_sandbox"]
     # Called with the common mount arguments and payload chosen by the trusted
     # shell launcher. Never pass received PR content as launcher arguments.
     with tempfile.NamedTemporaryFile(prefix="governance-host-marker-") as marker, tempfile.TemporaryFile() as bpf:
@@ -140,9 +142,7 @@ def main():
         namespaces = [name + "=" + os.readlink("/proc/self/ns/" + name) for name in ("user","pid","mnt","ipc")]
         for command in ([*args[:split+1], "/usr/bin/python3", "-I", "-c", PROBE, marker.name, PROBE, *namespaces], args):
             bpf.seek(0)
-            result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, env={}, close_fds=True,
-                                    pass_fds=(bpf.fileno(),), timeout=240)
+            result = run_sandbox(command, pass_fds=(bpf.fileno(),))
             if result.returncode:
                 sys.stderr.buffer.write(result.stderr[:2000])
                 raise SystemExit("Offline sandbox stopped")
