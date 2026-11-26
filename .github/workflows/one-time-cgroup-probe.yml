@@ -59,6 +59,20 @@ jobs:
           if missing or platform.machine()!='x86_64' or ctypes.sizeof(ctypes.c_void_p)!=8 or audit!=0xc000003e or not node.startswith('v24.'):
               raise SystemExit('unverified: reviewed runtime prerequisites not met')
           PY
+      - name: Run harmless isolation preflight before reading Web input
+        run: |
+          set -eu
+          test "$(id -u)" != 0
+          sudo -n systemd-run --quiet --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+            -p NoNewPrivileges=yes -p CPUQuota=100% -p MemoryMax=1G -p TasksMax=64 -p RuntimeMaxSec=30s \
+            /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I "$PWD/pilot/offline-seccomp.py" \
+            --as-pid-1 --die-with-parent --new-session --cap-drop ALL --clearenv \
+            --ro-bind /usr/bin/python3.13 /usr/bin/python3 --ro-bind /usr/lib/python3.13 /usr/lib/python3.13 \
+            --ro-bind /usr/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu --ro-bind /usr/lib64 /usr/lib64 \
+            --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            --proc /proc --dev /dev --tmpfs /tmp --dir /work --chdir /work \
+            --setenv PWD /work --setenv HOME /tmp --setenv PATH /usr/bin:/bin \
+            -- /usr/bin/python3 -I -c 'print("harmless isolation preflight passed")'
       - name: Prepare fixed public objects and locked dependencies without hooks
         run: |
           set -eu
