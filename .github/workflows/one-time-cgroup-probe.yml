@@ -14,6 +14,32 @@ jobs:
         with:
           ref: 07b9868a7b2a2ff66a709fc6b4f32ad692896d66
           persist-credentials: false
+      - name: Select fixed official Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13.9'
+      - name: Select fixed official Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.11.1'
+      - name: Prepare signed Ubuntu Bubblewrap and reviewed runtime layout
+        run: |
+          set -euo pipefail
+          opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${opts[@]}" update -qq
+          sudo -n apt-get "${opts[@]}" install -y --no-install-recommends bubblewrap
+          py=/opt/hostedtoolcache/Python/3.13.9/x64
+          test "$(realpath "$(command -v python3.13)")" = "$py/bin/python3.13"
+          test "$(node --version)" = v24.11.1
+          for dest in /usr/bin/python3.13 /usr/lib/python3.13 /usr/lib/x86_64-linux-gnu/libpython3.13.so.1.0; do
+            test ! -e "$dest" && test ! -L "$dest" || exit 1
+          done
+          sudo -n install -m 0555 "$py/bin/python3.13" /usr/bin/python3.13
+          sudo -n install -m 0444 "$py/lib/libpython3.13.so.1.0" /usr/lib/x86_64-linux-gnu/libpython3.13.so.1.0
+          sudo -n mkdir /usr/lib/python3.13
+          sudo -n rsync -r --exclude site-packages --exclude __pycache__ "$py/lib/python3.13/" /usr/lib/python3.13/
+          env -i PATH=/usr/bin:/bin /usr/bin/python3.13 -IS -c 'import sys,socket,subprocess; assert sys.version_info[:3]==(3,13,9)'
+          /usr/bin/bwrap --version
       - name: Inspect prerequisites for reviewed seccomp backend
         run: |
           set -eu
@@ -43,7 +69,6 @@ jobs:
           jq -e --arg repo "$repo" '.number==231 and .head.repo.full_name==$repo and .base.repo.full_name==$repo and .head.sha=="805ddc4a098dbc4073d81b644d481f6b7e187c78" and .base.sha=="efaff8e0287c2a1f20ec7a130909d83ddc44c8e2"' "$1"
           CHECK
           bash "$RUNNER_TEMP/check-target" "$RUNNER_TEMP/pr.json"
-          command -v bwrap || { sudo -n apt-get update -qq && sudo -n apt-get install -y bubblewrap; }
           cd "$RUNNER_TEMP"
           git init -q web
           git -C web fetch -q --no-tags --depth=1 https://github.com/gduf-community/ai-data-competitions-ui.git 805ddc4a098dbc4073d81b644d481f6b7e187c78 efaff8e0287c2a1f20ec7a130909d83ddc44c8e2
