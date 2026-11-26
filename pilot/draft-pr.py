@@ -1,12 +1,13 @@
 """Run the reviewed draft-feedback pilot locally. Default: dry run, no service key required."""
 import argparse
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from urllib import request, parse, error
+from urllib import request, error
 import runpy
 
 PILOT = Path(__file__).with_name("application-draft-receipt.py")
@@ -15,22 +16,39 @@ REPO = spec["REPOSITORY"]
 identity = spec["identity"]
 
 
+PREVIEW = "https://governance-p6lmuftv4-proffitteoys-projects.vercel.app/api/workflow"
+GITHUB = f"https://api.github.com/repos/{REPO}/"
+
+
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
 
 
-def exchange(url, token=None, body=None):
-    headers = {"Accept": "application/json"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    data = None
-    if body is not None:
-        headers["Content-Type"] = "application/json"
-        data = json.dumps(body).encode()
+def exchange(url, headers, body=None):
+    data = None if body is None else json.dumps(body).encode()
     req = request.Request(url, data=data, headers=headers)
     with request.build_opener(NoRedirect()).open(req, timeout=30) as response:
-        return json.load(response)
+        raw = response.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise ValueError("Oversized response")
+        return json.loads(raw)
+
+
+def github(path):
+    headers = {"Accept": "application/json"}
+    token = os.getenv("GH_TOKEN")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    return exchange(GITHUB + path, headers)
+
+
+def governance(receipt):
+    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + os.environ["GOVERNANCE_KEY"]}
+    oidc = os.getenv("VERCEL_OIDC_TOKEN")
+    if oidc:
+        headers["x-vercel-trusted-oidc-idp-token"] = oidc
+    return exchange(PREVIEW, headers, receipt)
 
 
 def target(pr, number, checkout, checker):
@@ -42,7 +60,9 @@ def target(pr, number, checkout, checker):
     if sha == parent:
         raise ValueError("Identical revisions")
     def git(*args):
-        return spec["git"](checkout, *args).decode().strip()
+        return subprocess.check_output(["git", "-C", str(checkout), *args], stderr=subprocess.PIPE,
+                                       env={"PATH": os.defpath, "HOME": os.devnull,
+                                            "GIT_CONFIG_NOSYSTEM": "1"}).decode().strip()
     if git("remote", "get-url", "origin").removesuffix(".git") not in (
             "https://github.com/" + REPO, "git@github.com:" + REPO):
         raise ValueError("Unexpected checkout origin")
@@ -98,9 +118,12 @@ def execute(args, get, submit=None):
         raise ValueError("PR changed during pilot; rerun on current target")
     if submit:
         reply = submit(receipt)
-        if reply.get("status") != "caller_reported_pass":
+        if (reply.get("status") != "caller_reported_pass" or reply.get("target") != expected or
+                reply.get("operation") != spec["OPERATION"] or reply.get("commitment") != spec["COMMITMENT"]):
             raise ValueError("Service did not accept paired behavior evidence")
-        return reply
+        if target(get(path), args.pr, args.checkout, args.checker) != expected:
+            raise ValueError("PR changed during submission")
+        return dict(status="caller_reported_pass", target=expected, evidence=ev)
     return receipt
 
 
@@ -110,25 +133,20 @@ def main():
     parser.add_argument("checkout", type=Path, help="Web clone with both commit objects and locked node_modules")
     parser.add_argument("--checker", required=True, help="Independently reviewed candidate checker Git blob SHA")
     parser.add_argument("--run-id", type=int, help="Optional completed pull_request Actions run")
-    parser.add_argument("--submit", metavar="HTTPS_REST_URL", help="Trusted governance /api/workflow URL")
+    parser.add_argument("--submit", metavar="PREVIEW_URL", help="Submit to the pinned pilot deployment")
     args = parser.parse_args()
-    submit = None
-    if args.submit:
-        url = parse.urlsplit(args.submit)
-        if (url.scheme != "https" or not url.hostname or url.username or url.password or
-                url.path != "/api/workflow" or url.query or url.fragment):
-            parser.error("Expected trusted HTTPS /api/workflow endpoint")
-        key = os.environ.get("GOVERNANCE_KEY")
-        if not key:
-            parser.error("Set GOVERNANCE_KEY for submission or omit --submit for dry run")
-        submit = lambda receipt: exchange(args.submit, key, receipt)
-    def get(path):
-        return exchange(f"https://api.github.com/repos/{REPO}/{path}", os.getenv("GH_TOKEN"))
-    print(json.dumps(execute(args, get, submit), indent=2))
+    if args.submit is not None and args.submit != PREVIEW:
+        parser.error("Unrecognized preview endpoint")
+    if args.submit and not os.getenv("GOVERNANCE_KEY"):
+        parser.error("Missing governance credential")
+    print(json.dumps(execute(args, github, governance if args.submit else None), indent=2))
+
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, error.URLError) as exc:
-        sys.exit(f"Pilot stopped: {exc}")
+    except error.HTTPError as exc:
+        sys.exit(f"Pilot stopped: HTTP {exc.code}")
+    except (HTTPException, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        sys.exit("Pilot stopped: target, evidence, transport or service validation failed")

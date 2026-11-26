@@ -92,6 +92,6 @@ PREVIEW_OUTPUT="$tmp/output" node --test workflow.test.mjs
 python3 pilot/draft-pr.py 231 /path/to/web --checker 84b1a059d67ad95f31787958103af8dda11c369f --run-id 45754315704
 ```
 
-可省略 `--run-id`。提供时要求 GitHub 的 pull_request 运行同时匹配仓库、PR、head 和 base。私有读取使用调用方已有的 `GH_TOKEN`。向可信 Preview 提交时，在调用进程提供 `GOVERNANCE_KEY` 并加 `--submit https://<trusted-host>/api/workflow`。凭据只用于对应的 HTTPS 请求，HTTP 重定向被拒绝。回执生成子进程使用独立环境，测试进程由已有生成器再次清理环境。使用隔离执行器运行已审查代码；环境变量清理本身不提供操作系统隔离。提交前的 GitHub 复读和服务请求是两个独立请求，调用方仍须按返回回执中的 revision 使用结果。
+可省略 `--run-id`。提供时要求 GitHub 的 pull_request 运行同时匹配仓库、PR、head 和 base。私有读取使用调用方已有的 `GH_TOKEN`。向可信 Preview 提交时，在调用进程提供 `GOVERNANCE_KEY` 并加 `--submit https://governance-p6lmuftv4-proffitteoys-projects.vercel.app/api/workflow`。凭据只用于对应的 HTTPS 请求，HTTP 重定向被拒绝。回执生成子进程使用独立环境，测试进程由已有生成器再次清理环境。使用隔离执行器运行已审查代码；环境变量清理本身不提供操作系统隔离。提交地址固定为已验收 Preview。若当前环境有已授权 VERCEL_OIDC_TOKEN，只随治理请求发送。服务回复须匹配完整目标、操作和承诺。提交前后均复读 PR；这些请求无法组成原子事务，调用方须按回执中的 revision 使用结果。
 
 运行调用方受控测试：`python3 -B pilot/test_draft_pr.py`。
