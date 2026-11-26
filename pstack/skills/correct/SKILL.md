@@ -21,12 +21,6 @@ First, read recent commits, reverts, review comments, agent instruction files, a
 3. **Test the behavior.** Fix or delete any test that still passes when the behavior it checks breaks, or that fails when only the internals change.
 4. **Write docs or agent rules last, only for judgment calls.** Nothing fails when an agent skips them.
 
-## Fix and prove
+## Apply to the requested repository or PR
 
-Then fix the most frequent classes now, one commit each. Prove each new check fails on a real past mistake. Run the same command locally and in CI. Exceptions go on the offending line with a reason, an expiry date, and a human's approval.
-
-## Keep the rule table
-
-Last, keep a table in the agent instruction file that pairs each rule with what enforces it. When the operator corrects you, fix the mistake and add the rule. If the rule was already there and nothing enforces it, that's a repeat, so fix it at the highest level in the same change. Drop a rule once its mistake can't happen.
-
-**Reply:** each class with its evidence, the level you picked, and why a higher level didn't work.
+Read the target repository's AGENT.md, AGENTS.md, README and relevant docs before changing code. Inspect the supplied PR, affected consumers, recent corrections and authorized history. Record two independent occurrences before calling a class recurrent. Use the caller's authorized tools to make the smallest effective correction and prove that its check detects the original mistake. Preserve unrelated work. Report the concrete defect, its source, the correction and observed verification; keep unproven findings separate. Carry remaining findings and target revisions into the next governance checkpoint.

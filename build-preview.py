@@ -1,6 +1,5 @@
 """Create and verify a fresh Vercel Build Output API v3 directory (offline)."""
 import json
-import hashlib
 import os
 import subprocess
 import sys
@@ -8,29 +7,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SHARED = (
-    "http.mjs", "workflow.mjs", "coordinator.mjs", "skills.mjs", "actions-auth.mjs", "policy.json",
-    "skill-library.json", "docs/skill-client.md",
+    "http.mjs", "workflow.mjs", "coordinator.mjs", "actions-auth.mjs", "policy.json", "pstack/LICENSE",
+    "pstack/skills/correct/SKILL.md",
+    "pstack/skills/maintain-verification-skill/SKILL.md",
+    "pstack/skills/principle-test-behavior-not-implementation/SKILL.md",
 )
 
 
 def build(output):
-    library = json.loads((ROOT / "skill-library.json").read_text(encoding="utf-8"))
-    bundled_skills = []
-    for name, record in library["files"].items():
-        plugin, relative = name.split("/", 1)
-        directory = library["sources"][plugin]["directory"]
-        if directory not in (plugin, f"plugins/{plugin}") or any(
-                part in ("", ".", "..") for part in name.split("/")):
-            raise RuntimeError("Invalid bundled library path")
-        path = ROOT / directory / relative
-        if not path.resolve().is_relative_to((ROOT / directory).resolve()):
-            raise RuntimeError("Bundled resource escaped its directory")
-        content = path.read_bytes()
-        blob = hashlib.sha1(f"blob {len(content)}\0".encode() + content).hexdigest()
-        if (len(content) != record["bytes"] or blob != record["blob"] or
-                hashlib.sha256(content).hexdigest() != record["sha256"]):
-            raise RuntimeError(f"Bundled source differs from its pinned identity: {name}")
-        bundled_skills.append((f"{directory}/{relative}", record["mode"]))
     output.mkdir(parents=True, exist_ok=False)
     expected = {}
 
@@ -60,10 +44,6 @@ def build(output):
         bundled = tuple(p.relative_to(ROOT).as_posix() for p in dependency.rglob("*") if p.is_file())
         for name in (*SHARED, entry, *bundled):
             emit(prefix + name, (ROOT / name).read_bytes())
-        for name, mode in bundled_skills:
-            emit(prefix + name, (ROOT / name).read_bytes())
-            if os.name != "nt":
-                (output / (prefix + name)).chmod(0o755 if mode == "100755" else 0o644)
 
     observed = {p.relative_to(output).as_posix(): p.read_bytes()
                 for p in output.rglob("*") if p.is_file()}

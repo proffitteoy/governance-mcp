@@ -1,90 +1,75 @@
 # 用户驱动的 MCP 长期代码治理
 
-## 执行边界
+## 服务契约
 
-用户提供 PR 或仓库及任务，服务获取实际 GitHub 版本、分发完整方法和配套资源，并生成续接数据。调用方 AI 使用自身已获授权的工具分析、修改、复现和验证。返回技能不等于已经执行了技能；CI 元数据不等于行为验证。
+用户通过 MCP 客户端携带服务密钥，提供目标 PR 或仓库。MCP 负责获取实际上下文、提供治理 Skill、绑定版本和生成续接记录；调用方 AI 阅读完整 Skill 并使用自身工具进行分析、修复、验证和后续治理。操作范围由用户授权及目标仓库的具体规范决定。
 
-公共目标可以匿名读取。私仓使用部署方或请求方已有读取凭据。所有 MCP 工具和资源均需服务鉴权，服务密钥不扩大 GitHub 权限。
+服务不要求目标 PR 事先注册。接入以下任意一种目标：
 
-## 固定资源包
+```json
+{"target":"https://github.com/owner/repository/pull/123"}
+```
 
-[skill-library.json](../skill-library.json) 是来源与文件身份清单。pstack 使用 cursor/plugins 的 0.15.48 固定提交，其余十二个插件使用 poteto/plugins 的固定提交，具体 SHA 在清单中。94 个主技能包括原则，另有 3 份 Benny 自动化说明；自动化说明不是普通 slash skill，也不会因读取而启用。
+```json
+{"target":"https://github.com/owner/repository"}
+```
 
-747 份上游文件保持原始字节。构建核对 Git blob、SHA-256 和大小，读取时再次核对 SHA-256。客户端适配说明位于 [skill-client.md](skill-client.md)，与原文分开；它同样进入资源包版本。构建复制所有来源文件并保留原脚本可执行模式。
+```json
+{"repository":"owner/repository","pullRequest":123}
+```
 
-库中的脚本和 SDK/hook 程序是给调用方或专门宿主运行的资料。Vercel 请求不运行这些程序，不持有客户端会话目录或浏览器，不自动安装 SDK、创建云 agent 或设置自动化。
+仓库可指定 `ref`；PR 从 GitHub 获取当前 head/base。公共仓库可匿名读取，私仓使用部署方或请求方已有的 GitHub 读取凭据，服务密钥不扩大 GitHub 权限。
 
-## 从意图到方法与证据
+## 从用户目标到后续治理
 
-| 步骤 | 服务返回什么 | 调用方要完成什么 |
+| 步骤 | MCP 做什么 | 调用方 AI 做什么 |
 |---|---|---|
-| 提交目标与 task | 实际 PR head/base 或仓库提交，目标说明入口，选定方法和所需能力 | 理解用户范围，阅读 AGENT.md、AGENTS.md、README、相关 docs |
-| 发现方法 | 可按 query/plugin/kind 分页搜索的目录和带插件名 id | 选择与任务相符的方法，区分普通技能、原则和运行时配置 |
-| 读取方法 | 完整原版 Markdown、来源、摘要、适配说明、资源目录 | 读取原文和实际引用的 playbook/模板/agent 定义 |
-| 读取配套资料 | 目录分页、文件分页、完整图片、每个文件的身份 | 按 nextOffset 读完需要的长文件；执行脚本时保持目录与模式并核对摘要 |
-| 读取目标证据 | 源码、diff、讨论、提交历史、Actions/check runs/statuses | 跟踪调用关系并实际复现；必要时使用客户端自己的日志和运行工具 |
-| 记录与续接 | caller_reported 的 checkpoint，或版本漂移提示与旧记录 | 保存 checkpoint；复查变化涉及的行为和证据，保留未验证项 |
+| 提交目标 | `governance_workflow` 解析目标并读取 GitHub 实际版本 | 理解用户希望审查、修复或维护的范围 |
+| 读取项目约束 | 返回 AGENT.md、AGENTS.md、README、docs 的可用入口 | 用 `governance_read_context` 阅读相关文件，遵守仓库规则 |
+| 调用 Skill | `governance_get_skill` 返回完整 Markdown 和内容 SHA-256 | 按 Skill 的步骤阅读和治理；不把 Skill 正文当作已完成的工作 |
+| 查看代码和讨论 | 返回指定版本文件、目录、分页 diff、普通评论、正式 Review、行内评论及 CI | 对照改动、调用者、历史纠正和现有测试形成有出处的发现 |
+| 处理和验证 | 继续提供所需上下文；服务本身不执行目标源码 | 使用已获授权的本地、GitHub 或其他工具修复和验证；区分观察、计划及未验证部分 |
+| 记录结果 | `record` 返回标为 `caller_reported` 的 checkpoint | 提交摘要和未解决项，并保存 checkpoint 到会话、工作区或仓库 |
+| 后续访问 | `resume` 比较当前提交、目标和 Skill 版本，变化则提示重新审查 | 复查变化涉及的代码和证据，继续未完成项，固化有效规则 |
 
-MCP 核心工具为 governance_workflow、governance_list_skills、governance_get_skill、governance_read_resource 和 governance_read_context。旧两个业务示例工具继续保留，但不是普通治理的准入条件。
+`start` 是这次治理的开始，返回下一步 Skill 调用和 checkpoint；它不要求 Actions 执行器，也不会调用另一个模型。`status` 可查看当前目标和续接状态。客户端通过 `tools/list` 发现这些工具；Skill 还可以通过 MCP resources 读取。
 
-## 路由规则
+## 三种治理方法
 
-task 的 govern 默认加载 pstack/poteto-mode。仅提供仓库 URL 不说明项目已经有验证技能，不再默认进入维护。
+- **行为测试**：从用户可观察行为选择断言，检查测试是否能捕捉行为错误，并允许内部实现变化。
+- **错误纠正**：读取真实历史和纠正意见，两个独立实例才称为重复错误；用最小的架构、类型、检查或测试改动固化修复。
+- **验证维护**：比较历史 checkpoint、当前源码和验证地图，复查变化，并分别报告文档漂移和产品回归。
 
-- investigate/explain 进入 how，rationale 进入 why；review 进入 interrogate，保留“只报告，不修复”的原版限制。
-- fix、feature、refactor、performance 提供 poteto-mode 及对应原版 playbook 读取调用。
-- correct 提供原版重复错误纠正流程，保留历史反例、检查能失败和规则执行表要求。
-- verify/maintain 在固定目标提交上检查项目技能。搜索 .cursor/skills、.claude/skills、.agents/skills、.codex/skills 和 skills 目录；通过 Launch/Drive 章节及同目录 feature map 识别行为验证候选。
-- formal_verify/formal_maintain 查找含性质、工具及命令的形式验证候选；不会用行为 feature map 代替形式验证。
-- verificationPath 可以直接读取其它位置的 SKILL.md 及功能地图，不依赖整仓递归树。候选命中属于静态发现，返回 executionVerified: false，仍由原版技能定位和核查实际验证方法。
-- 搜索位置没有项目技能时进入 create；有验证候选时进入 maintain。树被截断、候选超过 30、读取失败或已有技能无法分类时返回 context_required 和原因，转入调查，不把搜索失败或非英语格式视为项目缺失。
-- resume 沿用 checkpoint 中的任务。通用任务可读取 session-pickup playbook；不会把所有续接变成验证维护。
+Skill 是方法文档。具体推理和执行由调用方 AI 完成，MCP 没有内置模型或通用自动修复循环。
 
-capabilities 仅是客户端自报的能力列表。未报告为 unreported；缺项为 capability_required；reported_available 仍不是实际运行证明。专用 SDK、Canvas、hook 与自动化运行环境在目录中保持可识别。
+## 上下文和续接数据
 
-## 读取接口
+`governance_read_context`：
 
-governance_list_skills 使用 query、plugin、kind、offset、limit，返回 total、hasMore、nextOffset。同名技能有不同插件 id；不按 name 悄悄覆盖。
+- `section: overview`：PR/仓库信息、实际版本、说明文件入口。
+- `section: files`：PR 变更和 patch，使用 `page`、`limit` 分页。
+- `section: discussion`：Conversation、Review 和行内评论，明确保留来源。
+- `section: ci`：实际 GitHub Actions 元数据，标为 `ci_only`。
+- `path`：读取文本文件或目录；PR 可使用 `side: head/base`。长内容明确标记截断，大文件交由调用方已有的仓库工具读取。
 
-governance_get_skill 返回完整正文，sha256 仅标识原始正文。独立的 adapter 字段解释工具、模型、目录、权限和证据的宿主映射。
+checkpoint 包含 `target`、`skillVersions`，可附 `summary` 和 `findings`。服务不持久保存用户任务。调用方负责保留 checkpoint，并在下次调用时传回。提交或方法变化时，历史记录会返回为 `previousCheckpoint`，旧覆盖标为 `unverified`。新的调用方报告仍不构成服务独立完成的审查或测试。
 
-governance_read_resource 的 path 是库内路径。读取原文中的相对链接时，relativeTo 是该原文返回的文件路径；服务只解析到清单内的资源。目录分页按条目，文本分页按字符；下一页始终使用 nextOffset。每页 sha256 指向完整原始文件。图片以 base64 返回。
+## 生产发布与验收
 
-标准 resources/list 使用游标分页，resources/read 返回完整文本或 blob；resources/templates/list 提供 governance://library/{+path}。旧唯一名称 URI 保持可读。不会通过资源 API 暴露服务密钥、策略文件或任意文件系统路径。
+main 触发正常 Vercel 生产部署；服务 CI 完成后触发 `production-acceptance.yml`。验收等待健康入口确认相同生产提交，再通过真实生产接口：
 
-governance_read_context 的 section：
+1. 提交用户目标 PR URL，并另提交一个仓库目标，验证通用接入。
+2. 加载三份完整 Skill，核对内容摘要。
+3. 阅读真实 README 和 PR patch。
+4. 带 checkpoint 续接治理，检查 REST/MCP 结果一致。
+5. 验证 CI 短期身份不能提交治理报告。
 
-- overview：目标信息、实际版本、项目说明入口与技能库发现入口。
-- files：分页 PR 变更和 patch；长 patch 明确标记截断。
-- discussion：分页 Conversation、Review 和行内评论，保留来源。
-- history：固定提交的提交记录，可用 historyPath 过滤文件历史。
-- ci：同时读取 Actions、check runs、外部 statuses，全部标为 ci_only。
-- path：固定目标版本上的文本或目录；PR 可用 side: head/base。
+正式验收使用 GitHub OIDC 和短期读取令牌；用户访问继续使用 Bearer 服务密钥。OIDC 身份绑定服务仓库数字 ID、main、生产验收工作流、生产提交及有效期，支持 GitHub 新旧两种 subject 格式。
 
-## checkpoint 和结果
-
-checkpoint 由调用方保存。内容包括 target、task、skillVersions、libraryVersion，可附 verificationPath、summary 和 findings。libraryVersion 覆盖完整来源清单、文件身份、技能元数据与适配说明，任何配套文件变化均保守地要求复查。
-
-target、任务、主 Skill 或资源包变化时返回 context_changed，旧记录位于 previousCheckpoint，旧覆盖为 unverified；不把旧报告静默转为新版本的覆盖。record 最多接受 20 条简短发现，始终标为 caller_reported，不标独立通过。请求体上限 32 KiB。
-
-任务数据不进入服务数据库。start 仅准备方法与上下文；status 仅查询当前状态；服务没有隐式的定期目标任务或通用自动修复循环。
-
-## 验收
-
-确定性测试覆盖来源字节、目录去重、相对引用、长文件和图片、原版关键步骤、创建/维护分流、缺失能力、截断发现、目标及配套资源漂移、旧接口和鉴权。构建后的两个 Function 运行同一套 REST/MCP 检查。
-
-pilot/verify-service.mjs --service 还通过真实 GitHub 目标检查：
-
-1. 分页发现全部 97 项条目，区分 94 个主技能和 3 份自动化说明。
-2. 加载原版入口及验证维护步骤，并分别读取 HTML/Canvas 同名实现。
-3. 读取相对 playbook、feature-map 示例和图片，验证摘要及标准 resources/read 一致性。
-4. 读取目标真实 README、PR patch 与提交历史，携带 checkpoint 续接。
-5. 对本服务仓库执行新验证入口发现；检查 CI 身份不能 record。
-
-生产验收等待健康入口的部署提交与验收提交一致后调用真实生产 REST/MCP。验收脚本输出方法和资源身份，不将代码部署 Ready 或本地测试结果当作生产通过。十个可供模型使用的只读问题记录在 [skill-evaluations.xml](../pilot/skill-evaluations.xml)；未运行模型评估时不声称已经运行。
+生产地址：`https://governance-mcp.vercel.app/api/mcp`。部署状态：`https://governance-mcp.vercel.app/api/workflow?health=1`。
 
 ## 历史 #231 回归
 
-#231 用于同 checker 的候选/错误基线及可追溯工件回归。历史 [正式执行](https://github.com/proffitteoy/governance-mcp/actions/runs/45804976298) 与 [生产核验](https://github.com/proffitteoy/governance-mcp/actions/runs/45805169894) 保留。
+#231 曾用于证明同一 checker 对候选通过、对错误基线触发预期断言，以及证据来源和摘要能被生产服务核验。历史 [正式执行](https://github.com/proffitteoy/governance-mcp/actions/runs/45804976298) 与 [生产核验](https://github.com/proffitteoy/governance-mcp/actions/runs/45805169894) 保留可追溯记录。
 
-旧 governance-pilot.yml 仅供手动历史回归。固定提交、checker 和回执不限制普通目标，也不因读取某个上游 shipping playbook 而授权合并或部署。
+这些固定提交、checker 和回执摘要属于回归案例，不能限制普通用户目标。旧 `governance-pilot.yml` 仅供手动历史回归；普通请求不会执行它，也不再周期性复跑固定 PR。兼容工具及带 `runId` 的旧 #231 证据查询只解释或验证该历史路径，不参与通用 Skill 治理的准入。
