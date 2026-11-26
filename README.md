@@ -40,6 +40,10 @@
 
 工作流不持 Vercel 服务密钥，Git checkout 不保存凭据。新分支在 `push` 上运行真实试点以供上线前审查；合并后支持手工触发和每周复查。Vercel Git 构建运行 `npm ci --ignore-scripts` 和 `python3 build-preview.py`，生成两个独立 Node 24 Functions。
 
+正式 main 运行先等待生产健康入口报告相同提交，再开始获取和执行候选。执行结束后，`production-acceptance.yml` 用 GitHub 官方 OIDC 短期身份调用生产 REST/MCP，核验该正式运行的工件。身份必须绑定本仓库数字 ID、main、指定工作流和生产部署提交，只允许读取证据；GitHub 短期读取令牌仅在请求头传递，不存入 Vercel。这个正式读取路径无需配置长期 GitHub Token，执行器 SHA 使用构建时固化的生产提交。原服务密钥和手工配置方式保留。
+
+`GET /api/workflow?health=1` 只返回服务版本和部署环境。需要使用主账号派发时，仍核对主账号身份；可通过 `X-Governance-Github-Token` 随单次请求提供 GitHub 身份，或使用上述环境变量。
+
 ## 验证
 
 ```sh

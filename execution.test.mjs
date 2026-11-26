@@ -15,7 +15,7 @@ const pins = {
   }
 };
 function invoke(program, request) {
-  return spawnSync(program.endsWith(".py") ? "python3" : process.execPath, [program], {
+  return spawnSync(program.endsWith(".py") ? (process.env.PYTHON ?? "python3") : process.execPath, [program], {
     input: JSON.stringify(request), encoding: "utf8"
   });
 }

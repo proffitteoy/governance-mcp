@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { advance, advancePR, baseline, commitment, draftInputSchema, draftOperation, inputSchema, operation } from "./workflow.mjs";
-import { govern, governanceInputSchema, GovernanceError } from "./coordinator.mjs";
+import { govern, governanceInputSchema, GovernanceError, githubClient, deployment } from "./coordinator.mjs";
+import { authenticateActions } from "./actions-auth.mjs";
 
 const protocol = "2025-06-18";
 const tool = { name:"registration_workflow", description:"Plan or report the pinned registration display contract. Read both files locally first. Baseline: " +
@@ -22,12 +23,14 @@ const governanceTool = {
 const tools = new Map([[tool.name,[tool,advance]],
   [draftTool.name,[draftTool,input => advancePR(input,draftOperation)]],
   [governanceTool.name,[governanceTool,govern]]]);
-function authenticated(header) {
+async function authenticated(header) {
   const expected = process.env.GOVERNANCE_KEY_SHA256;
-  if (!/^[a-f0-9]{64}$/.test(expected ?? "") || typeof header !== "string" || !/^Bearer [^\s]{16,512}$/.test(header)) return false;
-  return timingSafeEqual(Buffer.from(expected, "hex"), createHash("sha256").update(header.slice(7)).digest());
+  if (typeof header !== "string" || !/^Bearer [^\s]{16,16384}$/.test(header)) return null;
+  if (/^[a-f0-9]{64}$/.test(expected ?? "") && header.length <= 519 &&
+      timingSafeEqual(Buffer.from(expected,"hex"),createHash("sha256").update(header.slice(7)).digest())) return "key";
+  return await authenticateActions(header.slice(7)) ? "actions" : null;
 }
-async function rpc(body) {
+async function rpc(body, options) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return {jsonrpc:"2.0",id:null,error:{code:-32600,message:"Invalid request"}};
   }
@@ -36,12 +39,13 @@ async function rpc(body) {
   if (body.jsonrpc !== "2.0" || typeof method !== "string" ||
       !(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) return fail(-32600,"Invalid request");
   let result;
-  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{}}, serverInfo:{name:"governance",version:"0.2.0"}};
+  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{}}, serverInfo:{name:"governance",version:"0.2.0"},deployment};
   else if (method === "ping") result = {};
   else if (method === "tools/list") result = {tools:[...tools.values()].map(([descriptor]) => descriptor)};
   else if (method === "tools/call" && tools.has(params?.name)) {
     try {
-      const data = await tools.get(params.name)[1](params.arguments);
+      const data = params.name === governanceTool.name ? await govern(params.arguments,options) :
+        await tools.get(params.name)[1](params.arguments);
       result = {content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
     }
     catch (error) {
@@ -60,8 +64,12 @@ export function endpoint(mcp) {
       if (data !== undefined) res.setHeader("Content-Type","application/json");
       res.end(data === undefined ? undefined : JSON.stringify(data));
     };
+    if (!mcp && req.method === "GET" && req.url === "/api/workflow?health=1") {
+      return send(200,{status:"ready",deployment});
+    }
     if (req.headers.origin && req.headers.origin !== process.env.GOVERNANCE_ALLOWED_ORIGIN) return send(403);
-    if (!authenticated(req.headers.authorization)) return send(401);
+    const identity = await authenticated(req.headers.authorization);
+    if (!identity) return send(401);
     if (req.method !== "POST") { res.setHeader("Allow","POST"); return send(405); }
     if (mcp && req.headers["mcp-protocol-version"] && req.headers["mcp-protocol-version"] !== protocol) return send(400);
     if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] ?? "")) return send(415);
@@ -79,10 +87,20 @@ export function endpoint(mcp) {
       }
       if (Buffer.byteLength(typeof body === "string" ? body : JSON.stringify(body)) > 8192) return send(413);
       if (typeof body === "string") body = JSON.parse(body);
-      if (!mcp) return send(200,body && Object.hasOwn(body,"action") ? await govern(body) :
+      if (identity === "actions") {
+        const request = mcp ? body?.params?.arguments : body;
+        const metadata = mcp && ["initialize","ping","tools/list","notifications/initialized"].includes(body?.method);
+        const read = ["inspect","status"].includes(request?.action) && (!mcp ||
+          (body?.method === "tools/call" && body.params?.name === governanceTool.name));
+        if (!metadata && !read) return send(403,{error:"Actions identity is read-only"});
+      }
+      const token = req.headers["x-governance-github-token"] ?? process.env.GOVERNANCE_GITHUB_TOKEN;
+      if (token !== undefined && (typeof token !== "string" || !/^[^\s]{16,1024}$/.test(token))) return send(400);
+      const options = {github:githubClient(token)};
+      if (!mcp) return send(200,body && Object.hasOwn(body,"action") ? await govern(body,options) :
         body?.operation === draftOperation ? advancePR(body,draftOperation) : advance(body));
       if (body?.jsonrpc === "2.0" && body.id === undefined && typeof body.method === "string") return send(202);
-      return send(200,await rpc(body));
+      return send(200,await rpc(body,options));
     } catch (error) {
       return send(error instanceof GovernanceError ? error.status : 400,
         {error:error instanceof GovernanceError ? error.message : "invalid request or dependency unavailable"});

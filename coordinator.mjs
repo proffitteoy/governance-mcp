@@ -4,6 +4,10 @@ import { unzipSync } from "fflate";
 import { advancePR } from "./workflow.mjs";
 
 export const policy = JSON.parse(readFileSync(new URL("./policy.json", import.meta.url), "utf8"));
+export const deployment = (() => {
+  try { return JSON.parse(readFileSync(new URL("./deployment.json", import.meta.url), "utf8")); }
+  catch (error) { if (error.code === "ENOENT") return {}; throw error; }
+})();
 const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 export class GovernanceError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -82,7 +86,7 @@ export const governanceInputSchema = {
 };
 
 // GitHub stores execution history and artifacts. No in-memory job state is relied on.
-export async function govern(input, {github = githubClient(), runnerSha = process.env.GOVERNANCE_RUNNER_SHA,
+export async function govern(input, {github = githubClient(), runnerSha = process.env.GOVERNANCE_RUNNER_SHA ?? deployment.revision,
   runnerRef = process.env.GOVERNANCE_RUNNER_REF ?? "main"} = {}) {
   requireValue(input && typeof input === "object" && !Array.isArray(input) &&
     Object.keys(input).every(k => ["action","repository","pullRequest","runId"].includes(k)) &&

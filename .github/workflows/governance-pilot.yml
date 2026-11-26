@@ -93,6 +93,9 @@ jobs:
             --proc /proc --dev /dev --tmpfs /tmp --dir /work --chdir /work \
             --setenv PWD /work --setenv HOME /tmp --setenv PATH /usr/bin:/bin \
             -- /usr/bin/python3 -I -c 'print("harmless isolation preflight passed")'
+      - name: Wait for this production release before starting the formal run
+        if: github.ref == 'refs/heads/main'
+        run: node pilot/verify-service.mjs --wait-production
       - name: Prepare fixed public objects and locked dependencies without hooks
         run: |
           set -eu

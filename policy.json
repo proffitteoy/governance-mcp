@@ -18,6 +18,9 @@
   "runner": {
     "repository": "proffitteoy/governance-mcp",
     "actor": "proffitteoy",
+    "repositoryId": "1472556142",
+    "ownerId": "204656371",
+    "audience": "https://governance-mcp.vercel.app",
     "workflow": "governance-pilot.yml",
     "artifact": "governance-231"
   }

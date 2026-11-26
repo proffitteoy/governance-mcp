@@ -23,6 +23,9 @@ test("HTTP API and MCP share the plan, evidence and iteration", async t => {
   await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = "http://127.0.0.1:" + server.address().port;
+  const health = await fetch(base + "/api/workflow?health=1");
+  assert.equal(health.status,200);
+  assert.equal((await health.json()).status,"ready");
   const post = (path, data, key=token) => fetch(base + "/api/" + path,{method:"POST",headers:{
     authorization:"Bearer " + key,"content-type":"application/json",accept:"application/json, text/event-stream",
     "mcp-protocol-version":"2025-06-18"}, body:JSON.stringify(data)});

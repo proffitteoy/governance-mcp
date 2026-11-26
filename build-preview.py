@@ -1,11 +1,13 @@
 """Create and verify a fresh Vercel Build Output API v3 directory (offline)."""
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SHARED = (
-    "http.mjs", "workflow.mjs", "coordinator.mjs", "policy.json", "pstack/LICENSE",
+    "http.mjs", "workflow.mjs", "coordinator.mjs", "actions-auth.mjs", "policy.json", "pstack/LICENSE",
     "pstack/skills/correct/SKILL.md",
     "pstack/skills/maintain-verification-skill/SKILL.md",
     "pstack/skills/principle-test-behavior-not-implementation/SKILL.md",
@@ -23,6 +25,11 @@ def build(output):
         expected[name] = content
 
     emit("config.json", b'{"version":3}\n')
+    revision = os.environ.get("VERCEL_GIT_COMMIT_SHA") or subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
+        raise RuntimeError("Missing immutable build revision")
+    release = dict(revision=revision, environment=os.environ.get("VERCEL_ENV", "local"))
     (output / "static").mkdir()
     for route in ("workflow", "mcp"):
         prefix = f"functions/api/{route}.func/"
@@ -30,6 +37,7 @@ def build(output):
         config = {"runtime": "nodejs24.x", "launcherType": "Nodejs",
                   "handler": entry, "shouldAddHelpers": True, "maxDuration": 60}
         emit(prefix + ".vc-config.json", (json.dumps(config) + "\n").encode())
+        emit(prefix + "deployment.json", (json.dumps(release) + "\n").encode())
         dependency = ROOT / "node_modules/fflate"
         if not (dependency / "package.json").is_file():
             raise RuntimeError("Run npm ci before building")
