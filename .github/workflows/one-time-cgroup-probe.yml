@@ -143,11 +143,25 @@ jobs:
           echo "64068d370bac2464baad4858fb8afbd6231cfddc0355bd247185e959e41a73c3  $probe" | sha256sum -c -
           cat /proc/self/cgroup
           findmnt -t cgroup2 || true
-          parent=$(awk -F: '$1=="0" {print "/sys/fs/cgroup" $3}' /proc/self/cgroup)
-          test -n "$parent"
-          printf 'probe parent=%s\n' "$parent"
+          uid=$(id -u)
+          test "$uid" -ne 0
+          unit="governance-probe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.service"
+          # PID 1 creates this transient unit; all commands inside run as the job user.
           set +e
-          env -i PATH=/usr/bin:/bin python3 -IB "$probe" "$parent"
+          sudo -n /usr/bin/systemd-run --quiet --wait --pipe --collect --unit="$unit" \
+            --uid="$uid" --gid="$(id -g)" -p 'Delegate=cpu memory pids' \
+            -p DelegateSubgroup=supervisor -p NoNewPrivileges=yes -p RuntimeMaxSec=30s \
+            /usr/bin/env -i PATH=/usr/bin:/bin /bin/bash -eu -c '
+              test "$(id -u)" = "$1"
+              test "$(id -u)" -ne 0
+              current=$(cut -d: -f3 /proc/self/cgroup)
+              test "$current" = "/system.slice/$2/supervisor"
+              parent="/sys/fs/cgroup/system.slice/$2"
+              printf "probe_uid=%s delegated_parent=%s\n" "$(id -u)" "$parent"
+              printf "+cpu +memory +pids\n" > "$parent/cgroup.subtree_control"
+              cat "$parent/cgroup.subtree_control"
+              exec /usr/bin/python3 -IB "$3" "$parent"
+            ' probe "$uid" "$unit" "$probe"
           rc=$?
-          echo "probe_exit=$rc"
+          echo "delegated_run_exit=$rc"
           exit "$rc"
