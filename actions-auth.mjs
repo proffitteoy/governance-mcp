@@ -26,10 +26,13 @@ export async function authenticateActions(token, {getKeys = githubKeys, released
     const header = JSON.parse(Buffer.from(parts[0],"base64url"));
     const claim = JSON.parse(Buffer.from(parts[1],"base64url"));
     const path = `${policy.runner.repository}/.github/workflows/production-acceptance.yml@refs/heads/main`;
+    const [owner,repository] = policy.runner.repository.split("/");
+    const subjects = [`repo:${policy.runner.repository}:ref:refs/heads/main`,
+      `repo:${owner}@${policy.runner.ownerId}/${repository}@${policy.runner.repositoryId}:ref:refs/heads/main`];
     if (header.alg !== "RS256" || typeof header.kid !== "string" || claim.iss !== issuer ||
         claim.aud !== policy.runner.audience || claim.repository !== policy.runner.repository ||
         claim.repository_id !== policy.runner.repositoryId || claim.repository_owner_id !== policy.runner.ownerId ||
-        claim.ref !== "refs/heads/main" || claim.sub !== `repo:${policy.runner.repository}:ref:refs/heads/main` ||
+        claim.ref !== "refs/heads/main" || !subjects.includes(claim.sub) ||
         claim.workflow_ref !== path || claim.workflow_sha !== released.revision ||
         !["workflow_run","workflow_dispatch"].includes(claim.event_name) ||
         !Number.isFinite(claim.exp) || claim.exp <= now || !Number.isFinite(claim.nbf) || claim.nbf > now + 30 ||
