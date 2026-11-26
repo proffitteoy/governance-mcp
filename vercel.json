@@ -7,7 +7,8 @@
   "git": {
     "deploymentEnabled": {
       "prototype/pair-evidence": false,
-      "pilot/caller-draft-pr": false
+      "pilot/caller-draft-pr": false,
+      "probe/ubuntu-cgroup-20261126-once": false
     }
   }
 }
