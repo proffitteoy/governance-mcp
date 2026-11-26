@@ -1,0 +1,161 @@
+name: Reviewed PR governance
+on:
+  push:
+    branches: ['main', 'codex/governance-workflow']
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: governance-231-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Read reviewed governance launcher
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify service and packaged functions
+        run: |
+          npm ci --ignore-scripts
+          python3 build-preview.py "$RUNNER_TEMP/governance-output"
+          PREVIEW_OUTPUT="$RUNNER_TEMP/governance-output" npm test
+          python3 -IB pilot/test_draft_pr.py
+          python3 -IB pilot/test_fixed_task_group.py
+          python3 -IB pilot/test_runner_capability.py
+      - name: Select fixed official Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13.9'
+      - name: Select fixed official Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.11.1'
+      - name: Prepare signed Ubuntu Bubblewrap and reviewed runtime layout
+        run: |
+          set -euo pipefail
+          opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${opts[@]}" update -qq
+          sudo -n apt-get "${opts[@]}" install -y --no-install-recommends bubblewrap
+          # Ubuntu restricts unprivileged user namespaces with AppArmor. Grant
+          # userns to this executable on the disposable runner, keeping the
+          # host-wide restriction enabled. The payload remains under seccomp.
+          if test -e /sys/module/apparmor/parameters/enabled; then
+            printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile governance-bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n}\n' > "$RUNNER_TEMP/governance-bwrap"
+            sudo -n apparmor_parser -r "$RUNNER_TEMP/governance-bwrap"
+          fi
+          py=/opt/hostedtoolcache/Python/3.13.9/x64
+          test "$(realpath "$(command -v python3.13)")" = "$py/bin/python3.13"
+          test "$(node --version)" = v24.11.1
+          for dest in /usr/bin/python3.13 /usr/lib/python3.13 /usr/lib/x86_64-linux-gnu/libpython3.13.so.1.0; do
+            test ! -e "$dest" && test ! -L "$dest" || exit 1
+          done
+          sudo -n install -m 0555 "$py/bin/python3.13" /usr/bin/python3.13
+          sudo -n install -m 0444 "$py/lib/libpython3.13.so.1.0" /usr/lib/x86_64-linux-gnu/libpython3.13.so.1.0
+          sudo -n mkdir /usr/lib/python3.13
+          sudo -n rsync -r --exclude site-packages --exclude __pycache__ "$py/lib/python3.13/" /usr/lib/python3.13/
+          env -i PATH=/usr/bin:/bin /usr/bin/python3.13 -IS -c 'import sys,socket,subprocess; assert sys.version_info[:3]==(3,13,9)'
+          /usr/bin/bwrap --version
+      - name: Inspect prerequisites for reviewed seccomp backend
+        run: |
+          set -eu
+          /usr/bin/python3 -I - <<'PY'
+          import ctypes, os, platform, shutil, subprocess
+          from pathlib import Path
+          lib = ctypes.CDLL('/lib/x86_64-linux-gnu/libseccomp.so.2')
+          lib.seccomp_arch_native.restype = ctypes.c_uint32
+          audit = lib.seccomp_arch_native()
+          node = subprocess.check_output(['node','--version'],text=True).strip()
+          print('system=',platform.system(),'machine=',platform.machine(),'pointer_bytes=',ctypes.sizeof(ctypes.c_void_p),'libseccomp_audit_arch=',hex(audit),'node=',node,flush=True)
+          missing = []
+          for name in ('/usr/bin/python3.13','/usr/lib/python3.13','/usr/bin/bwrap','/usr/bin/dash','/usr/bin/git','/usr/bin/ln','/usr/lib/x86_64-linux-gnu','/usr/lib64'):
+              ok = Path(name).exists()
+              print(name, 'present' if ok else 'missing', flush=True)
+              if not ok: missing.append(name)
+          if missing or platform.machine()!='x86_64' or ctypes.sizeof(ctypes.c_void_p)!=8 or audit!=0xc000003e or not node.startswith('v24.'):
+              raise SystemExit('unverified: reviewed runtime prerequisites not met')
+          PY
+      - name: Run harmless isolation preflight before reading Web input
+        run: |
+          set -eu
+          test "$(id -u)" != 0
+          sudo -n systemd-run --quiet --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+            -p NoNewPrivileges=yes -p CPUQuota=100% -p MemoryMax=1G -p TasksMax=64 -p RuntimeMaxSec=30s \
+            /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I "$PWD/pilot/offline-seccomp.py" \
+            --as-pid-1 --die-with-parent --new-session --cap-drop ALL --clearenv \
+            --ro-bind /usr/bin/python3.13 /usr/bin/python3 --ro-bind /usr/lib/python3.13 /usr/lib/python3.13 \
+            --ro-bind /usr/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu --ro-bind /usr/lib64 /usr/lib64 \
+            --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            --proc /proc --dev /dev --tmpfs /tmp --dir /work --chdir /work \
+            --setenv PWD /work --setenv HOME /tmp --setenv PATH /usr/bin:/bin \
+            -- /usr/bin/python3 -I -c 'print("harmless isolation preflight passed")'
+      - name: Prepare fixed public objects and locked dependencies without hooks
+        run: |
+          set -eu
+          cat > "$RUNNER_TEMP/check-target" <<'CHECK'
+          set -eu
+          repo=gduf-community/ai-data-competitions-ui
+          curl -fsS "https://api.github.com/repos/$repo/pulls/231" -o "$1"
+          jq -e --arg repo "$repo" '.number==231 and .head.repo.full_name==$repo and .base.repo.full_name==$repo and .head.sha=="805ddc4a098dbc4073d81b644d481f6b7e187c78" and .base.sha=="efaff8e0287c2a1f20ec7a130909d83ddc44c8e2"' "$1"
+          CHECK
+          bash "$RUNNER_TEMP/check-target" "$RUNNER_TEMP/pr.json"
+          cd "$RUNNER_TEMP"
+          git init -q web
+          git -C web fetch -q --no-tags --depth=1 https://github.com/gduf-community/ai-data-competitions-ui.git 805ddc4a098dbc4073d81b644d481f6b7e187c78 efaff8e0287c2a1f20ec7a130909d83ddc44c8e2
+          test "$(git -C web rev-parse 805ddc4a098dbc4073d81b644d481f6b7e187c78:tests/form-models.test.ts)" = 84b1a059d67ad95f31787958103af8dda11c369f
+          mkdir locked
+          for file in package.json pnpm-lock.yaml; do
+            git -C web show "805ddc4a098dbc4073d81b644d481f6b7e187c78:$file" > "locked/$file"
+          done
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pm" pnpm@10.34.5
+          (cd locked && node "$RUNNER_TEMP/pm/node_modules/pnpm/bin/pnpm.cjs" install --frozen-lockfile --ignore-scripts --ignore-pnpmfile)
+          mv locked/node_modules web/node_modules
+      - name: Run pinned behavior in delegated task and verify receipt
+        run: |
+          set -eu
+          uid=$(id -u)
+          test "$uid" -ne 0
+          unit="governance-fixed-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.service"
+          sudo -n /usr/bin/systemd-run --quiet --wait --pipe --collect --unit="$unit" \
+            --uid="$uid" --gid="$(id -g)" -p 'Delegate=cpu memory pids' -p DelegateSubgroup=supervisor \
+            -p NoNewPrivileges=yes -p RuntimeMaxSec=300s \
+            /usr/bin/env -i PATH="$PATH" /bin/bash -eu -c '
+              test "$(id -u)" = "$1"
+              test "$(cut -d: -f3 /proc/self/cgroup)" = "/system.slice/$2/supervisor"
+              parent="/sys/fs/cgroup/system.slice/$2"
+              printf "+cpu +memory +pids\n" > "$parent/cgroup.subtree_control"
+              export GOVERNANCE_CGROUP_PARENT="$parent"
+              exec sh "$3/pilot/isolated-draft.sh" --seccomp-x86_64 "$4/web" "$4/pr.json"
+            ' fixed "$uid" "$unit" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" > "$RUNNER_TEMP/isolated.json"
+          echo '2ca6ae373afe29959c72341327b279c0e084e74e3e9f833c05766b325b0fd442  isolated.json' | (cd "$RUNNER_TEMP" && sha256sum -c -)
+          bash "$RUNNER_TEMP/check-target" "$RUNNER_TEMP/after.json"
+          jq '{target,evidence:{positive:.evidence.positive,negative:.evidence.negative}}' "$RUNNER_TEMP/isolated.json"
+      - name: Retain verified receipt
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/evidence"
+          cp "$RUNNER_TEMP/isolated.json" "$RUNNER_TEMP/evidence/receipt.json"
+          python3 -IB pilot/draft-pr.py 231 "$RUNNER_TEMP/evidence/receipt.json" \
+            --receipt-sha256 "$(sha256sum "$RUNNER_TEMP/evidence/receipt.json" | cut -d' ' -f1)" \
+            --run-id 45754315704 > "$RUNNER_TEMP/verified.json"
+          python3 -I - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP']) / 'evidence'
+          proof = dict(repository=os.environ['GITHUB_REPOSITORY'], runId=int(os.environ['GITHUB_RUN_ID']),
+                       runnerSha=os.environ['GITHUB_SHA'], receiptSha256=hashlib.sha256((root/'receipt.json').read_bytes()).hexdigest())
+          (root/'provenance.json').write_text(json.dumps(proof))
+          PY
+          printf '### PR #231 paired verification\n\nCandidate passed; base rejected by the expected behavior assertion.\n\nReceipt SHA-256: `%s`\n\nMerge and post-merge validation remain separate.\n' \
+            "$(sha256sum "$RUNNER_TEMP/evidence/receipt.json" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload trusted evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: governance-231
+          path: ${{ runner.temp }}/evidence/*.json
+          retention-days: 30
+          if-no-files-found: error

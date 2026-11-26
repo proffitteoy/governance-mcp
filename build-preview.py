@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SHARED = (
-    "http.mjs", "workflow.mjs", "pstack/LICENSE",
+    "http.mjs", "workflow.mjs", "coordinator.mjs", "policy.json", "pstack/LICENSE",
     "pstack/skills/correct/SKILL.md",
     "pstack/skills/maintain-verification-skill/SKILL.md",
     "pstack/skills/principle-test-behavior-not-implementation/SKILL.md",
@@ -30,7 +30,11 @@ def build(output):
         config = {"runtime": "nodejs24.x", "launcherType": "Nodejs",
                   "handler": entry, "shouldAddHelpers": True}
         emit(prefix + ".vc-config.json", (json.dumps(config) + "\n").encode())
-        for name in (*SHARED, entry):
+        dependency = ROOT / "node_modules/fflate"
+        if not (dependency / "package.json").is_file():
+            raise RuntimeError("Run npm ci before building")
+        bundled = tuple(p.relative_to(ROOT).as_posix() for p in dependency.rglob("*") if p.is_file())
+        for name in (*SHARED, entry, *bundled):
             emit(prefix + name, (ROOT / name).read_bytes())
 
     observed = {p.relative_to(output).as_posix(): p.read_bytes()

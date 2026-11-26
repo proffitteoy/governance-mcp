@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { advance, advancePR, baseline, commitment, draftInputSchema, draftOperation, inputSchema, operation } from "./workflow.mjs";
+import { govern, governanceInputSchema, GovernanceError } from "./coordinator.mjs";
 
 const protocol = "2025-06-18";
 const tool = { name:"registration_workflow", description:"Plan or report the pinned registration display contract. Read both files locally first. Baseline: " +
@@ -9,24 +10,42 @@ const draftTool = {
   description:"Plan or report application-draft removal feedback for Web #19. Bind caller-observed candidate and base checks to the exact pull request, commits and reviewed blobs. CI metadata is not behavioral evidence.",
   inputSchema:draftInputSchema,
 };
+const governanceTool = {
+  name:"governance_workflow",
+  description:"Inspect, start or resume the reviewed PR governance lifecycle. Reads actual GitHub identities and retained Actions evidence; returns the next action. Does not accept caller pass/fail claims or merge PRs.",
+  inputSchema:governanceInputSchema,
+  annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true},
+};
 const tools = new Map([[tool.name,[tool,advance]],
-  [draftTool.name,[draftTool,input => advancePR(input,draftOperation)]]]);
+  [draftTool.name,[draftTool,input => advancePR(input,draftOperation)]],
+  [governanceTool.name,[governanceTool,govern]]]);
 function authenticated(header) {
   const expected = process.env.GOVERNANCE_KEY_SHA256;
   if (!/^[a-f0-9]{64}$/.test(expected ?? "") || typeof header !== "string" || !/^Bearer [^\s]{16,512}$/.test(header)) return false;
   return timingSafeEqual(Buffer.from(expected, "hex"), createHash("sha256").update(header.slice(7)).digest());
 }
-function rpc(body) {
+async function rpc(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return {jsonrpc:"2.0",id:null,error:{code:-32600,message:"Invalid request"}};
+  }
   const { method, params, id } = body;
   const fail = (code,message) => ({jsonrpc:"2.0",id:id ?? null,error:{code,message}});
-  if (body.jsonrpc !== "2.0" || typeof method !== "string") return fail(-32600,"Invalid request");
+  if (body.jsonrpc !== "2.0" || typeof method !== "string" ||
+      !(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) return fail(-32600,"Invalid request");
   let result;
-  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{}}, serverInfo:{name:"governance",version:"0.1.0"}};
+  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{}}, serverInfo:{name:"governance",version:"0.2.0"}};
   else if (method === "ping") result = {};
   else if (method === "tools/list") result = {tools:[...tools.values()].map(([descriptor]) => descriptor)};
   else if (method === "tools/call" && tools.has(params?.name)) {
-    try { result = {content:[{type:"text",text:JSON.stringify(tools.get(params.name)[1](params.arguments))}]}; }
-    catch { return fail(-32602,"Invalid workflow input"); }
+    try {
+      const data = await tools.get(params.name)[1](params.arguments);
+      result = {content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
+    }
+    catch (error) {
+      if (error instanceof GovernanceError && error.status !== 400) {
+        result = {isError:true,content:[{type:"text",text:error.message}]};
+      } else return fail(-32602,"Invalid workflow input or dependency unavailable; inspect configuration and retry.");
+    }
   } else return fail(-32601,"Method or tool unavailable");
   return {jsonrpc:"2.0", id, result};
 }
@@ -57,10 +76,13 @@ export function endpoint(mcp) {
       }
       if (Buffer.byteLength(typeof body === "string" ? body : JSON.stringify(body)) > 8192) return send(413);
       if (typeof body === "string") body = JSON.parse(body);
-      if (!mcp) return send(200,body?.operation === draftOperation ?
-        advancePR(body,draftOperation) : advance(body));
+      if (!mcp) return send(200,body && Object.hasOwn(body,"action") ? await govern(body) :
+        body?.operation === draftOperation ? advancePR(body,draftOperation) : advance(body));
       if (body?.jsonrpc === "2.0" && body.id === undefined && typeof body.method === "string") return send(202);
-      return send(200,rpc(body));
-    } catch { return send(400,{error:"invalid request"}); }
+      return send(200,await rpc(body));
+    } catch (error) {
+      return send(error instanceof GovernanceError ? error.status : 400,
+        {error:error instanceof GovernanceError ? error.message : "invalid request or dependency unavailable"});
+    }
   };
 }
