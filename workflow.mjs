@@ -49,3 +49,95 @@ export function advance(request) {
   if (evidence.positive !== "passed" || evidence.negative !== "rejected") return {...plan,status:"caller_reported_failure",next:"inspect_contract_and_repeat"};
   return {...plan,status:"caller_reported_pass",next:"retain_regression_and_recheck_on_change"};
 }
+
+export const draftOperation = "application-draft-clear/v1";
+export const draftCommitment = "draft_removal_feedback_matches_storage_outcome";
+const cases = new Map([[draftOperation, {
+  commitment: draftCommitment,
+  repository: "gduf-community/ai-data-competitions-ui",
+  stage: "application_draft_clear",
+  context: [
+    "src/components/competitions/application-form.tsx",
+    "src/lib/safe-storage.ts",
+    "tests/form-models.test.ts",
+  ],
+  methods: {
+    behavior: methods.behavior.split("## Registration display acceptance")[0] +
+      "## Application draft acceptance\n\nExercise clear and invalid-draft restore. Allow removal on the success path; deny it on the other. Check what applicants are told against whether their draft actually remains. No confirmation of removal unless it succeeded.",
+    correct: methods.correct.split("## Apply to this pilot")[0] +
+      "## Apply to draft feedback\n\nTreat unconditional success feedback as a candidate defect class. Do not claim recurrence without two independent examples; retain the failing baseline alongside the repaired case.",
+    maintain: methods.maintain.split("## Pass for the registration display adapter")[0] +
+      "## Pass for the draft feedback adapter\n\nInspect the reviewed PR head and base. Keep the candidate checker fixed across runs, record the intended assertion failure on the base, and rerun when the candidate or check changes. An unrelated process error is not a rejected counterexample.",
+  },
+}]]);
+
+const shaPattern = "^[a-f0-9]{40}$";
+const targetShaKeys = ["revision","baseRevision","app","storage","check","baseApp","baseStorage"];
+const prTargetKeys = ["repository","pullRequest",...targetShaKeys];
+const positives = ["passed","failed","unverified"];
+const negatives = ["rejected","accepted","unverified"];
+const ciConclusions = ["success","failure","cancelled","skipped","timed_out",null];
+const exact = (value, keys) => shape(value, keys) && keys.every(k => Object.hasOwn(value,k));
+const positiveInt = n => Number.isSafeInteger(n) && n > 0;
+const sha = value => typeof value === "string" && new RegExp(shaPattern).test(value);
+const samePR = (a,b) => prTargetKeys.every(k => a[k] === b[k]);
+const validPR = (t, project) => exact(t,prTargetKeys) && t.repository === project &&
+  positiveInt(t.pullRequest) && targetShaKeys.every(k => sha(t[k])) && t.revision !== t.baseRevision;
+const validCI = ci => exact(ci,["runId","headSha","conclusion"]) &&
+  positiveInt(ci.runId) && sha(ci.headSha) && ciConclusions.includes(ci.conclusion);
+
+function prInputSchema(operation) {
+  const entry = cases.get(operation);
+  const constString = value => ({const:value,type:"string"});
+  const positiveIdentity = {type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER};
+  const gitSha = {type:"string",pattern:shaPattern};
+  const exactObject = (properties,required=Object.keys(properties)) =>
+    ({type:"object",additionalProperties:false,required,properties});
+  const target = exactObject({
+    repository:constString(entry.repository),pullRequest:positiveIdentity,
+    ...Object.fromEntries(targetShaKeys.map(k => [k,gitSha])),
+  });
+  return exactObject({
+    operation:constString(operation),commitment:constString(entry.commitment),target,
+    evidence:exactObject({
+      operation:constString(operation),target,
+      positive:{enum:positives},negative:{enum:negatives},
+      ci:exactObject({runId:positiveIdentity,headSha:gitSha,conclusion:{enum:ciConclusions}}),
+    },["operation","target","positive","negative"]),
+  },["operation","commitment","target"]);
+}
+
+export const draftInputSchema = prInputSchema(draftOperation);
+
+export function advancePR(request, workflow) {
+  const selected = cases.get(workflow);
+  if (!selected || !shape(request,["operation","commitment","target","evidence"]) ||
+      request.operation !== workflow || request.commitment !== selected.commitment ||
+      !validPR(request.target,selected.repository)) throw Error("invalid plan");
+  const {target,evidence} = request;
+  const plan = {
+    project:selected.repository,target,commitment:selected.commitment,operation:workflow,
+    context:selected.context,methods:selected.methods,stage:selected.stage,independentlyVerified:false,
+    pullRequestUrl:`https://github.com/${selected.repository}/pull/${target.pullRequest}`,
+  };
+  const pending = "run_candidate_and_base_with_same_checker";
+  if (evidence === undefined) return {...plan,status:"unverified",next:pending};
+  const evidenceKeys = ["operation","target","positive","negative"];
+  if (!shape(evidence,[...evidenceKeys,"ci"]) || !evidenceKeys.every(k => Object.hasOwn(evidence,k)) ||
+      evidence.operation !== workflow || !validPR(evidence.target,selected.repository) ||
+      !positives.includes(evidence.positive) || !negatives.includes(evidence.negative) ||
+      (Object.hasOwn(evidence,"ci") && !validCI(evidence.ci))) throw Error("invalid evidence");
+  if (!samePR(evidence.target,target) || (evidence.ci && evidence.ci.headSha !== target.revision)) {
+    return {...plan,status:"unverified",next:"rerun_for_target"};
+  }
+  const observed = {...plan, evidenceSource:"caller_reported"};
+  if (evidence.ci) observed.ci = {...evidence.ci, source:"caller_reported",
+    url:`https://github.com/${selected.repository}/actions/runs/${evidence.ci.runId}`};
+  if (evidence.positive === "unverified" || evidence.negative === "unverified") {
+    return {...observed,status:"unverified",next:pending};
+  }
+  if (evidence.positive !== "passed" || evidence.negative !== "rejected") {
+    return {...observed,status:"caller_reported_failure",next:"inspect_contract_and_repeat"};
+  }
+  return {...observed,status:"caller_reported_pass",next:"retain_regression_and_recheck_on_change"};
+}

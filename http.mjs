@@ -1,9 +1,16 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { advance, baseline, commitment, inputSchema, operation } from "./workflow.mjs";
+import { advance, advancePR, baseline, commitment, draftInputSchema, draftOperation, inputSchema, operation } from "./workflow.mjs";
 
 const protocol = "2025-06-18";
 const tool = { name:"registration_workflow", description:"Plan or report the pinned registration display contract. Read both files locally first. Baseline: " +
   JSON.stringify(baseline) + ". Commitment: " + commitment + ". Operation: " + operation, inputSchema };
+const draftTool = {
+  name:"application_draft_clear_workflow",
+  description:"Plan or report application-draft removal feedback for Web #19. Bind caller-observed candidate and base checks to the exact pull request, commits and reviewed blobs. CI metadata is not behavioral evidence.",
+  inputSchema:draftInputSchema,
+};
+const tools = new Map([[tool.name,[tool,advance]],
+  [draftTool.name,[draftTool,input => advancePR(input,draftOperation)]]]);
 function authenticated(header) {
   const expected = process.env.GOVERNANCE_KEY_SHA256;
   if (!/^[a-f0-9]{64}$/.test(expected ?? "") || typeof header !== "string" || !/^Bearer [^\s]{16,512}$/.test(header)) return false;
@@ -16,9 +23,9 @@ function rpc(body) {
   let result;
   if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{}}, serverInfo:{name:"governance",version:"0.1.0"}};
   else if (method === "ping") result = {};
-  else if (method === "tools/list") result = {tools:[tool]};
-  else if (method === "tools/call" && params?.name === tool.name) {
-    try { result = {content:[{type:"text",text:JSON.stringify(advance(params.arguments))}]}; }
+  else if (method === "tools/list") result = {tools:[...tools.values()].map(([descriptor]) => descriptor)};
+  else if (method === "tools/call" && tools.has(params?.name)) {
+    try { result = {content:[{type:"text",text:JSON.stringify(tools.get(params.name)[1](params.arguments))}]}; }
     catch { return fail(-32602,"Invalid workflow input"); }
   } else return fail(-32601,"Method or tool unavailable");
   return {jsonrpc:"2.0", id, result};
@@ -50,7 +57,8 @@ export function endpoint(mcp) {
       }
       if (Buffer.byteLength(typeof body === "string" ? body : JSON.stringify(body)) > 8192) return send(413);
       if (typeof body === "string") body = JSON.parse(body);
-      if (!mcp) return send(200,advance(body));
+      if (!mcp) return send(200,body?.operation === draftOperation ?
+        advancePR(body,draftOperation) : advance(body));
       if (body?.jsonrpc === "2.0" && body.id === undefined && typeof body.method === "string") return send(202);
       return send(200,rpc(body));
     } catch { return send(400,{error:"invalid request"}); }

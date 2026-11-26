@@ -50,3 +50,36 @@ PREVIEW_OUTPUT="$tmp/output" node --test workflow.test.mjs
 ```
 
 有可运行的真实 Web 检出时，先执行 `node pilot.mjs /path/to/web > "$tmp/receipt.json"`，再执行 `PILOT_RECEIPT="$tmp/receipt.json" PREVIEW_OUTPUT="$tmp/output" node --test *.test.mjs`。这会通过打包后的 REST 与 MCP 回传真实卡片结果。默认构建路径为 .vercel/output；构建器要求输出目录尚不存在。[Build Output API v3](https://vercel.com/docs/build-output-api/v3/primitives)
+
+## 真实 PR 行为验证：报名草稿（Web #19）
+
+第二个显式许可的 operation 是 `application-draft-clear/v1`，commitment 为
+`draft_removal_feedback_matches_storage_outcome`。发送给同一个 `POST /api/workflow`，
+或通过 MCP 调用 `application_draft_clear_workflow`；两个入口使用同一判定。
+原 `registration_workflow` 保持不变。
+
+调用方在有授权的 GitHub 与隔离环境中取得 PR 的实际 head/base，检查三份文件，
+用同一份候选测试分别运行候选代码和基线代码。判断用户点击清除、或恢复时遇到坏草稿，
+在存储删除成功和失败时看到的反馈。只有基线触发预期的行为断言失败时，才将其记
+作 `negative: "rejected"`；安装失败、缺依赖或其他运行错误不算。服务端不获取或执行代码。
+
+`target` 包含 `repository`（固定为 `gduf-community/ai-data-competitions-ui`）、
+正整数 `pullRequest`、`revision` 和 `baseRevision`，以及 head 的
+`app`、`storage`、`check` 和 base 的 `baseApp`、`baseStorage`。
+提交与 Git blob 均用完整 40 位小写 SHA。文件路径依次对应
+`src/components/competitions/application-form.tsx`、`src/lib/safe-storage.ts`、
+`tests/form-models.test.ts`。请求不含源码或运行命令。
+
+首轮不带 `evidence` 时返回 `unverified`。回执带同一个 `operation` 和 `target`，
+及 `positive`（`passed` / `failed` / `unverified`）和
+`negative`（`rejected` / `accepted` / `unverified`）。
+可附 `ci: {runId, headSha, conclusion}`；数字 ID 与 head SHA 以调用方读到的实际
+运行记录为准，pending 的结论写 `null`，不得把合并检查或其他提交的记录写成 PR head。
+缺行为证据不能靠 CI 绿灯补足，任一目标身份变更须重新运行。
+候选通过且基线被拒仅表示 `caller_reported_pass`，不表示服务已独立核实 GitHub、运行记录或行为。
+
+### 复现报名草稿 PR 的行为回执
+
+1. 读取本仓约定的平台 PR（GitHub REST `GET /repos/gduf-community/ai-data-competitions-ui/pulls/<number>`），保存原始 JSON 到本地 `pr.json`。检出并审查响应给出的 head 和 base；在调用方安装同一 lockfile 的依赖。
+2. 在不放入服务密钥、最好禁止联网的独立环境运行 `python3 pilot/application-draft-receipt.py /path/to/reviewed/web pr.json > receipt.json`。检查器只接受来自该 Web 仓的同仓 PR；用两份隔离的 worktree 执行同一份候选测试。基线的预期失败不计作运行基础设施错误。
+3. 由单独的调用进程把同一 JSON 发送给 REST 或 MCP 工具。先去掉 `evidence` 检查无回执状态，再提交完整回执；如已查到实际 PR CI，可另附匹配的 run ID、head SHA 和结论。最终再读一次 GitHub 的 head：如果已更新，不继续沿用旧回执。服务端不自行查 GitHub，旧回执和新目标相对比不匹配时才拒绝沿用。
