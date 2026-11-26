@@ -2,17 +2,26 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync, mkdtempSync, cpSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { govern,readContext,getSkill,normalizeTarget } from "./coordinator.mjs";
+import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog } from "./skills.mjs";
 
 function fixture(repository="another/project",pullRequest=37) {
-  const state={repository,pullRequest,revision:"1".repeat(40),calls:[]};
+  const state={repository,pullRequest,revision:"1".repeat(40),calls:[],projectSkills:{},truncated:false};
   state.get=async(path,body)=> {
     assert.equal(body,undefined,"normal governance must not mutate GitHub");
     state.calls.push(path);
     const prefix=`repos/${repository}`;
     if(path===prefix) return {full_name:repository,default_branch:"main",description:"Example repository"};
+    if(path.startsWith(`${prefix}/git/trees/`)) return {truncated:state.truncated,tree:Object.entries(state.projectSkills).map(([path,content])=>({path,type:"blob",
+      sha:createHash("sha1").update(`blob ${Buffer.byteLength(content)}\0${content}`).digest("hex")}))};
+    if(path.includes("/check-runs?")) return {check_runs:[{id:7,name:"External checker",status:"completed",conclusion:"success",head_sha:state.revision}]};
+    if(path.includes("/statuses?")) return [{id:8,context:"External CI",state:"success",target_url:"https://ci.example.invalid/8"}];
+    if(path.startsWith(`${prefix}/commits?`)) return [{sha:state.revision,commit:{message:"Explain the original design",author:{name:"Maintainer"}},parents:[]}];
     if(path.startsWith(`${prefix}/commits/`)) return {sha:state.revision};
     if(path===`${prefix}/pulls/${pullRequest}`) return {number:pullRequest,title:"A user-selected change",body:"Review the actual behavior.",
       state:"open",head:{sha:state.revision,ref:"feature",repo:{full_name:repository}},
@@ -21,6 +30,12 @@ function fixture(repository="another/project",pullRequest=37) {
       {name:"README.md",path:"README.md",type:"file",sha:"4".repeat(40)},{name:"docs",path:"docs",type:"dir",sha:"5".repeat(40)}];
     if(path.includes("/contents/")) {
       const name=decodeURIComponent(path.split("/contents/")[1].split("?ref=")[0]);
+      if(name.endsWith("/features")) return Object.keys(state.projectSkills).filter(p=>p.startsWith(name+"/")).map(path=>({path,type:"file",sha:"3".repeat(40)}));
+      if(Object.hasOwn(state.projectSkills,name)){
+        const content=state.projectSkills[name];
+        return {path:name,type:"file",sha:createHash("sha1").update(`blob ${Buffer.byteLength(content)}\0${content}`).digest("hex"),
+          size:Buffer.byteLength(content),encoding:"base64",content:Buffer.from(content).toString("base64")};
+      }
       return {path:name,type:"file",sha:"3".repeat(40),size:50,encoding:"base64",
         content:Buffer.from(name==="AGENTS.md" ? "Read project docs before making changes." : "export const value = 7;").toString("base64")};
     }
@@ -48,7 +63,8 @@ test("a caller can supply an arbitrary PR URL or repository without a pilot regi
   const state=fixture();
   const result=await govern({target:state.repository},{github:state.get});
   assert.equal(result.target.ref,"main");
-  assert.equal(result.next.arguments.name,"maintain-verification-skill");
+  assert.equal(result.next.arguments.name,"pstack/poteto-mode");
+  assert.ok(!state.calls.some(p=>p.includes("/git/trees/")),"a generic target alone must not imply verification maintenance");
 });
 
 test("complete Skills are reusable across targets and contain no fixed registration instructions",()=> {
@@ -56,7 +72,8 @@ test("complete Skills are reusable across targets and contain no fixed registrat
     const result=getSkill({name,target:"https://github.com/another/project/pull/37"});
     assert.equal(result.target.pullRequest,37);
     assert.match(result.sha256,/^[a-f0-9]{64}$/);
-    assert.match(result.content,/AGENT|repository instructions/);
+    assert.match(result.adapter.content,/AGENT|仓库/);
+    assert.equal(result.content,readFileSync(result.path,"utf8"));
     assert.ok(result.content.length>1000);
     assert.doesNotMatch(result.content,/registration-window\/v2|registration display adapter|governance review branch/);
   }
@@ -71,7 +88,14 @@ test("the calling AI can read actual instructions, patches, conversation and CI"
   assert.ok(state.calls.at(-1).endsWith("per_page=1&page=2"));
   assert.equal((await readContext({...input,path:"src/value.ts",side:"base"},options)).revision,"2".repeat(40));
   assert.match((await readContext({...input,section:"discussion"},options)).comments[0].body,/observable contract/);
-  assert.equal((await readContext({...input,section:"ci"},options)).runs[0].scope,"ci_only");
+  const ci=await readContext({...input,section:"ci"},options);
+  assert.equal(ci.runs[0].scope,"ci_only");
+  assert.equal(ci.checks[0].name,"External checker");
+  assert.equal(ci.statuses[0].name,"External CI");
+  assert.equal(ci.statuses[0].scope,"ci_only");
+  const history=await readContext({...input,section:"history",historyPath:"src/value.ts"},options);
+  assert.match(history.commits[0].message,/original design/);
+  assert.match(state.calls.at(-1),/&path=src%2Fvalue.ts$/);
 });
 
 test("long-term checkpoints retain caller findings and invalidate coverage on changes",async()=> {
@@ -89,6 +113,181 @@ test("long-term checkpoints retain caller findings and invalidate coverage on ch
   assert.equal(changed.previousCoverage,"unverified");
   assert.equal(changed.checkpoint.findings,undefined);
   assert.deepEqual(changed.previousCheckpoint.findings,saved.checkpoint.findings);
+});
+
+test("the complete source pack retains upstream bytes, licenses, both same-name variants and original verification gates",()=> {
+  const manifest=JSON.parse(readFileSync("skill-library.json","utf8"));
+  assert.equal(Object.keys(manifest.sources).length,13);
+  assert.equal(Object.keys(manifest.files).length,747);
+  for(const [path,record] of Object.entries(manifest.files)) {
+    const plugin=path.split("/")[0],local=`${manifest.sources[plugin].directory}/${path.slice(plugin.length+1)}`;
+    const bytes=readFileSync(local);
+    assert.equal(createHash("sha1").update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`),bytes])).digest("hex"),record.blob,path);
+    assert.equal(createHash("sha256").update(bytes).digest("hex"),record.sha256,path);
+  }
+  for(const plugin of Object.keys(manifest.sources)) assert.ok(readResource({path:`${plugin}/LICENSE`}).content.includes("MIT"));
+  assert.equal(librarySummary.skills,94);
+  assert.equal(librarySummary.automations,3);
+  assert.equal(skillCatalog.filter(s=>s.plugin==="pstack"&&s.kind!=="automation").length,59);
+  assert.match(getSkill({name:"correct"}).content,/## Fix and prove/);
+  assert.match(getSkill({name:"correct"}).content,/## Keep the rule table/);
+  const maintain=getSkill({name:"maintain-verification-skill"});
+  assert.match(maintain.content,/0\. \*\*Locate the target/);
+  assert.match(maintain.content,/4\. \*\*Live pass/);
+  assert.match(maintain.content,/6\. \*\*Ship or stop/);
+  assert.doesNotMatch(maintain.content,/Apply to ongoing repository governance/);
+  assert.equal(maintain.source.revision,"b1fbf4b60ac6813b4583ccc356850dafcf492665");
+});
+
+test("discovery is searchable, paginated, qualified and keeps runtime setup distinct",()=> {
+  const ids=[];
+  for(let offset=0;;){
+    const page=listSkills({offset,limit:7});
+    assert.ok(page.skills.length<=7);
+    ids.push(...page.skills.map(s=>s.id));
+    if(!page.hasMore) break;
+    offset=page.nextOffset;
+  }
+  assert.equal(ids.length,new Set(ids).size);
+  assert.equal(ids.length,97);
+  assert.ok(listSkills({query:"cli flags"}).skills.some(s=>s.id==="cli-for-agent/cli-for-agents"),"folded YAML descriptions must remain searchable");
+  assert.equal(listSkills({plugin:"thermos"}).total,3);
+  assert.equal(listSkills({kind:"automation"}).total,3);
+  assert.throws(()=>getSkill({name:"pr-review-canvas"}),/Ambiguous.*cursor-team-kit\/pr-review-canvas/);
+  assert.match(getSkill({name:"cursor-team-kit/pr-review-canvas"}).content,/template\.html/);
+  assert.match(getSkill({name:"pr-review-canvas/pr-review-canvas"}).content,/canvas\/sdk/);
+  const runtime=getSkill({name:"orchestrate/orchestrate",capabilities:["command_execution"]});
+  assert.equal(runtime.executionMode,"host_runtime");
+  assert.equal(runtime.execution.status,"capability_required");
+  assert.ok(runtime.execution.missing.includes("cursor_sdk"));
+  assert.equal(getSkill({name:"statechart"}).execution.status,"unreported");
+});
+
+test("relative playbooks, templates, scripts, images and long resources are readable without executing them",()=> {
+  const mode=getSkill({name:"pstack/poteto-mode"});
+  const book=readResource({path:"playbooks/bug-fix.md",relativeTo:mode.path});
+  assert.match(book.content,/Reproduce it yourself/);
+  const creator=getSkill({name:"pstack/create-verification-skill"});
+  const directory=readResource({path:"references/feature-map-example",relativeTo:creator.path,limit:1});
+  assert.equal(directory.type,"directory");
+  assert.equal(directory.hasMore,true);
+  assert.equal(readResource({path:directory.path,offset:directory.nextOffset,limit:1}).offset,1);
+  assert.match(readResource({path:"pstack/skills/create-verification-skill/references/feature-map-example/search.md"}).content,/search/i);
+  const path="orchestrate/skills/orchestrate/scripts/core/agent-manager.ts";
+  const chunks=[];
+  for(let offset=0;;){
+    const page=readResource({path,offset,limit:997});chunks.push(page.content);
+    if(!page.hasMore) break;
+    offset=page.nextOffset;
+  }
+  assert.equal(createHash("sha256").update(chunks.join("")).digest("hex"),readResource({path}).sha256);
+  assert.equal(readMcpResource(readResource({path}).uri).contents[0].text,chunks.join(""));
+  const image=readResource({path:"pstack/assets/logo.png"});
+  assert.equal(image.mimeType,"image/png");
+  assert.equal(createHash("sha256").update(Buffer.from(image.content,"base64")).digest("hex"),image.sha256);
+  assert.equal(readMcpResource(image.uri).contents[0].blob,image.content);
+  assert.match(readResource({path:"pstack/skills/statechart/scripts/run.ts"}).content,/tla2tools.*1\.7\.4/);
+  assert.equal(readResource({path:"pstack/skills/poteto-mode/scripts/watch-pr/watch-pr"}).mode,"100755");
+});
+
+test("standard resources paginate completely, preserve legacy URIs and refuse invalid paths and cursors",()=> {
+  const seen=[];let cursor;
+  do {const page=listResources(cursor);seen.push(...page.resources.map(r=>r.uri));cursor=page.nextCursor;} while(cursor);
+  assert.equal(seen.length,98);
+  assert.equal(new Set(seen).size,98);
+  assert.equal(readMcpResource("governance://skills/correct").contents[0].text,getSkill({name:"correct"}).content);
+  assert.throws(()=>listResources(Buffer.from(JSON.stringify({version:"0".repeat(64),offset:30})).toString("base64url")),/Stale/);
+  assert.throws(()=>listResources(Buffer.from("null").toString("base64url")),/invalid resource cursor/);
+  assert.throws(()=>readMcpResource("governance://library/%invalid"),/Malformed resource URI/);
+  for(const path of ["../policy.json","pstack/../../.env","C:/secret","pstack\\README.md","constructor","__proto__",".git/config"])
+    assert.throws(()=>readResource({path}),undefined,path);
+  assert.throws(()=>readResource({path:"../../../policy.json",relativeTo:"pstack/skills/correct/SKILL.md"}));
+  assert.throws(()=>readResource({path:"README.md",relativeTo:".git/config"}));
+  assert.throws(()=>listSkills({limit:0}));
+  assert.throws(()=>getSkill({name:"correct",capabilities:["command_execution","command_execution"]}));
+});
+
+test("verification routes are based on project evidence, with safe handling of incomplete discovery",async()=> {
+  const empty=fixture(),input={target:empty.repository,action:"start",task:"verify"};
+  const create=await govern(input,{github:empty.get});
+  assert.equal(create.next.arguments.name,"pstack/create-verification-skill");
+  assert.equal(create.verification.status,"complete");
+  assert.deepEqual(create.verification.candidates,[]);
+  const state=fixture();
+  state.projectSkills={".agents/skills/control-app/SKILL.md":"---\nname: control-app\n---\n## Launch\nnode app.mjs\n## Drive\nUse the documented commands.",
+    ".agents/skills/control-app/features/README.md":"Feature map"};
+  const maintain=await govern({...input,task:"maintain"},{github:state.get});
+  assert.equal(maintain.next.arguments.name,"pstack/maintain-verification-skill");
+  assert.equal(maintain.verification.candidates[0].path,".agents/skills/control-app/SKILL.md");
+  assert.equal(maintain.verification.candidates[0].executionVerified,false);
+  state.projectSkills={".codex/skills/check-lease/SKILL.md":"# Check lease\nCovered code and invariant; sync commit.\n```sh\njava tlc2.TLC Lease.tla\n```"};
+  const formal=await govern({...input,task:"formal_verify"},{github:state.get});
+  assert.equal(formal.next.arguments.name,"pstack/maintain-formal-verification-skill");
+  assert.equal((await govern({...input,task:"formal_verify"},{github:empty.get})).next.arguments.name,"pstack/create-formal-verification-skill");
+  state.truncated=true;
+  const incomplete=await govern(input,{github:state.get});
+  assert.equal(incomplete.status,"context_required");
+  assert.equal(incomplete.next.arguments.name,"pstack/how");
+  assert.equal(incomplete.verification.reason,"github_tree_truncated");
+  state.truncated=false;
+  state.projectSkills={".agents/skills/核验/SKILL.md":"## 启动\n启动真实应用。\n## 驱动\n核对界面。",
+    ".agents/skills/核验/features/README.md":"现有功能地图"};
+  const uncertain=await govern(input,{github:state.get});
+  assert.equal(uncertain.status,"context_required","an unrecognized project skill must not be treated as proof of absence");
+  assert.equal(uncertain.verification.reason,"project_skills_need_client_classification");
+  assert.equal(uncertain.verification.inspected[0].path,".agents/skills/核验/SKILL.md");
+  state.truncated=true;
+  state.projectSkills={"custom/check-app/SKILL.md":"## Launch\nRun app.\n## Drive\nExercise feature.","custom/check-app/features/README.md":"Map"};
+  state.calls=[];
+  const direct=await govern({...input,verificationPath:"custom/check-app/SKILL.md"},{github:state.get});
+  assert.equal(direct.next.arguments.name,"pstack/maintain-verification-skill");
+  assert.ok(!state.calls.some(p=>p.includes("/git/trees/")),"an explicit path must not depend on a complete giant repository tree");
+});
+
+test("review, fix and resume keep their intended workflow and report unavailable capabilities",async()=> {
+  const state=fixture(),base={target:state.repository,action:"start"},options={github:state.get};
+  const review=await govern({...base,task:"review",capabilities:[]},options);
+  assert.equal(review.next.arguments.name,"pstack/interrogate");
+  assert.equal(review.status,"capability_required");
+  assert.ok(review.execution.missing.includes("multiple_models"));
+  assert.match(getSkill(review.next.arguments).content,/Do not apply fixes/);
+  const fix=await govern({...base,task:"fix"},options);
+  assert.match(readResource(fix.routing.playbook.arguments).content,/Reproduce it yourself/);
+  assert.equal(fix.checkpoint.task,"fix");
+  const resumed=await govern({...base,action:"resume",checkpoint:fix.checkpoint},options);
+  assert.equal(resumed.task,"fix");
+  assert.equal(resumed.status,"in_progress");
+  assert.equal(resumed.routing.playbook.arguments.path,fix.routing.playbook.arguments.path);
+  assert.ok(state.calls.every(p=>!p.includes("dispatches")));
+});
+
+test("changing a referenced resource invalidates coverage while the selected Skill and target stay identical",async t=> {
+  const scratch=mkdtempSync(resolve(tmpdir(),"governance-library-release-"));
+  assert.ok(scratch.startsWith(resolve(tmpdir(),"governance-library-release-")));
+  t.after(()=>rmSync(scratch,{recursive:true,force:true}));
+  for(const file of ["skills.mjs","skill-library.json"]) cpSync(file,resolve(scratch,file));
+  for(const dir of ["pstack","plugins"]) cpSync(dir,resolve(scratch,dir),{recursive:true});
+  mkdirSync(resolve(scratch,"docs"));cpSync("docs/skill-client.md",resolve(scratch,"docs/skill-client.md"));
+  const dependency="pstack/skills/create-verification-skill/references/feature-map-example/search.md";
+  const updated=Buffer.concat([readFileSync(resolve(scratch,dependency)),Buffer.from("\nFixture release changes this example.\n")]);
+  writeFileSync(resolve(scratch,dependency),updated);
+  const manifest=JSON.parse(readFileSync(resolve(scratch,"skill-library.json"),"utf8"));
+  manifest.files[dependency]={...manifest.files[dependency],bytes:updated.length,sha256:createHash("sha256").update(updated).digest("hex"),
+    blob:createHash("sha1").update(Buffer.concat([Buffer.from(`blob ${updated.length}\0`),updated])).digest("hex")};
+  writeFileSync(resolve(scratch,"skill-library.json"),JSON.stringify(manifest));
+  const child=spawnSync(process.execPath,["--input-type=module","-e",`import{libraryVersion,readGovernanceSkill}from${JSON.stringify(pathToFileURL(resolve(scratch,"skills.mjs")).href)};console.log(JSON.stringify({version:libraryVersion,sha:readGovernanceSkill("poteto-mode").sha256}));`],{encoding:"utf8"});
+  assert.equal(child.status,0,child.stderr);
+  const release=JSON.parse(child.stdout);
+  assert.notEqual(release.version,libraryVersion);
+  assert.equal(release.sha,getSkill({name:"poteto-mode"}).sha256);
+  const state=fixture(),input={target:state.repository,action:"start"},options={github:state.get};
+  const first=await govern(input,options);
+  const previous={...first.checkpoint,libraryVersion:release.version,summary:"Prior coverage"};
+  const resumed=await govern({...input,action:"resume",checkpoint:previous},options);
+  assert.equal(resumed.status,"context_changed");
+  assert.equal(resumed.previousCoverage,"unverified");
+  assert.equal(resumed.previousCheckpoint.summary,"Prior coverage");
+  assert.equal(resumed.checkpoint.summary,undefined);
 });
 
 test("invalid targets, conflicting identities and traversal are rejected before file access",async()=> {
@@ -131,6 +330,41 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.match(skill.content,/# Correct/);
   const resource=(await rpc("resources/read",{uri:skill.uri})).result.contents[0];
   assert.equal(resource.text,skill.content);
+  const call=async(name,args)=>{
+    const result=await rpc("tools/call",{name,arguments:args});
+    assert.ok(!result.error&&!result.result?.isError,JSON.stringify(result));
+    return result.result.structuredContent;
+  };
+  const ids=[];
+  for(let offset=0;;){
+    const page=await call("governance_list_skills",{offset,limit:11});ids.push(...page.skills.map(s=>s.id));
+    if(!page.hasMore) break;
+    offset=page.nextOffset;
+  }
+  assert.equal(ids.length,97);
+  assert.ok(ids.includes("pstack/create-verification-skill"));
+  assert.ok(ids.includes("cursor-team-kit/control-ui"));
+  assert.ok(ids.includes("orchestrate/orchestrate"));
+  const router=await call("governance_get_skill",{name:"pstack/poteto-mode"});
+  const book=await call("governance_read_resource",{path:"playbooks/bug-fix.md",relativeTo:router.path});
+  assert.match(book.content,/Reproduce it yourself/);
+  assert.equal((await rpc("resources/read",{uri:book.uri})).result.contents[0].text,book.content);
+  const template=await call("governance_read_resource",{path:"pstack/skills/create-verification-skill/references/feature-map-example/search.md"});
+  assert.match(template.content,/search/i);
+  const image=await call("governance_read_resource",{path:"pstack/assets/logo.png"});
+  assert.equal((await rpc("resources/read",{uri:image.uri})).result.contents[0].blob,image.content);
+  const allResources=[];let cursor;
+  do {const page=(await rpc("resources/list",cursor?{cursor}:{})).result;allResources.push(...page.resources);cursor=page.nextCursor;} while(cursor);
+  assert.equal(allResources.length,98);
+  assert.equal((await rpc("resources/templates/list",{})).result.resourceTemplates[0].uriTemplate,"governance://library/{+path}");
+  const ambiguous=await rpc("tools/call",{name:"governance_get_skill",arguments:{name:"pr-review-canvas"}});
+  assert.equal(ambiguous.error.code,-32602);
+  assert.match(ambiguous.error.message,/Ambiguous/);
+  assert.equal((await rpc("tools/call",{name:"governance_read_resource",arguments:{path:"../policy.json"}})).error.code,-32602);
+  const fresh=await call("governance_workflow",{target:state.repository,action:"start",task:"verify"});
+  assert.equal(fresh.next.arguments.name,"pstack/create-verification-skill");
+  assert.match((await call(fresh.next.tool,fresh.next.arguments)).content,/Prove the generated skill/);
   const file=(await rpc("tools/call",{name:"governance_read_context",arguments:{target:request.target,path:"AGENTS.md"}})).result.structuredContent;
   assert.match(file.content,/Read project docs/);
+  assert.equal((await call("governance_read_context",{target:request.target,section:"ci"})).statuses[0].name,"External CI");
 });
