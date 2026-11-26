@@ -2,12 +2,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import api from "./api/workflow.mjs";
-import mcp from "./api/mcp.mjs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+async function handler(route) {
+  const entry = `api/${route}.mjs`;
+  const path = process.env.PREVIEW_OUTPUT
+    ? resolve(process.env.PREVIEW_OUTPUT, `functions/api/${route}.func`, entry)
+    : resolve(entry);
+  return (await import(pathToFileURL(path))).default;
+}
 import { advance, baseline, commitment, operation } from "./workflow.mjs";
 import { readFile } from "node:fs/promises";
 
 test("HTTP API and MCP share the plan, evidence and iteration", async t => {
+  const [api, mcp] = await Promise.all(["workflow", "mcp"].map(handler));
   const token = randomBytes(32).toString("hex");
   process.env.GOVERNANCE_KEY_SHA256 = createHash("sha256").update(token).digest("hex");
   const server = createServer((req,res) => (req.url === "/api/mcp" ? mcp : api)(req,res));

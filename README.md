@@ -38,3 +38,15 @@
 - 当前目标未覆盖：此处记录历史 main 快照。按 API head_sha 查询返回零次运行；成功的 Web checks 的检查文件 blob 为 `19a0d15adbbc84e28dbf6fabfe7a86b17cbba4f3`，仅作 Web 证据。此状态表示已审查证据范围。[API 查询](https://api.github.com/repos/gduf-community/competition-Q-A-website/actions/runs?head_sha=858154284308382639313559c534889f684c068b) · [Web 运行](https://github.com/gduf-community/ai-data-competitions-ui/actions/runs/45224435416) · [Web 定义](https://github.com/gduf-community/ai-data-competitions-ui/blob/efaff8e0287c2a1f20ec7a130909d83ddc44c8e2/.github/workflows/ci.yml)
 - 最近一次 API PR 检查整体失败，Production build 失败，PostgreSQL regression 成功。两个 job 的结论分别归属各自检查。[运行](https://github.com/gduf-community/competition-Q-A-website/actions/runs/45212047843)
 
+
+## 离线预览构建
+
+从仓库根目录运行。构建器使用 Python 标准库，在新目录中生成 Vercel Build Output API v3 产物，逐文件校验内容，静态目录为空。两个函数各自带有运行模块、三份 Skill 和 pstack/LICENSE。可在未来经授权的预览中使用这一预构建产物；普通 Git 自动构建不属于这项验收。
+
+```sh
+tmp=$(mktemp -d)
+python3 build-preview.py "$tmp/output"
+PREVIEW_OUTPUT="$tmp/output" node --test workflow.test.mjs
+```
+
+有可运行的真实 Web 检出时，先执行 `node pilot.mjs /path/to/web > "$tmp/receipt.json"`，再执行 `PILOT_RECEIPT="$tmp/receipt.json" PREVIEW_OUTPUT="$tmp/output" node --test *.test.mjs`。这会通过打包后的 REST 与 MCP 回传真实卡片结果。默认构建路径为 .vercel/output；构建器要求输出目录尚不存在。[Build Output API v3](https://vercel.com/docs/build-output-api/v3/primitives)
