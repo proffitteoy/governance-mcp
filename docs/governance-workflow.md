@@ -38,7 +38,7 @@
 
 工作流可人工触发，并在 main 上每周一 UTC 02:17（北京时间 10:17）运行。每个执行器版本串行运行。进程重启后 `status` 从 GitHub 重建状态；失败重试创建新运行，旧记录保留。工件保留 30 天，过期返回 `evidence_unavailable`。PR、基线、checker 或执行器变更需要重新审查，不自动扩大许可范围。
 
-## Vercel 上线情况与缺项
+## 首次上线前的状态记录（历史）
 
 在用户已登录的 [控制台](https://vercel.com/proffitteoys-projects/governance-mcp) 核实：生产 Ready，仍对应主分支 `6deb3d6`；整合分支首个 [Preview](https://vercel.com/proffitteoys-projects/governance-mcp/9ZCGX47UgwrHza5UGmJ6y8ud5UCG) 也已 Ready，对应 `f9aa356`。这证明构建部署完成，不代表新协调器已经用线上凭据跑通。
 
@@ -58,4 +58,17 @@ GOVERNANCE_ENDPOINT=https://YOUR-DEPLOYMENT/api/workflow \
 
 不设置 `GOVERNANCE_ENDPOINT` 时，客户端启动本地服务。可用 `PREVIEW_OUTPUT=/path/to/output` 选择打包产物；用 `GOVERNANCE_GITHUB_TOKEN` 和 `GOVERNANCE_RUNNER_SHA` 安全配置读取身份与执行器版本。客户端不读取或执行 Web 产品代码。
 
-仍待后续验收：部署环境的真实调用、默认分支的远程派发、#231 的人工合并，以及合并后实际 main 的回归。当前不宣称组织范围自动治理已经完成。
+## 正式生产运行
+
+用户授权后，治理仓 #1、#2、#4、#5 和生产诊断 #6 已合并。首个 main 正式版本 `9eeff29c4017da24834875d848e5189a4bb9cd73` 已由生产健康入口确认 Ready；[正式隔离运行 45802419740](https://github.com/proffitteoy/governance-mcp/actions/runs/45802419740) 先确认生产版本，再执行候选和基线并上传真实工件。
+
+正式流程以生产环境为准：
+
+1. main 触发 Vercel 生产构建，构建产物固化其提交与环境。
+2. 治理工作流等 `GET /api/workflow?health=1` 返回相同的生产提交，再开始执行目标。
+3. 成功后触发 `production-acceptance.yml`，用 GitHub 官方 OIDC 短期身份及仓库短期读取令牌调用真实生产 REST/MCP，核对同一运行的工件，并验证该身份不能派发任务。
+4. 生产结果保存在 `production-governance` 工件；失败保留在 Actions，不把部署 Ready 或隔离执行成功当作生产 API 验收成功。
+
+此正式读取路径不需要长期 GitHub Token 或手工配置 runner SHA。保留旧服务密钥；需要由主账号通过 MCP 派发时，可单次提供 GitHub 令牌。OIDC 同时精确支持 GitHub 传统 subject 和包含账号/仓库数字 ID 的不可变 subject；两者均须通过同一签名、仓库 ID、main、工作流、生产提交及有效期校验。首次生产调用的 401 就来自旧 subject 假设，定位记录见 [生产诊断运行](https://github.com/proffitteoy/governance-mcp/actions/runs/45803719034)。
+
+当前正式目标仍是待审查的 Web #231；Web 产品 PR 合并及合并后 main 回归是产品治理的后续阶段，不由回执自动触发。

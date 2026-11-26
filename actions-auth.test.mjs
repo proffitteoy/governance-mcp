@@ -10,7 +10,7 @@ const released = {revision:"a".repeat(40),environment:"production"};
 const now = 2000000;
 const claims = {iss:"https://token.actions.githubusercontent.com",aud:policy.runner.audience,
   repository:policy.runner.repository,repository_id:policy.runner.repositoryId,repository_owner_id:policy.runner.ownerId,
-  ref:"refs/heads/main",sub:`repo:${policy.runner.repository}:ref:refs/heads/main`,
+  ref:"refs/heads/main",sub:`repo:proffitteoy@${policy.runner.ownerId}/governance-mcp@${policy.runner.repositoryId}:ref:refs/heads/main`,
   workflow_ref:`${policy.runner.repository}/.github/workflows/production-acceptance.yml@refs/heads/main`,
   workflow_sha:released.revision,event_name:"workflow_run",iat:now-10,nbf:now-10,exp:now+300};
 const token = claim => {
@@ -22,6 +22,8 @@ const check = (jwt,release=released) => authenticateActions(jwt,{released:releas
 
 test("only the deployed production workflow gets the short-lived evidence identity",async()=> {
   assert.equal(await check(token(claims)),true);
+  assert.equal(await check(token({...claims,sub:`repo:${policy.runner.repository}:ref:refs/heads/main`})),true);
+  assert.equal(await check(token({...claims,sub:claims.sub.replace(policy.runner.repositoryId,"1")})),false);
   for (const [field,value] of Object.entries({aud:"https://other.example",repository_id:"1",repository_owner_id:"2",
     ref:"refs/pull/1/merge",workflow_ref:"untrusted",workflow_sha:"b".repeat(40),event_name:"pull_request",
     sub:"untrusted",iss:"https://other.example",exp:now-1,nbf:now+60,iat:now-601})) {
