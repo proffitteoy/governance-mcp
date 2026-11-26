@@ -111,3 +111,9 @@ python3 -I pilot/draft-pr.py 231 receipt.json --receipt-sha256 "$EXECUTOR_RECEIP
 服务密钥 `GOVERNANCE_KEY` 和现有 Preview 身份 `VERCEL_OIDC_TOKEN` 只配置在提交方。GitHub 读取可使用独立的 `GH_TOKEN`。已有 CI 字段必须匹配真实运行；行为证据须同时满足候选通过和基线被拒。提交前后复读 PR，返回结论只适用于回执中的提交。复读与 HTTP 提交不能组成原子事务。
 
 运行回归测试：`python3 -B pilot/test_draft_pr.py`。
+
+### Runner 的 cgroup 能力自检
+
+在可信调度身份下运行 `python3 -IB pilot/runner-capability.py /path/to/delegated-parent`。父目录须来自已获委派的 cgroup v2，且已为子组启用 cpu、memory、pids。工具只创建临时子组，使用半核 CPU 配额、64 MiB 内存和 8 个任务作为能力探针，逐项读回；这些值仅用于这个小型测试。受信探针先加入子组再派生一个休眠进程。只有核实两个 PID、整组终止、组变空且子目录移除成功后，命令才返回零和 `qualified: true`。其他结果均按拒绝处理。
+
+此结果仅描述该父目录和调用身份在运行时的能力。真正的调度器仍须把每个任务在启动候选代码前置入专属组，防止候选迁出或修改上限，并落实每次任务的清理。单元测试使用普通临时文件模拟控制器响应；可执行 `python3 -IB pilot/test_runner_capability.py -v`。合成用例不能用于授予 runner 资格。
