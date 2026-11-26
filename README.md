@@ -8,7 +8,7 @@
 
 ## 从真实上下文到回传
 
-1. 在调用方有权读取的 Web 仓库检出 `efaff8e0287c2a1f20ec7a130909d83ddc44c8e2`。阅读 [格式化入口](https://github.com/gduf-community/ai-data-competitions-ui/blob/efaff8e0287c2a1f20ec7a130909d83ddc44c8e2/src/lib/competition-date.ts) 和 [竞赛卡片](https://github.com/gduf-community/ai-data-competitions-ui/blob/efaff8e0287c2a1f20ec7a130909d83ddc44c8e2/src/components/competitions/competition-card.tsx)。本试点覆盖导出函数；卡片用于追踪消费者，未渲染界面。
+1. 在调用方有权读取的 Web 仓库检出 `efaff8e0287c2a1f20ec7a130909d83ddc44c8e2`。阅读 [格式化入口](https://github.com/gduf-community/ai-data-competitions-ui/blob/efaff8e0287c2a1f20ec7a130909d83ddc44c8e2/src/lib/competition-date.ts) 和 [竞赛卡片](https://github.com/gduf-community/ai-data-competitions-ui/blob/efaff8e0287c2a1f20ec7a130909d83ddc44c8e2/src/components/competitions/competition-card.tsx)。本试点用 React 服务端渲染真实卡片，读取“报名时间”标签相邻字段；装饰组件和导航使用测试替身。
 2. AI 根据源码与展示要求选择承诺和操作。向 `POST /api/workflow` 发送以下 JSON，或初始化 MCP `/api/mcp` 后以相同参数调用工具 `registration_workflow`。返回方法、计划与下一步；没有证据时状态为 unverified。
 
 ```json
@@ -17,14 +17,14 @@
     "revision": "efaff8e0287c2a1f20ec7a130909d83ddc44c8e2",
     "entry": "bf45544bc59948675b078f9b9ffedc35c4b824e5",
     "consumer": "6f1bd9318b08c417a0f99edcc0d80b48f6b22185",
-    "check": "a161a78729815c7b8d03bde9fc13b812b97a69c2"
+    "check": "f512f04edaea550b3175e49921535fd3d2c22e3d"
   },
   "commitment": "structured_dates_then_legacy_label_then_pending",
-  "operation": "registration-window/v1"
+  "operation": "registration-window/v2"
 }
 ```
 
-3. 在无密钥、无网络的调用方隔离执行器中用 Node 24+ 运行 `node pilot.mjs /path/to/reviewed/web > receipt.json`。程序校验两个实际文件和检查器的 blob，执行真实 TypeScript 导出函数。三种受控输入涵盖有开始时间且同时有旧文案、仅旧文案、无时间。负例将旧文案错误置顶。保留退出码和输出；缺执行条件时维持 unverified。
+3. 在无密钥、无网络的调用方隔离执行器中用 Node 24+ 运行 `node pilot.mjs /path/to/reviewed/web > receipt.json`。执行器须能从 Web 工作目录解析 TypeScript 5.9.3、React 与 React DOM 19.3.1。程序校验两个文件和检查器的 blob，编译真实 TSX 卡片并以真实格式化函数生成静态 HTML。三种受控输入涵盖有开始时间且同时有旧文案、仅旧文案、无时间。在内存中修改真实卡片表达式，将旧文案错误置顶。同一检查应拒绝变体；以修改后源码的实际 blob 查询并回传旧证据，应得到 unverified。保留退出码和输出；缺执行条件时维持 unverified。
 4. 在请求中增加 `evidence`，值是 receipt.json 的对象。成功标作 caller_reported_pass；反例漏检或行为错误进入调查并重跑。服务密钥只在向接口发请求的进程中使用。对新版本、新入口、消费者或验证器，旧报告失效。登记历史错误类别前需两次独立出处；本试点仅证明优先级回归可被捕获，未证实历史上已重复发生。
 5. 本地复验：从此仓根目录运行 `PILOT_RECEIPT=receipt.json node --test *.test.mjs`。不提供回执时 HTTP 用例使用合成回执，只验协议。原有 `competition.mjs` 和 `verify.py` 分别作为历史双仓证据和合成回归入口保留。
 

@@ -10,10 +10,10 @@ export const baseline = Object.freeze({
   "revision": "efaff8e0287c2a1f20ec7a130909d83ddc44c8e2",
   "entry": "bf45544bc59948675b078f9b9ffedc35c4b824e5",
   "consumer": "6f1bd9318b08c417a0f99edcc0d80b48f6b22185",
-  "check": "a161a78729815c7b8d03bde9fc13b812b97a69c2"
+  "check": "f512f04edaea550b3175e49921535fd3d2c22e3d"
 });
 export const commitment = "structured_dates_then_legacy_label_then_pending";
-export const operation = "registration-window/v1";
+export const operation = "registration-window/v2";
 export const inputSchema = {
   type: "object", additionalProperties: false, required: ["target", "commitment", "operation"],
   properties: {

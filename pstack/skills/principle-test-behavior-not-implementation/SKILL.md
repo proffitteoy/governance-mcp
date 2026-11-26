@@ -17,4 +17,4 @@ Keep a test that catches the first edit and survives the second. Rewrite or dele
 
 ## Registration display acceptance
 
-Read the pinned formatting entry and competition-card consumer locally. Propose the commitment that structured dates take precedence, legacy text is preserved when dates are absent, and a missing window is shown as pending. Use the named registration-window/v1 operation. Drive the exported function with all three states, then apply the same checks to a controlled legacy-first consumer. Keep source and credentials on the caller side.
+Read the pinned formatting entry and competition-card consumer locally. Propose the commitment that structured dates take precedence, legacy text is preserved when dates are absent, and a missing window is shown as pending. Use the named registration-window/v2 operation. Render the real card and inspect its registration-time field with all three states, then apply the same checks to a controlled legacy-first consumer. Keep source and credentials on the caller side.

@@ -24,6 +24,9 @@ test("HTTP API and MCP share the plan, evidence and iteration", async t => {
   const request = {target:baseline,commitment,operation};
   assert.equal((await post("workflow",request,"wrong")).status,401);
   assert.equal((await post("mcp",{},"wrong")).status,401);
+  for (const path of ["workflow","mcp"]) {
+    assert.equal((await fetch(base + "/api/" + path,{method:"POST"})).status,401);
+  }
   const both = async (input,expected) => {
     const first = await (await post("workflow",input)).json();
     const second = JSON.parse((await call("tools/call",{name,arguments:input})).result.content[0].text);
