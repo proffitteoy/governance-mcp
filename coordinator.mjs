@@ -1,4 +1,4 @@
-import { readGovernanceSkill, capabilityNames, executionRequirements, libraryVersion, librarySummary, skillByName } from "./skills.mjs";
+import { readGovernanceSkill, capabilityNames, executionRequirements, libraryVersion, librarySummary, skillByName, skillUsage, taskWorkflows, playbookContracts } from "./skills.mjs";
 
 const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 export class GovernanceError extends Error {
@@ -59,9 +59,9 @@ const targetProperties = {
   pullRequest:{type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER},
   ref:{type:"string",minLength:1,maxLength:200,description:"Optional branch, tag or commit for repository governance."},
 };
-const tasks=["govern","investigate","explain","rationale","review","fix","feature","refactor","performance",
-  "verify","maintain","formal_verify","formal_maintain","correct"];
+const tasks=Object.keys(taskWorkflows);
 const capabilitiesSchema={type:"array",uniqueItems:true,maxItems:capabilityNames.length,items:{enum:capabilityNames}};
+const additionalSkillsSchema={type:"array",uniqueItems:true,maxItems:6,items:{type:"string",maxLength:200}};
 const checkpointSchema = {type:"object",additionalProperties:false,required:["target","skillVersions"],properties:{
   target:{type:"object",additionalProperties:false,required:["repository","revision"],properties:{
     repository:{type:"string"},pullRequest:{type:"integer",minimum:1},revision:{type:"string",pattern:"^[a-f0-9]{40}$"},
@@ -69,6 +69,7 @@ const checkpointSchema = {type:"object",additionalProperties:false,required:["ta
   skillVersions:{type:"object",additionalProperties:{type:"string",pattern:"^[a-f0-9]{64}$"}},
   libraryVersion:{type:"string",pattern:"^[a-f0-9]{64}$"},task:{enum:tasks},
   capabilities:capabilitiesSchema,
+  additionalSkills:additionalSkillsSchema,
   verificationPath:{type:"string",maxLength:500},
   summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},
 }};
@@ -81,6 +82,7 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
     action:{enum:["inspect","start","resume","status","record"],default:"inspect"},
     task:{enum:tasks,default:"govern",description:"The user's intended work. verify/maintain discover existing project verification before choosing create or maintain. Omit to load the task router."},
     capabilities:capabilitiesSchema,
+    additionalSkills:{...additionalSkillsSchema,description:"Add a retained skill when a conditional trigger applies; its requirements and outputs become mandatory."},
     verificationPath:{type:"string",maxLength:500,description:"Optional known project verification SKILL.md, relative to the target repository."},
     checkpoint:checkpointSchema,
     report:{type:"object",additionalProperties:false,required:["summary"],properties:{
@@ -337,25 +339,55 @@ async function verificationContext(snap,get,kind,explicitPath) {
 }
 
 async function selectWorkflow(input,snap,get,task) {
-  const playbooks={investigate:"investigation",fix:"bug-fix",feature:"feature",refactor:"refactoring",performance:"perf-issue"};
-  const named={investigate:"how",explain:"how",rationale:"why",review:"interrogate",correct:"correct"};
-  let name=named[task]??"poteto-mode",reason="user_task",verification;
+  const definition=taskWorkflows[task];
+  let name=definition.primary,reason="user_task",verification;
   if(["verify","maintain","formal_verify","formal_maintain"].includes(task)) {
     const formal=task.startsWith("formal_");
     verification=await verificationContext(snap,get,formal?"formal":"behavioral",input.verificationPath??input.checkpoint?.verificationPath);
-    name=verification.status==="incomplete" ? "how" : verification.candidates.length ?
+    name="pstack/"+(verification.status==="incomplete" ? "how" : verification.candidates.length ?
       formal?"maintain-formal-verification-skill":"maintain-verification-skill" :
-      formal?"create-formal-verification-skill":"create-verification-skill";
+      formal?"create-formal-verification-skill":"create-verification-skill");
     reason=verification.status==="incomplete" ? "verification_discovery_incomplete" : verification.candidates.length ?
       "project_verification_candidate_found" : "no_project_verification_in_searched_locations";
   }
-  const playbook=playbooks[task]??(task==="govern"&&input.action==="resume"?"session-pickup":undefined);
-  return {skill:skillByName(`pstack/${name}`),reason,verification,...(playbook?{playbook:{
+  const playbook=definition.playbook;
+  return {skill:skillByName(name),reason,verification,...(playbook?{playbook:{
     tool:"governance_read_resource",arguments:{path:`pstack/skills/poteto-mode/playbooks/${playbook}.md`}}}:{})};
 }
 
+function taskPlan(task,selected,additional=[]) {
+  requireValue(Array.isArray(additional) && additional.length<=6 && new Set(additional).size===additional.length,
+    "Use up to six distinct additional skill ids.");
+  const definition=taskWorkflows[task],ids=[...new Set(definition.steps.map(id=>id==="$selected"?selected.skill.id:id))];
+  const conditionalOrder=id=>definition.conditional?.findIndex(rule=>rule.skill===id)??-1;
+  const ordered=[...additional].sort((a,b)=>{
+    const x=conditionalOrder(a),y=conditionalOrder(b);
+    return (x<0?100:x)-(y<0?100:y) || String(a).localeCompare(String(b),"en");
+  });
+  for(const id of ordered) {
+    requireValue(skillByName(id).id===id,"Use plugin-qualified additional skill ids.");
+    if(ids.includes(id)) continue;
+    const rule=definition.conditional?.find(rule=>rule.skill===id);
+    const anchor=rule?.after??rule?.before??selected.skill.id;
+    const index=ids.indexOf(anchor==="$selected"?selected.skill.id:anchor);
+    ids.splice(index<0?ids.length:index+(rule?.after?1:0),0,id);
+  }
+  const steps=ids.map(id=>{
+    const skill=skillByName(id),usage=skillUsage(id);
+    requireValue(!["explain","investigate","rationale","review"].includes(task) || usage.mode==="read_only",
+      "Read-only tasks cannot add a skill that modifies the workspace or an external service.");
+    const book=id===selected.skill.id && definition.playbook ? playbookContracts[definition.playbook] : undefined;
+    return {skill:id,sha256:skill.sha256,readWith:{tool:"governance_get_skill",arguments:{name:id}},
+      ...usage,mode:book?.mode??usage.mode,requirements:[...new Set([...skill.requirements,...(book?.requirements??[])])],
+      outputs:book?.outputs??(id===selected.skill.id&&definition.primaryOutputs?definition.primaryOutputs:usage.outputs),
+      readBefore:[...usage.readBefore,...(book?.readBefore??[]).map(path=>({path,readWith:{tool:"governance_read_resource",arguments:{path}}}))]};
+  });
+  return {primarySkill:selected.skill.id,order:"read_and_start_order",steps,conditional:definition.conditional??[],
+    instructions:"Read and start methods in the listed order, including every readBefore resource. The primary method owns execution phases: weave TDD, measurement audits, surface control and model checking into its baseline/implementation/verification phases, rather than completing each helper before starting the next method. Reuse artifacts across methods. Loading is not completion; record named outputs with evidence and the original skill sha256 after the corresponding phase actually runs."};
+}
+
 export async function govern(input,options={}) {
-  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","verificationPath","checkpoint","report","runId"]);
+  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","additionalSkills","verificationPath","checkpoint","report","runId"]);
   const selection=normalizeTarget(input),action=input.action ?? "inspect";
   requireValue(["inspect","start","resume","status","record"].includes(action),"Choose inspect, start, resume, status or record.");
   if(action==="record" || input.report!==undefined)
@@ -373,7 +405,7 @@ export async function govern(input,options={}) {
   const snap=await targetSnapshot(selection,options.github ?? githubClient());
   const previous=input.checkpoint;
   if (previous !== undefined) {
-    fields(previous,["target","skillVersions","libraryVersion","task","capabilities","verificationPath","summary","findings"]);
+    fields(previous,["target","skillVersions","libraryVersion","task","capabilities","additionalSkills","verificationPath","summary","findings"]);
     executionRequirements([],previous.capabilities);
     requireValue(previous.target && typeof previous.target === "object" && !Array.isArray(previous.target) &&
       typeof previous.target.repository === "string" && sha(previous.target.revision) &&
@@ -395,7 +427,10 @@ export async function govern(input,options={}) {
   const task=input.task??previous?.task??"govern";
   requireValue(tasks.includes(task),"Choose a task from the tool schema.");
   const selected=await selectWorkflow(input,snap,options.github??githubClient(),task);
-  const versions={[selected.skill.id]:selected.skill.sha256};
+  const additional=input.additionalSkills!==undefined ? input.additionalSkills : previous?.additionalSkills===undefined ? [] : previous.additionalSkills;
+  const plan=taskPlan(task,selected,additional);
+  const versions=Object.fromEntries(plan.steps.map(step=>[step.skill,step.sha256]));
+  const verificationPath=input.verificationPath??previous?.verificationPath;
   const changed=Boolean(previous && (!same(previous.target,snap.target) || !same(previous.skillVersions,versions) ||
     previous.libraryVersion!==libraryVersion || (previous.task??"govern")!==task));
   const report=input.report;
@@ -407,14 +442,14 @@ export async function govern(input,options={}) {
   }
   requireValue(action !== "record" || report,"record requires the caller's report.");
   const checkpoint={target:snap.target,skillVersions:versions,libraryVersion,task};
+  if(additional.length) checkpoint.additionalSkills=[...additional];
   const capabilities=input.capabilities??previous?.capabilities;
   if(capabilities!==undefined) checkpoint.capabilities=[...capabilities];
-  const verificationPath=input.verificationPath??previous?.verificationPath;
   if(verificationPath!==undefined) checkpoint.verificationPath=verificationPath;
   const retained=changed ? undefined : (report ?? previous);
   if (retained?.summary !== undefined) checkpoint.summary=retained.summary;
   if (retained?.findings !== undefined) checkpoint.findings=retained.findings;
-  const execution=executionRequirements(selected.skill.requirements,capabilities);
+  const execution=executionRequirements([...new Set(plan.steps.flatMap(step=>step.requirements))],capabilities);
   if(input.capabilities===undefined && capabilities!==undefined) {
     execution.evidence="checkpoint_capabilities";
     // Keep unresolved gaps, but do not promote historical availability to a current declaration.
@@ -425,11 +460,11 @@ export async function govern(input,options={}) {
       action === "record" ? "caller_reported" : action === "inspect" || action === "status" ? "ready" : "in_progress",
     executor:"calling_ai",independentlyVerified:false,checkpoint,checkpointStorage:"caller",
     ...(changed ? {previousCheckpoint:previous,previousCoverage:"unverified"} : {}),
-    ...(report ? {reportSource:"caller_reported"} : {}),
-    instructions:await instructionFiles(snap,options.github ?? githubClient()),library:librarySummary,skills:[selected.skill],task,execution,
-    routing:{reason:selected.reason,...(selected.playbook?{playbook:selected.playbook}:{})},
+    ...(report ? {reportSource:"caller_reported"} : {}),plan,
+    instructions:await instructionFiles(snap,options.github ?? githubClient()),library:librarySummary,skills:plan.steps.map(step=>skillByName(step.skill)),task,execution,
+    routing:{reason:selected.reason,primarySkill:selected.skill.id,...(selected.playbook?{playbook:selected.playbook}:{})},
     ...(selected.verification?{verification:selected.verification}:{}),
-    next:{tool:"governance_get_skill",arguments:{name:selected.skill.id,repository:snap.target.repository,
+    next:{tool:"governance_get_skill",arguments:{name:plan.steps[0].skill,repository:snap.target.repository,
       ...(input.capabilities!==undefined?{capabilities:input.capabilities}:{}),
       ...(snap.target.pullRequest ? {pullRequest:snap.target.pullRequest} : {ref:snap.target.revision})}},
     workflow:["Read repository instructions and relevant source with governance_read_context.",

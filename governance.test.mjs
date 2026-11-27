@@ -237,24 +237,24 @@ test("standard resources paginate completely, preserve legacy URIs and refuse in
 test("verification routes are based on project evidence, with safe handling of incomplete discovery",async()=> {
   const empty=fixture(),input={target:empty.repository,action:"start",task:"verify"};
   const create=await govern(input,{github:empty.get});
-  assert.equal(create.next.arguments.name,"pstack/create-verification-skill");
+  assert.equal(create.routing.primarySkill,"pstack/create-verification-skill");
   assert.equal(create.verification.status,"complete");
   assert.deepEqual(create.verification.candidates,[]);
   const state=fixture();
   state.projectSkills={".agents/skills/control-app/SKILL.md":"---\nname: control-app\n---\n## Launch\nnode app.mjs\n## Drive\nUse the documented commands.",
     ".agents/skills/control-app/features/README.md":"Feature map"};
   const maintain=await govern({...input,task:"maintain"},{github:state.get});
-  assert.equal(maintain.next.arguments.name,"pstack/maintain-verification-skill");
+  assert.equal(maintain.routing.primarySkill,"pstack/maintain-verification-skill");
   assert.equal(maintain.verification.candidates[0].path,".agents/skills/control-app/SKILL.md");
   assert.equal(maintain.verification.candidates[0].executionVerified,false);
   state.projectSkills={".codex/skills/check-lease/SKILL.md":"# Check lease\nCovered code and invariant; sync commit.\n```sh\njava tlc2.TLC Lease.tla\n```"};
   const formal=await govern({...input,task:"formal_verify"},{github:state.get});
-  assert.equal(formal.next.arguments.name,"pstack/maintain-formal-verification-skill");
-  assert.equal((await govern({...input,task:"formal_verify"},{github:empty.get})).next.arguments.name,"pstack/create-formal-verification-skill");
+  assert.equal(formal.routing.primarySkill,"pstack/maintain-formal-verification-skill");
+  assert.equal((await govern({...input,task:"formal_verify"},{github:empty.get})).routing.primarySkill,"pstack/create-formal-verification-skill");
   state.truncated=true;
   const incomplete=await govern(input,{github:state.get});
   assert.equal(incomplete.status,"context_required");
-  assert.equal(incomplete.next.arguments.name,"pstack/how");
+  assert.equal(incomplete.routing.primarySkill,"pstack/how");
   assert.equal(incomplete.verification.reason,"github_tree_truncated");
   state.truncated=false;
   state.projectSkills={".agents/skills/核验/SKILL.md":"## 启动\n启动真实应用。\n## 驱动\n核对界面。",
@@ -267,17 +267,17 @@ test("verification routes are based on project evidence, with safe handling of i
   state.projectSkills={"custom/check-app/SKILL.md":"## Launch\nRun app.\n## Drive\nExercise feature.","custom/check-app/features/README.md":"Map"};
   state.calls=[];
   const direct=await govern({...input,verificationPath:"custom/check-app/SKILL.md"},{github:state.get});
-  assert.equal(direct.next.arguments.name,"pstack/maintain-verification-skill");
+  assert.equal(direct.routing.primarySkill,"pstack/maintain-verification-skill");
   assert.ok(!state.calls.some(p=>p.includes("/git/trees/")),"an explicit path must not depend on a complete giant repository tree");
 });
 
 test("review, fix and resume keep their intended workflow and report unavailable capabilities",async()=> {
   const state=fixture(),base={target:state.repository,action:"start"},options={github:state.get};
   const review=await govern({...base,task:"review",capabilities:[]},options);
-  assert.equal(review.next.arguments.name,"pstack/interrogate");
+  assert.equal(review.routing.primarySkill,"pstack/interrogate");
   assert.equal(review.status,"capability_required");
   assert.ok(review.execution.missing.includes("multiple_models"));
-  assert.match(getSkill(review.next.arguments).content,/Do not apply fixes/);
+  assert.match(getSkill({name:review.routing.primarySkill}).content,/Do not apply fixes/);
   const fix=await govern({...base,task:"fix"},options);
   assert.match(readResource(fix.routing.playbook.arguments).content,/Reproduce it yourself/);
   assert.equal(fix.checkpoint.task,"fix");
@@ -403,12 +403,15 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.match(removed.error.message,/removed/);
   assert.equal((await rpc("tools/call",{name:"governance_read_resource",arguments:{path:"../policy.json"}})).error.code,-32602);
   const fresh=await call("governance_workflow",{target:state.repository,action:"start",task:"verify"});
-  assert.equal(fresh.next.arguments.name,"pstack/create-verification-skill");
-  assert.match((await call(fresh.next.tool,fresh.next.arguments)).content,/Prove the generated skill/);
+  assert.equal(fresh.routing.primarySkill,"pstack/create-verification-skill");
+  assert.equal(fresh.next.arguments.name,"pstack/how");
+  assert.match((await call("governance_get_skill",{name:fresh.routing.primarySkill})).content,/Prove the generated skill/);
   const file=(await rpc("tools/call",{name:"governance_read_context",arguments:{target:request.target,path:"AGENTS.md"}})).result.structuredContent;
   assert.match(file.content,/Read project docs/);
   assert.equal((await call("governance_read_context",{target:request.target,section:"ci"})).statuses[0].name,"External CI");
 });
+
+
 test("generic HTTP, coordinator and authentication load without legacy modules",()=> {
   const child=spawnSync(process.execPath,["--input-type=module","-e",`
     import {registerHooks} from "node:module";
@@ -489,4 +492,39 @@ test("every retained skill has an audited callable contract and all prerequisite
     assert.ok(!skillCatalog.some(skill=>skill.id===id));
     assert.throws(()=>getSkill({name:id}),/removed/);
   }
+});
+
+
+test("task plans require actual research and combine playbook capabilities",async()=> {
+  const expected={
+    explain:["pstack/how"],rationale:["pstack/why"],review:["pstack/how","pstack/interrogate"],
+    fix:["pstack/how","pstack/poteto-mode","cursor-team-kit/verify-this"],
+    feature:["pstack/how","pstack/architect","pstack/poteto-mode","cursor-team-kit/verify-this"],
+    refactor:["pstack/how","pstack/poteto-mode","cursor-team-kit/verify-this"],
+    performance:["pstack/how","pstack/benchmark-checklist","pstack/poteto-mode","cursor-team-kit/verify-this"],
+    verify:["pstack/how","pstack/create-verification-skill"],
+    formal_verify:["pstack/how","pstack/create-formal-verification-skill"],
+  };
+  const state=fixture(),options={github:state.get};
+  for(const [task,skills] of Object.entries(expected)) {
+    const result=await govern({repository:state.repository,task,capabilities:[]},options);
+    assert.deepEqual(result.plan.steps.map(step=>step.skill),skills,task);
+    assert.equal(result.next.arguments.name,skills[0]);
+    assert.deepEqual(Object.keys(result.checkpoint.skillVersions),skills);
+    if(["fix","feature","refactor","performance"].includes(task)) {
+      assert.equal(result.status,"capability_required");
+      assert.ok(result.execution.missing.includes("command_execution"),task);
+      assert.ok(result.execution.missing.includes("subagents"),task);
+      const work=result.plan.steps.find(step=>step.skill==="pstack/poteto-mode");
+      assert.ok(work.readBefore.some(resource=>resource.path===result.routing.playbook.arguments.path));
+      assert.equal(work.mode,"workspace_write");
+    }
+  }
+  const extra=await govern({repository:state.repository,task:"fix",additionalSkills:["pstack/why","pstack/architect"]},options);
+  assert.ok(extra.plan.steps.findIndex(s=>s.skill==="pstack/architect")<extra.plan.steps.findIndex(s=>s.skill==="pstack/poteto-mode"));
+  assert.ok(extra.checkpoint.skillVersions["pstack/why"]);
+  assert.deepEqual((await govern({repository:state.repository,action:"resume",checkpoint:extra.checkpoint},options)).plan,extra.plan);
+  await assert.rejects(govern({repository:state.repository,task:"review",additionalSkills:["pstack/no-comments"]},options),/Read-only/);
+  await assert.rejects(govern({repository:state.repository,additionalSkills:null},options));
+  assert.equal(getSkill({name:"pstack/architect",capabilities:[]}).execution.status,"reported_available");
 });
