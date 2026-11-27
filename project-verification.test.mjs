@@ -1,0 +1,153 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, writeFile, mkdir, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { validateManifest, projectPlan, fingerprint, executionCoverage } from "./project-verification.mjs";
+import { govern } from "./coordinator.mjs";
+import { verifyProject } from "./verify-project.mjs";
+
+const revision = "1".repeat(40), companion = "2".repeat(40);
+const manifest = {version:1,components:{web:{repository:"example/web",ref:"main"}},inputs:["fixture"],
+  features:[{id:"clubs.publish",description:"Preserve edits on conflicts",documentation:["docs/clubs.md"],checks:["conflicts"]}],
+  checks:[{id:"conflicts",kind:"command",command:["node","check.mjs"],properties:["clubs.preserves_input"],requires:[],timeoutSeconds:60}]};
+function fixture() {
+  const state={companion,raw:JSON.stringify(manifest),revision};
+  const blob = content => createHash("sha1").update(`blob ${Buffer.byteLength(content)}\0${content}`).digest("hex");
+  state.get = async path => {
+    if (path === "repos/example/api" || path === "repos/example/web") return {full_name:path.slice(6),default_branch:"main"};
+    if (path.startsWith("repos/example/web/commits/")) return {sha:state.companion};
+    if (path.startsWith("repos/example/api/commits/")) return {sha:state.revision};
+    if (path.includes("/contents?")) return [{name:"governance.json",path:"governance.json",type:"file",sha:blob(state.raw)}];
+    if (path.includes("/contents/governance.json?")) return {type:"file",path:"governance.json",encoding:"base64",size:Buffer.byteLength(state.raw),sha:blob(state.raw),content:Buffer.from(state.raw).toString("base64")};
+    throw Error(`Unexpected request: ${path}`);
+  };
+  return state;
+}
+function execution(plan) {
+  return {identity:plan.identity,checks:plan.checks.map(check => ({check:check.id,status:"passed",source:"caller_reported",command:check.command,
+    environment:"Node in synthetic environment",exitCode:0,assertions:check.properties.map(property => ({property,status:"passed",evidence:["logs/conflict.log"]})),artifacts:["logs/conflict.log"]}))};
+}
+function steps(result) {
+  return result.plan.steps.map(step => ({skill:step.skill,sha256:step.sha256,status:"completed",outputs:Object.keys(step.outputs).map(name => ({name,summary:"Observed execution",evidence:["logs/method.log"]}))}));
+}
+
+test("repository project plans bind features, all companions, exact rules and non-secret inputs",async()=>{
+  const state=fixture(), start=await govern({repository:"example/api",task:"review",action:"start",inputVersions:{fixture:"v1"}},{github:state.get});
+  assert.equal(start.plan.verification.targets.web.revision,companion);
+  assert.equal(start.plan.verification.selectionReason,"all_features_conservative_default");
+  const report={summary:"Observed checks",steps:steps(start),execution:execution(start.plan.verification)};
+  const saved=await govern({repository:"example/api",action:"record",checkpoint:start.checkpoint,report},{github:state.get});
+  assert.equal(saved.status,"caller_reported");
+  assert.equal(saved.verificationValidation.status,"complete");
+  assert.equal(saved.independentlyVerified,false);
+  assert.equal(saved.next,null);
+  const resumed=await govern({repository:"example/api",action:"resume",checkpoint:saved.checkpoint},{github:state.get});
+  assert.equal(resumed.verificationValidation.status,"complete");
+  for(const mutate of [() => state.companion="3".repeat(40), () => state.raw=JSON.stringify({...manifest,inputs:["fixture","migration"]}), () => state.revision="4".repeat(40)]) {
+    mutate();
+    const stale=await govern({repository:"example/api",action:"record",checkpoint:saved.checkpoint,report},{github:state.get});
+    assert.equal(stale.status,"context_changed");
+    assert.equal(stale.checkpoint.execution,undefined);
+    assert.equal(stale.previousCoverage,"unverified");
+  }
+});
+
+test("complete method reports cannot hide missing feature obligations or input versions",async()=>{
+  const state=fixture(), start=await govern({repository:"example/api",task:"review"},{github:state.get});
+  const result=await govern({repository:"example/api",action:"record",checkpoint:start.checkpoint,
+    report:{summary:"CI green",steps:steps(start)}},{github:state.get});
+  assert.equal(result.status,"report_incomplete");
+  assert.equal(result.next.action,"execute_project_verification");
+  assert.ok(result.verificationValidation.missing.some(item=>item.input==="fixture"));
+  assert.ok(result.verificationValidation.missing.some(item=>item.check==="conflicts"));
+});
+
+test("skipped, neutral-equivalent, failed, environmental and wrong-version evidence stays distinct",()=>{
+  const plan=projectPlan(manifest,fingerprint(JSON.stringify(manifest)),{target:{repository:"example/api",revision},web:{repository:"example/web",revision:companion}},undefined,{fixture:"v1"});
+  assert.equal(executionCoverage(plan,execution(plan)).status,"complete");
+  for (const mutation of [
+    report=>report.identity="a".repeat(64),report=>report.checks=[],report=>report.checks[0].status="not_applicable",
+    report=>report.checks[0].status="incomplete",report=>report.checks[0].exitCode=null,
+    report=>report.checks[0].assertions=[],report=>report.checks[0].artifacts=[],
+  ]) {
+    const report=execution(plan); mutation(report);
+    assert.equal(executionCoverage(plan,report).status,"incomplete");
+  }
+  const failed=execution(plan); failed.checks[0].exitCode=1;
+  assert.equal(executionCoverage(plan,failed).status,"failed");
+  failed.checks[0].failureType="environment";
+  assert.equal(executionCoverage(plan,failed).status,"incomplete");
+  const ci=execution(plan); ci.checks[0].source="ci";ci.checks[0].sourceReference="https://github.com/example/api/actions/runs/42/job/8";
+  assert.equal(executionCoverage(plan,ci).executionVerified,false);
+  assert.equal(executionCoverage(plan,ci).provenanceVerified,false);
+  const wrongCommand=execution(plan); wrongCommand.checks[0].command=["node","--version"];
+  assert.throws(()=>executionCoverage(plan,wrongCommand),/exact command/);
+  const unknown=execution(plan); unknown.checks[0].assertions[0].property="unrelated.property";
+  assert.throws(()=>executionCoverage(plan,unknown),/assigned/);
+});
+
+test("project configuration cannot drop companions or substitute an unrelated repository",async()=>{
+  const state=fixture();
+  for (const components of [{},{web:{repository:"attacker/web",ref:"main"}},{extra:{repository:"example/web",ref:"main"}}]) {
+    await assert.rejects(govern({repository:"example/api",components},{github:state.get}),/companion/);
+  }
+  await assert.rejects(govern({repository:"example/api",features:["unregistered"]},{github:state.get}),/Unknown feature/);
+  assert.throws(()=>validateManifest({...manifest,checks:[{...manifest.checks[0],properties:[]}]}),/Invalid project check/);
+});
+
+test("read-only explanations do not acquire mandatory execution obligations",async()=>{
+  const state=fixture(), start=await govern({repository:"example/api",task:"explain"},{github:state.get});
+  assert.equal(start.plan.verification.required,false);
+  const saved=await govern({repository:"example/api",action:"record",checkpoint:start.checkpoint,
+    report:{summary:"Source-grounded explanation",steps:steps(start)}},{github:state.get});
+  assert.equal(saved.status,"caller_reported");
+  assert.equal(saved.verificationValidation.status,"not_required");
+  assert.equal(saved.next,null);
+});
+
+test("product failures remain visible on record and resume",async()=>{
+  const state=fixture(), start=await govern({repository:"example/api",task:"review",inputVersions:{fixture:"v1"}},{github:state.get});
+  const proof=execution(start.plan.verification); proof.checks[0].status="failed"; proof.checks[0].exitCode=1;proof.checks[0].failureType="product";
+  const saved=await govern({repository:"example/api",action:"record",checkpoint:start.checkpoint,
+    report:{summary:"Observed product failure",steps:steps(start),execution:proof}},{github:state.get});
+  assert.equal(saved.status,"verification_failed");
+  assert.equal((await govern({repository:"example/api",action:"status",checkpoint:saved.checkpoint},{github:state.get})).status,"verification_failed");
+});
+
+test("caller runner executes real commands, records failures, rejects dirty coverage and never treats skips as a pass",async()=>{
+  const root=await mkdtemp(join(tmpdir(),"governance-runner-"));
+  const git=args=>execFileSync("git",args,{cwd:root,stdio:["pipe","pipe","pipe"],env:{...process.env,GIT_AUTHOR_NAME:"Synthetic test",GIT_AUTHOR_EMAIL:"synthetic@example.invalid",GIT_COMMITTER_NAME:"Synthetic test",GIT_COMMITTER_EMAIL:"synthetic@example.invalid"}});
+  git(["init"]);git(["remote","add","origin","https://github.com/example/api.git"]);
+  const local={...manifest,components:{},inputs:[]};
+  await writeFile(join(root,"governance.json"),JSON.stringify(local));
+  await writeFile(join(root,".gitignore"),".verification/\n");
+  await writeFile(join(root,"check.mjs"),"console.log('Observed property assertion');\n");
+  git(["add","."]);git(["commit","-m","synthetic fixture"]);
+  const result=await verifyProject([],root);
+  assert.equal(result.status,"passed");
+  const plan=projectPlan(local,fingerprint(JSON.stringify(local)),{target:{repository:"example/api",revision:git(["rev-parse","HEAD"]).toString().trim()}});
+  assert.equal(result.report.execution.identity,plan.identity);
+  assert.equal(executionCoverage(plan,result.report.execution).status,"complete");
+  local.checks[0].platforms=[process.platform === "win32" ? "linux" : "win32"];
+  await writeFile(join(root,"governance.json"),JSON.stringify(local));
+  git(["add","."]);git(["commit","-m","synthetic platform requirement"]);
+  const unsupported=await verifyProject([],root);
+  assert.equal(unsupported.status,"incomplete");
+  assert.equal(unsupported.report.execution.checks[0].failureType,"environment");
+  delete local.checks[0].platforms;
+  await writeFile(join(root,"governance.json"),JSON.stringify(local));
+  await writeFile(join(root,"check.mjs"),"console.log('# tests 1\\n# skipped 1');\n");
+  git(["add","."]);git(["commit","-m","synthetic skipped fixture"]);
+  assert.equal((await verifyProject([],root)).status,"incomplete");
+  await writeFile(join(root,"check.mjs"),"process.exit(3);\n");
+  git(["add","."]);git(["commit","-m","synthetic failed fixture"]);
+  assert.equal((await verifyProject([],root)).status,"failed");
+  await writeFile(join(root,"new-source.txt"),"dirty");
+  const dirty=await verifyProject([],root);
+  assert.equal(dirty.status,"incomplete");
+  assert.ok(dirty.plan.issues.length);
+  assert.ok(JSON.parse(await readFile(join(root,".verification/feature/execution.json"),"utf8")));
+});
