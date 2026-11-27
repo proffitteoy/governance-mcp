@@ -186,7 +186,7 @@ test("discovery is searchable, paginated, qualified and keeps runtime setup dist
   assert.equal(getSkill({name:"pr-review-canvas"}).id,"cursor-team-kit/pr-review-canvas");
   assert.match(getSkill({name:"cursor-team-kit/pr-review-canvas"}).content,/template\.html/);
   for(const name of ["orchestrate/orchestrate","pr-review-canvas/pr-review-canvas","pstack/setup-pstack"])
-    assert.throws(()=>getSkill({name}),/Unknown/);
+    assert.throws(()=>getSkill({name}),/removed/);
   assert.equal(getSkill({name:"statechart"}).execution.status,"unreported");
 });
 
@@ -292,7 +292,7 @@ test("changing a referenced resource invalidates coverage while the selected Ski
   const scratch=mkdtempSync(resolve(tmpdir(),"governance-library-release-"));
   assert.ok(scratch.startsWith(resolve(tmpdir(),"governance-library-release-")));
   t.after(()=>rmSync(scratch,{recursive:true,force:true}));
-  for(const file of ["skills.mjs","skill-library.json"]) cpSync(file,resolve(scratch,file));
+  for(const file of ["skills.mjs","skill-library.json","skill-contracts.json"]) cpSync(file,resolve(scratch,file));
   for(const dir of ["pstack","plugins"]) cpSync(dir,resolve(scratch,dir),{recursive:true});
   mkdirSync(resolve(scratch,"docs"));cpSync("docs/skill-client.md",resolve(scratch,"docs/skill-client.md"));
   const dependency="pstack/skills/create-verification-skill/references/feature-map-example/search.md";
@@ -400,7 +400,7 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.equal((await rpc("resources/templates/list",{})).result.resourceTemplates[0].uriTemplate,"governance://library/{+path}");
   const removed=await rpc("tools/call",{name:"governance_get_skill",arguments:{name:"pr-review-canvas/pr-review-canvas"}});
   assert.equal(removed.error.code,-32602);
-  assert.match(removed.error.message,/Unknown/);
+  assert.match(removed.error.message,/removed/);
   assert.equal((await rpc("tools/call",{name:"governance_read_resource",arguments:{path:"../policy.json"}})).error.code,-32602);
   const fresh=await call("governance_workflow",{target:state.repository,action:"start",task:"verify"});
   assert.equal(fresh.next.arguments.name,"pstack/create-verification-skill");
@@ -468,4 +468,25 @@ test("the curated source pack retains selected original bytes, licenses and veri
   assert.match(maintain.content,/6\. \*\*Ship or stop/);
   assert.doesNotMatch(maintain.content,/Apply to ongoing repository governance/);
   assert.equal(maintain.source.revision,"b1fbf4b60ac6813b4583ccc356850dafcf492665");
+});
+
+test("every retained skill has an audited callable contract and all prerequisites remain readable",()=> {
+  const contracts=JSON.parse(readFileSync("skill-contracts.json","utf8"));
+  assert.equal(Object.keys(contracts.skills).length,65);
+  assert.equal(Object.keys(contracts.removed).length,32);
+  assert.equal(skillCatalog.filter(skill=>skill.kind==="principle").length,24);
+  for(const skill of skillCatalog) {
+    const loaded=getSkill({name:skill.id});
+    assert.ok(loaded.usage.inputs.length && loaded.usage.procedure.length,skill.id);
+    assert.ok(Object.keys(loaded.usage.outputs).length,skill.id);
+    assert.ok(!loaded.usage.readBefore.some(resource=>resource.path===loaded.path),"loading a skill must not ask to load itself again");
+    for(const resource of loaded.usage.readBefore) {
+      if(resource.readWith.tool==="governance_get_skill") assert.ok(getSkill(resource.readWith.arguments).content.length>0,resource.path);
+      else assert.ok(readResource(resource.readWith.arguments).content.length>0,resource.path);
+    }
+  }
+  for(const id of Object.keys(contracts.removed)) {
+    assert.ok(!skillCatalog.some(skill=>skill.id===id));
+    assert.throws(()=>getSkill({name:id}),/removed/);
+  }
 });

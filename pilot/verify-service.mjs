@@ -129,6 +129,7 @@ try {
     const html=await call("governance_get_skill",{name:"cursor-team-kit/pr-review-canvas"});
     assert.match(html.content,/template\.html/);
     assert.ok(!catalog.some(skill=>skill.id==="pr-review-canvas/pr-review-canvas"));
+    assert.ok(catalog.every(skill=>skill.requiredOutputs.length>0));
     const targets=[process.argv[3] ?? "https://github.com/gduf-community/ai-data-competitions-ui/pull/231",serviceIdentity.repository];
     for(const target of targets) {
       const request={target,action:"start"};

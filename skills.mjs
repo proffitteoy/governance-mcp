@@ -4,6 +4,9 @@ import { posix } from "node:path";
 
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const manifest = JSON.parse(readFileSync(new URL("./skill-library.json",import.meta.url),"utf8"));
+const contracts = JSON.parse(readFileSync(new URL("./skill-contracts.json",import.meta.url),"utf8"));
+export const taskWorkflows = contracts.tasks;
+export const playbookContracts = contracts.playbooks;
 const adapterBytes = readFileSync(new URL("./docs/skill-client.md",import.meta.url));
 export const clientAdapter = {path:"governance/client.md",uri:"governance://library/governance/client.md",
   mimeType:"text/markdown",sha256:digest(adapterBytes),content:adapterBytes.toString("utf8")};
@@ -34,36 +37,6 @@ function fileBytes(path) {
   return bytes;
 }
 
-function requirements(plugin,name,kind) {
-  if(kind==="automation") return ["repository_read","command_execution","cursor_automations","issue_tracker","slack"];
-  if(plugin==="orchestrate") return ["command_execution","cursor_sdk","cursor_cloud"];
-  if(plugin==="cursor-sdk") return ["cursor_sdk","command_execution"];
-  if(plugin==="ralph-loop") return name==="ralph-loop-help" ? [] : ["host_hooks","command_execution"];
-  if(plugin==="continual-learning") return ["host_hooks","session_history","subagents"];
-  if(plugin==="docs-canvas" || plugin==="pr-review-canvas") return ["repository_read","cursor_canvas"];
-  const base=["repository_read"];
-  const add={
-    how:["subagents"],why:["history_read"],"blast-radius":["history_read","command_execution"],
-    architect:["subagents","multiple_models"],arena:["subagents","multiple_models","command_execution"],
-    interrogate:["subagents","multiple_models","command_execution"],swarm:["subagents"],
-    "create-verification-skill":["command_execution"],"maintain-verification-skill":["subagents","command_execution"],
-    "create-formal-verification-skill":["command_execution"],"maintain-formal-verification-skill":["history_read","command_execution"],
-    statechart:["command_execution"],correct:["history_read","command_execution"],tdd:["command_execution"],
-    "benchmark-checklist":["command_execution"],"control-ui":["browser_control","command_execution"],
-    "control-cli":["terminal_control","command_execution"],"verify-this":["command_execution"],
-    "fix-ci":["command_execution","git_write","github_write"],"loop-on-ci":["command_execution","git_write","github_write"],
-    "fix-merge-conflicts":["command_execution","git_write"],"review-and-ship":["command_execution","git_write","github_write"],
-    "new-branch-and-pr":["command_execution","git_write","github_write"],"make-pr-easy-to-review":["git_write","github_write"],
-    "check-compiler-errors":["command_execution"],"run-smoke-tests":["command_execution","browser_control"],
-    "show-me-your-work":["command_execution","session_history"],"setup-pstack":["command_execution"],
-    "automate-me":["session_history"],reflect:["session_history","subagents","multiple_models"],
-    recall:["session_history","history_read"],"workflow-from-chats":["session_history"],"ketchup-video":["media_generation"],
-    "make-bot-ui":["command_execution","cursor_automations"],thermos:["subagents"],
-    "check-agent-compatibility":["command_execution","subagents"],"pr-review-canvas":["command_execution"],
-  };
-  return [...base,...(add[name]??[])];
-}
-
 const uriFor = path => `governance://library/${path.split("/").map(encodeURIComponent).join("/")}`;
 function sourceFor(path) {
   const source=manifest.sources[path.split("/")[0]];
@@ -84,20 +57,22 @@ export const skillCatalog = Object.keys(manifest.files).flatMap(path=>{
   if(!match && !automation) return [];
   const content=fileBytes(path).toString("utf8"),plugin=(match??automation)[1],name=metadata(content,"name");
   if(!name || !metadata(content,"description")) throw new Error(`Missing skill metadata: ${path}`);
+  const contract=contracts.skills[`${plugin}/${name}`];
+  if(!contract) throw new Error(`Skill has no audited invocation contract: ${plugin}/${name}`);
   const kind=automation ? "automation" : name.startsWith("principle-") ? "principle" : "skill";
   return [{id:`${plugin}/${automation ? `${automation[2]}/` : ""}${name}`,name,plugin,kind,path,
     description:metadata(content,"description"),sha256:manifest.files[path].sha256,uri:uriFor(path),
     invocation:metadata(content,"disable-model-invocation")==="true" ? "explicit" : "task_matched",
-    executionMode:kind==="automation" ? "automation_setup" : ["orchestrate","cursor-sdk","ralph-loop","continual-learning"].includes(plugin)
-      ? "host_runtime" : "calling_ai",requirements:requirements(plugin,name,kind),source:sourceFor(path)}];
+    executionMode:"calling_ai",requirements:contract.requirements,requiredOutputs:Object.keys(contract.outputs),source:sourceFor(path)}];
 }).sort((a,b)=>a.id.localeCompare(b.id,"en"));
-export const libraryVersion = digest(JSON.stringify({manifest,adapter:clientAdapter.sha256,catalog:skillCatalog}));
+export const libraryVersion = digest(JSON.stringify({manifest,contracts,adapter:clientAdapter.sha256,catalog:skillCatalog}));
 export const librarySummary = {version:libraryVersion,plugins:Object.keys(manifest.sources),
   skills:skillCatalog.filter(s=>s.kind!=="automation").length,automations:skillCatalog.filter(s=>s.kind==="automation").length,
   resources:Object.keys(manifest.files).length+1,catalog:{tool:"governance_list_skills",arguments:{}},adapter:clientAdapter.uri};
 
 export function skillByName(name) {
   const matches=skillCatalog.filter(s=>s.id===name || s.name===name);
+  if(!matches.length && Object.hasOwn(contracts.removed,name)) throw new TypeError(`Skill removed from the governance library: ${contracts.removed[name]}`);
   if(matches.length!==1) throw new TypeError(matches.length ? `Ambiguous skill. Choose ${matches.map(s=>s.id).join(" or ")}.`
     : "Unknown skill. Search governance_list_skills and use its plugin-qualified id.");
   return matches[0];
@@ -110,10 +85,18 @@ export function executionRequirements(required,capabilities) {
   return {status:missing.length ? "capability_required" : "reported_available",required,missing,
     evidence:"caller_reported_capabilities"};
 }
+export function skillUsage(name) {
+  const skill=skillByName(name),contract=contracts.skills[skill.id];
+  return {...contract,readBefore:contract.readBefore.map(path=>{
+    const dependency=skillCatalog.find(s=>s.path===path);
+    return {path,readWith:dependency ? {tool:"governance_get_skill",arguments:{name:dependency.id}} :
+      {tool:"governance_read_resource",arguments:{path}}};
+  })};
+}
 export function readGovernanceSkill(name,capabilities) {
   const skill=skillByName(name);
   return {...skill,content:fileBytes(skill.path).toString("utf8"),format:"markdown",libraryVersion,
-    execution:executionRequirements(skill.requirements,capabilities),adapter:clientAdapter,
+    usage:skillUsage(skill.id),execution:executionRequirements(skill.requirements,capabilities),adapter:clientAdapter,
     resources:{path:posix.dirname(skill.path),readWith:{tool:"governance_read_resource",arguments:{path:posix.dirname(skill.path)}}}};
 }
 
