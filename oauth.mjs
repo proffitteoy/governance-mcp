@@ -279,6 +279,16 @@ export default async function oauth(req,res) {
         headers:{accept:"application/json","content-type":"application/x-www-form-urlencoded"},
         body:new URLSearchParams({client_id:config.clientId,client_secret:config.clientSecret,code:code.githubCode,
           redirect_uri:`${config.origin}/oauth/callback`,code_verifier:input.code_verifier})});
+      if (typeof upstream.error === "string") {
+        const descriptions = {
+          incorrect_client_credentials:"GitHub OAuth app credentials are incorrect. Contact the service administrator.",
+          redirect_uri_mismatch:"The GitHub OAuth app callback URL does not match this service. Contact the service administrator.",
+          bad_verification_code:"The GitHub authorization code is invalid or expired. Sign in again.",
+          unverified_user_email:"Verify your primary email address on GitHub and sign in again.",
+        };
+        throw Object.assign(Error("invalid_grant"),{status:400,description:Object.hasOwn(descriptions,upstream.error)
+          ? descriptions[upstream.error] : "GitHub rejected the authorization request. Sign in again."});
+      }
       requireValue(!upstream.error && typeof upstream.access_token === "string" && /^[^\s]{16,1024}$/.test(upstream.access_token) &&
         upstream.token_type?.toLowerCase() === "bearer","invalid_grant");
       const user = await githubUser(config,upstream.access_token);
@@ -288,5 +298,6 @@ export default async function oauth(req,res) {
         userId:user.id,githubToken:upstream.access_token},lifetime),token_type:"Bearer",expires_in:lifetime,scope});
     }
     return send(404);
-  } catch (error) {return send(error.status ?? 400,{error:error.status ? error.message : "invalid_request"});}
+  } catch (error) {return send(error.status ?? 400,{error:error.status ? error.message : "invalid_request",
+    ...(error.description ? {error_description:error.description} : {})});}
 }

@@ -30,7 +30,7 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
     Object.assign(process.env,originalEnv);
   });
   const upstreamCalls = [], contextCalls = [], usedCodes = new Set();
-  let revoked = false, unavailable = false;
+  let revoked = false, unavailable = false, upstreamError;
   globalThis.fetch = async (url,options) => {
     if (String(url) === "https://github.com/login/oauth/access_token") {
       const input = Object.fromEntries(options.body);
@@ -39,6 +39,7 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
       assert.equal(input.client_secret,"synthetic-secret");
       assert.equal(input.code_verifier,verifier);
       assert.equal(input.redirect_uri,issuer+"/oauth/callback");
+      if (upstreamError) return Response.json({error:upstreamError,error_description:"synthetic upstream credential: never echo"});
       if (usedCodes.has(input.code)) return Response.json({error:"bad_verification_code"});
       usedCodes.add(input.code);
       return Response.json({access_token:githubToken,token_type:"bearer",scope:""});
@@ -219,6 +220,19 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
   process.env.GOVERNANCE_PUBLIC_URL = "https://another-service.example";
   assert.equal((await rpc(access.access_token)).status,401,"Issuer changes invalidate encrypted credentials");
   process.env.GOVERNANCE_PUBLIC_URL = issuer;
+  for (const [reason,message] of [["incorrect_client_credentials",/credentials/i],["redirect_uri_mismatch",/callback/i],
+    ["bad_verification_code",/expired/i],["unverified_user_email",/email/i],["unknown_upstream_error",/rejected/i]]) {
+    upstreamError = reason;
+    const failedCallback = await finish(state,callbackCookies,"rejected-"+reason);
+    const failedCode = new URL(failedCallback.headers.get("location")).searchParams.get("code");
+    const failedExchange = await form("/oauth/token",{...tokenInput,code:failedCode});
+    assert.equal(failedExchange.status,400);
+    const failure = await failedExchange.json();
+    assert.equal(failure.error,"invalid_grant");
+    assert.match(failure.error_description,message);
+    assert.ok(!JSON.stringify(failure).includes("synthetic upstream credential"));
+  }
+  upstreamError = undefined;
   process.env.GOVERNANCE_OAUTH_SECRET = "invalid";
   assert.equal((await request("/oauth/register",{method:"POST"})).status,503);
   assert.equal((await request("/api/mcp")).status,503);
