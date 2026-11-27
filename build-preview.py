@@ -8,7 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SHARED = (
-    "http.mjs", "workflow.mjs", "coordinator.mjs", "skills.mjs", "actions-auth.mjs", "policy.json",
+    "http.mjs", "workflow.mjs", "legacy.mjs", "deployment.mjs",
+    "coordinator.mjs", "skills.mjs", "actions-auth.mjs", "policy.json",
     "skill-library.json", "docs/skill-client.md",
 )
 

@@ -435,3 +435,18 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.match(file.content,/Read project docs/);
   assert.equal((await call("governance_read_context",{target:request.target,section:"ci"})).statuses[0].name,"External CI");
 });
+test("generic HTTP, coordinator and authentication load without legacy modules",()=> {
+  const child=spawnSync(process.execPath,["--input-type=module","-e",`
+    import {registerHooks} from "node:module";
+    registerHooks({load(url,context,next){
+      if(["/workflow.mjs","/legacy.mjs"].some(path=>url.endsWith(path)) || url.includes("/fflate/"))
+        throw Error("Unexpected legacy dependency: "+url);
+      return next(url,context);
+    }});
+    const {getSkill}=await import("./coordinator.mjs");
+    await import("./http.mjs");
+    await import("./actions-auth.mjs");
+    if(getSkill({name:"pstack/how"}).name!=="how") throw Error("Generic skill read failed");
+  `],{encoding:"utf8"});
+  assert.equal(child.status,0,child.stderr);
+});

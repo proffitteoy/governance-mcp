@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { zipSync } from "fflate";
-import { verifyPilot as govern, githubClient, policy } from "./coordinator.mjs";
+import { verifyPilot as govern, policy } from "./legacy.mjs";
+import { githubClient } from "./coordinator.mjs";
 
 const runnerSha = "a".repeat(40);
 const target = {repository:policy.repository,pullRequest:231,revision:policy.revision,baseRevision:policy.baseRevision,
@@ -110,19 +111,10 @@ test("caller claims, unrelated runners, tampered receipts and oversized ZIP entr
   }
 });
 
-test("dispatch uses the reviewed ref and refuses a moved ref", async () => {
-  const state = fixture();
-  const request = {...input,action:"start"};
-  assert.equal((await call(state,request)).status,"queued");
-  assert.deepEqual(state.calls.at(-1)[1],{ref:"main"});
-  state.refMoved = true;
-  const count = state.calls.filter(([p])=>p.endsWith("/dispatches")).length;
-  await assert.rejects(call(state,request),/Runner ref moved/);
-  assert.equal(state.calls.filter(([p])=>p.endsWith("/dispatches")).length,count);
-  state.refMoved = false;
-  state.actor = "ai-account";
-  await assert.rejects(call(state,request),/primary GitHub account/);
-  assert.equal(state.calls.filter(([p])=>p.endsWith("/dispatches")).length,count);
+test("legacy lookup cannot dispatch execution", async () => {
+  const state=fixture();
+  await assert.rejects(call(state,{...input,action:"start"}),/caller evidence is not accepted/);
+  assert.equal(state.calls.length,0);
 });
 
 test("artifact redirects never receive GitHub credentials; other redirects are refused", async () => {
@@ -138,13 +130,9 @@ test("artifact redirects never receive GitHub credentials; other redirects are r
     "repos/owner/repo/actions/artifacts/1/zip"),/Unexpected artifact host/);
 });
 
-test("a successful GitHub workflow dispatch accepts the empty HTTP 204 response", async () => {
-  let sent;
-  const client = githubClient("synthetic",async (url,options) => {
-    sent = options;
-    return new Response(null,{status:204});
-  });
-  assert.equal(await client("repos/owner/repo/actions/workflows/governance-pilot.yml/dispatches",{ref:"main"}),null);
-  assert.equal(sent.method,"POST");
-  assert.equal(sent.body,JSON.stringify({ref:"main"}));
+test("the service GitHub client refuses writes before contacting GitHub", async () => {
+  let contacted=false;
+  const client=githubClient("synthetic",async()=>{contacted=true;return new Response(null,{status:204});});
+  await assert.rejects(client("repos/owner/repo/actions/workflows/example.yml/dispatches",{ref:"main"}),/read-only/);
+  assert.equal(contacted,false);
 });
