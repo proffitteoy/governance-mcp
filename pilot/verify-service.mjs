@@ -109,10 +109,10 @@ try {
       const page=await call("governance_list_skills",{offset,limit:30});
       catalog.push(...page.skills);library=page.library;offset=page.nextOffset;
     } while(offset!==null);
-    assert.equal(catalog.length,97);
-    assert.equal(new Set(catalog.map(s=>s.id)).size,97);
-    assert.equal(library.skills,94);assert.equal(library.automations,3);
-    assert.equal(library.plugins.length,13);
+    assert.equal(catalog.length,65);
+    assert.equal(new Set(catalog.map(s=>s.id)).size,65);
+    assert.equal(library.skills,65);assert.equal(library.automations,0);
+    assert.equal(library.plugins.length,4);
     const router=await call("governance_get_skill",{name:"pstack/poteto-mode"});
     const playbook=await call("governance_read_resource",{path:"playbooks/bug-fix.md",relativeTo:router.path});
     assert.match(playbook.content,/Reproduce it yourself/);
@@ -127,8 +127,8 @@ try {
     assert.match(original.content,/4\. \*\*Live pass/);
     assert.equal(original.source.revision,"b1fbf4b60ac6813b4583ccc356850dafcf492665");
     const html=await call("governance_get_skill",{name:"cursor-team-kit/pr-review-canvas"});
-    const canvas=await call("governance_get_skill",{name:"pr-review-canvas/pr-review-canvas"});
-    assert.match(html.content,/template\.html/);assert.ok(canvas.requirements.includes("cursor_canvas"));
+    assert.match(html.content,/template\.html/);
+    assert.ok(!catalog.some(skill=>skill.id==="pr-review-canvas/pr-review-canvas"));
     const targets=[process.argv[3] ?? "https://github.com/gduf-community/ai-data-competitions-ui/pull/231",serviceIdentity.repository];
     for(const target of targets) {
       const request={target,action:"start"};

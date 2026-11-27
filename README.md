@@ -8,14 +8,14 @@
 
 ## 完整技能与来源
 
-提供 13 个插件的 **94 个技能（含原则）和 3 份单独标识的自动化说明**，连同 747 份原始文件，包括 22 份 pstack playbook、reference、agent、脚本、模板、图片和许可证。
+提供 4 个插件的 **65 项技能（含原则），不提供自动化说明**，连同 567 份选取的原始文件，包括 22 份 pstack playbook、reference、agent、脚本、模板、图片和许可证。
 
-- pstack 固定于 cursor/plugins 的 `b1fbf4b60ac6813b4583ccc356850dafcf492665`，版本 0.15.48，包含全部 59 个主技能。
-- 其余 12 个插件固定于作者 poteto/plugins 的 `74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12`。保留 team-kit、thermos、orchestrate、continual-learning 等方法及其运行依赖说明。
+- pstack 固定于 cursor/plugins 的 `b1fbf4b60ac6813b4583ccc356850dafcf492665`，版本 0.15.48，选取 47 项主技能与原则。
+- 其余 3 个插件固定于作者 poteto/plugins 的 `74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12`。保留 team-kit、thermos、cli-for-agent 的治理方法及运行依赖说明。
 - [skill-library.json](skill-library.json) 记录每个来源与每个文件的 Git blob、SHA-256、大小和模式。构建和读取会校验内容；原文没有被缩写或追加服务说明。
 - [客户端适配约定](docs/skill-client.md) 单独返回，解释原文里的工具、模型、目录及运行环境如何映射到当前客户端。需要 Cursor SDK、Canvas、hook 或自动化运行时的内容有明确要求；提供文件不代表这些运行时已启动。
 
-使用 `pstack/interrogate` 这样的完整 id。两个同名 `pr-review-canvas` 分别为 HTML 实现和 Cursor Canvas 实现，不能混用。目录按需搜索、分页，不把全部正文一次塞进上下文。
+使用 `pstack/interrogate` 这样的完整 id。`cursor-team-kit/pr-review-canvas` 提供普通 HTML 实现，Cursor Canvas 专版已移除。目录按需搜索、分页，不把全部正文一次塞进上下文。
 
 ## 接入与工具
 
