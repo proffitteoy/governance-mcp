@@ -6,6 +6,8 @@
 
 通用入口是 coordinator.mjs 和 skills.mjs；协议由 http.mjs 处理。legacy.mjs 按需提供旧两个业务工具和固定 #231 回执查询。deployment.mjs 的服务身份与 policy.json 的历史目标分离；鉴权不再依赖旧业务模块。服务 GitHub 客户端只发 GET，拒绝写请求。旧沙箱仍由手动历史 Actions 执行。
 
+普通用户通过 GitHub OAuth 登录，客户端自动管理最长一小时的服务令牌；部署方只需配置一次 OAuth App。登录默认仅申请公开身份及公开仓库权限。每次请求复核 GitHub 授权及当前用户列表；服务令牌绑定具体 MCP/REST resource。OAuth 请求只能使用该用户的 GitHub 授权或显式提供的读取凭据，不能借用部署方 GitHub token。服务密钥仅为受信任维护自动化兼容，Actions OIDC 仍只读；配置及路由见 [README](../README.md#构建和验证)。OAuth 使用加密状态和 Cookie，不持有目标任务或登录会话数据库，授权码的一次性兑换由 GitHub 保证。
+
 ## 方法及资源的版本
 
 当前选取4个来源的65项技能（含24原则），567份上游文件保持原始字节和许可证。skill-library.json 管文件来源身份，skill-contracts.json 管当前服务的输入、步骤、能力、配套资料、产物和任务计划；后者及独立适配说明都参与 libraryVersion。

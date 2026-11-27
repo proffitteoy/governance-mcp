@@ -6,11 +6,11 @@
 
 ## 架构
 
-- `api/mcp.mjs` 与 `api/workflow.mjs` 共用 `http.mjs`，提供 MCP/REST、鉴权与工具分发。
+- `api/mcp.mjs` 与 `api/workflow.mjs` 共用 `http.mjs`，提供 MCP/REST、鉴权与工具分发；`api/oauth.mjs` 与 `oauth.mjs` 提供 GitHub 登录及 MCP OAuth 发现、注册和授权码交换。
 - `coordinator.mjs` 处理 GitHub 上下文、项目验证发现、任务计划和 checkpoint。
 - `skills.mjs` 分发固定资源；`skill-contracts.json` 统一保存逐技能调用要求、任务最低顺序、playbook 能力和产物。
 - `deployment.mjs` 保存部署身份；`actions-auth.mjs` 只依赖它。旧业务目标位于 `policy.json`，由按需加载的 `legacy.mjs` 和 `workflow.mjs` 兼容，不参与通用模块初始化。
-- `build-preview.py` 校验并生成两个 Node 24 Function。服务无目标任务数据库，checkpoint 由调用方保存。
+- `build-preview.py` 校验并生成三个 Node 24 Function 及 OAuth 路由。服务无目标任务数据库，checkpoint 由调用方保存。
 
 ## 精选技能与原始来源
 
@@ -26,7 +26,9 @@
 
 ## 接入
 
-MCP：`https://governance-mcp.vercel.app/api/mcp`。协议 `2025-06-18`，Streamable HTTP JSON。工具和资源请求携带 `Authorization: Bearer <service-key>`，先 initialize，再 tools/list。
+MCP：`https://governance-mcp.vercel.app/api/mcp`。协议 `2025-06-18`，Streamable HTTP JSON。启用下述 GitHub OAuth 配置后，在支持 MCP OAuth 的客户端中添加地址，确认客户端及回调地址，再登录 GitHub；用户无需申请或填写服务密钥。客户端自动发现授权服务、注册自身并通过 PKCE 取得短期服务令牌，每次请求携带 `Authorization: Bearer <access-token>`，先 initialize，再 tools/list。尚未配置 OAuth 的部署只支持已有自动化凭据。
+
+服务令牌最长有效一小时，过期后重新发起登录，不提供 refresh token。GitHub 原始令牌不会交给客户端，也不能直接用作本服务的 Bearer。每次调用复核 GitHub 授权及用户范围，撤销 GitHub 授权即可停止后续访问。现有自动化可继续使用可选服务密钥；生产验收 Actions 继续使用短期 OIDC。
 
 | 工具 | 用途 |
 |---|---|
@@ -36,7 +38,7 @@ MCP：`https://governance-mcp.vercel.app/api/mcp`。协议 `2025-06-18`，Stream
 | governance_read_resource | 读取原版配套资料，支持相对引用、目录和文本分页、图片 |
 | governance_read_context | 读取规范、源码、PR patch、讨论、历史及各类 CI 元数据 |
 
-公共仓库可匿名读取。私仓使用部署方 `GOVERNANCE_GITHUB_TOKEN`，或请求头 `X-Governance-Github-Token` 提供的已有读取凭据。服务密钥不扩大 GitHub 权限。生产验收的 Actions OIDC 身份只读，不能 record 或触发执行。
+GitHub 登录默认允许所有 GitHub 用户，可配置允许列表。登录仅申请公开身份及公开仓库权限，不申请 `repo`、邮箱或 GitHub 写权限；服务只发 GET。OAuth 用户读取上下文时使用自己的 GitHub 授权，**不会回退到部署方 `GOVERNANCE_GITHUB_TOKEN`**。读取私仓可显式通过 `X-Governance-Github-Token` 提供调用方已有的读取凭据。部署方凭据只供服务密钥和受限 Actions 身份使用；因此服务密钥属于受信任的维护凭据，不应再分发给普通用户。生产验收的 Actions OIDC 身份只读，不能 record 或触发执行。
 
 标准 resources/list 支持 cursor 分页，resources/read 返回完整文本或 blob；URI 模板为 `governance://library/{+path}`。保留技能的旧唯一名称 URI 继续可读。
 
@@ -70,7 +72,26 @@ record 必须携带原 checkpoint 和 report。报告中的 `steps` 逐项记录
 
 ## 构建和验证
 
-配置 `GOVERNANCE_KEY_SHA256`；可选 `GOVERNANCE_ALLOWED_ORIGIN` 和 GitHub 读取凭据。不记录或提交明文密钥。
+部署方在 [GitHub OAuth Apps](https://github.com/settings/developers) 创建一个专用于登录的 OAuth App，Homepage URL 为服务公开地址，Authorization callback URL 为 `https://governance-mcp.vercel.app/oauth/callback`。然后配置：
+
+| 环境变量 | 用途 |
+|---|---|
+| `GOVERNANCE_GITHUB_CLIENT_ID` | 上述 OAuth App 的 Client ID |
+| `GOVERNANCE_GITHUB_CLIENT_SECRET` | 上述 OAuth App 的 Client Secret，仅保存于部署环境 |
+| `GOVERNANCE_OAUTH_SECRET` | 独立的 32 字节随机值，编码为 64 位小写十六进制；加密客户端注册、授权状态及服务令牌 |
+| `GOVERNANCE_PUBLIC_URL` | HTTPS 公开源地址，默认 `https://governance-mcp.vercel.app`，不含路径；反向代理及不同域名必须显式配置 |
+| `GOVERNANCE_GITHUB_ALLOWED_USERS` | 可选，逗号分隔的指定 GitHub 用户名，忽略大小写；不配置时允许所有 GitHub 用户，空值或通配符拒绝启用；移出列表后已有令牌也失效 |
+| `GOVERNANCE_KEY_SHA256` | 可选，仅为已有受信任自动化保留的服务密钥 SHA-256；不配置即可停用服务密钥 |
+| `GOVERNANCE_ALLOWED_ORIGIN` | 可选，仅允许此浏览器 Origin 调用 MCP/REST；同时提供 CORS 预检和授权发现响应头 |
+| `GOVERNANCE_GITHUB_TOKEN` | 可选，仅供服务密钥/Actions 请求使用的 GitHub 读取凭据 |
+
+生成加密密钥：`node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`，直接保存在部署方的密钥管理中。三个 OAuth 必需变量要一起配置；不完整配置返回 503，不能降级为无鉴权。轮换加密密钥会使现有注册、登录状态和服务令牌失效，客户端需重新连接。预览环境使用独立的公开地址、OAuth App 和密钥，避免与生产混用。不记录或提交任何明文凭据。
+
+OAuth 提供 `/.well-known/oauth-protected-resource/api/mcp`、`/.well-known/oauth-protected-resource/api/workflow` 和 `/.well-known/oauth-authorization-server`；401 包含 `WWW-Authenticate`。授权端点为 `/oauth/authorize`，注册、回调和交换端点分别为 `/oauth/register`、`/oauth/callback`、`/oauth/token`。服务令牌绑定 MCP 或 REST 的具体 resource，不能互换；REST 客户端须使用 `/api/workflow` resource 单独授权。
+
+向所有用户开放前，建议在 [Vercel WAF](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) 设置一条按 IP 的固定窗口限流，例如每 60 秒 120 次、超过返回 429，覆盖 `/api/mcp`、`/api/workflow`、`/api/oauth` 和 `/oauth/`，再按共享出口和实际调用量调整。限流在函数外执行，避免异常流量进入应用；单实例内存计数不能替代跨实例限流。本仓库不自动修改平台防火墙，发布时需核验生效。服务无模型推理或目标代码执行；OAuth 每次请求多一次 GitHub 身份查询，仍占用网络等待期间的内存和用户 GitHub API 额度。公开访问不保证总用量在免费额度内，应观察项目及同团队其他项目的 CPU、内存、调用数和流量。
+
+浏览器每次先确认发起连接的客户端和精确回调地址，再跳转 GitHub。状态使用加密值及安全 Cookie 校验，注册仅支持公开客户端、授权码和 S256 PKCE。回调时尚不兑换 GitHub 授权码；兑换只在客户端提交正确 verifier 时进行，依赖 GitHub 授权码的一次性消费，在多实例间防止重放，无需新增会话数据库。此实现不提供注册管理或单独撤销某客户端的接口；如需停止授权，可撤销 GitHub OAuth App 授权，或由部署方调整用户列表、轮换加密密钥。协议依据见 [MCP 授权规范](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)及 [GitHub OAuth/PKCE](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)。
 
 ```sh
 npm ci --ignore-scripts
@@ -80,6 +101,6 @@ PREVIEW_OUTPUT=/tmp/fresh-governance-output npm test
 PREVIEW_OUTPUT=/tmp/fresh-governance-output node pilot/verify-service.mjs --service
 ```
 
-Windows 可通过 PYTHON 指向已有解释器。测试覆盖原文身份、调用合约及引用、任务最低顺序、能力组合、报告产物、版本漂移、PR 跨页一致性、旧接口及带鉴权的 REST/MCP。验收客户端还可读取真实 GitHub 目标；本地打包验收不代替生产验收，也不等于已运行全部技能的模型评估。
+Windows 可通过 PYTHON 指向已有解释器。测试覆盖 GitHub OAuth 发现、客户端同意、PKCE、授权码重放、令牌有效期和 audience、撤销与用户范围、部署凭据隔离，以及原文身份、调用合约及引用、任务最低顺序、能力组合、报告产物、版本漂移、PR 跨页一致性、旧接口及带鉴权的 REST/MCP。OAuth 测试模拟 GitHub 响应；启用生产前还需用真实 OAuth App 和实际 MCP 客户端完成浏览器授权验收。验收客户端还可读取真实 GitHub 目标；本地打包验收不代替生产验收，也不等于已运行全部技能的模型评估。
 
 旧 registration_workflow、application_draft_clear_workflow 及 #231 回执查询继续兼容；历史执行器只由手动 Actions 运行，服务的 GitHub 客户端拒绝写请求。更多边界见[治理流程](docs/governance-workflow.md)。[来源研究](docs/poteto-research.md) 保留为历史记录，以当前调用合约与代码为准。

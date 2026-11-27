@@ -3,6 +3,7 @@ import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, li
 import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, skillInputSchema, contextInputSchema } from "./coordinator.mjs";
 import { deployment } from "./deployment.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
+import { authenticateGithub, oauthChallenge } from "./oauth.mjs";
 
 const protocol = "2025-06-18";
 const governanceTool = {
@@ -23,12 +24,13 @@ const tools = new Map([[governanceTool.name,[governanceTool,govern]],
   [catalogTool.name,[catalogTool,listSkills]],[skillTool.name,[skillTool,getSkill]],
   [resourceTool.name,[resourceTool,readResource]],[contextTool.name,[contextTool,readContext]]]);
 const legacyNames = ["registration_workflow","application_draft_clear_workflow"];
-async function authenticated(header) {
+async function authenticated(header, path) {
   const expected = process.env.GOVERNANCE_KEY_SHA256;
   if (typeof header !== "string" || !/^Bearer [^\s]{16,16384}$/.test(header)) return null;
   if (/^[a-f0-9]{64}$/.test(expected ?? "") && header.length <= 519 &&
-      timingSafeEqual(Buffer.from(expected,"hex"),createHash("sha256").update(header.slice(7)).digest())) return "key";
-  return await authenticateActions(header.slice(7)) ? "actions" : null;
+      timingSafeEqual(Buffer.from(expected,"hex"),createHash("sha256").update(header.slice(7)).digest())) return {kind:"key"};
+  if (header.slice(7).startsWith("gov1.")) return authenticateGithub(header.slice(7),path);
+  return await authenticateActions(header.slice(7)) ? {kind:"actions"} : null;
 }
 async function rpc(body, options) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -79,8 +81,22 @@ export function endpoint(mcp) {
       return send(200,{status:"ready",deployment});
     }
     if (req.headers.origin && req.headers.origin !== process.env.GOVERNANCE_ALLOWED_ORIGIN) return send(403);
-    const identity = await authenticated(req.headers.authorization);
-    if (!identity) return send(401);
+    if (req.headers.origin) {
+      res.setHeader("Access-Control-Allow-Origin",req.headers.origin);
+      res.setHeader("Vary","Origin");
+      res.setHeader("Access-Control-Expose-Headers","WWW-Authenticate");
+      if (req.method === "OPTIONS") {
+        res.setHeader("Access-Control-Allow-Methods","POST, OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers","Authorization, Content-Type, MCP-Protocol-Version, X-Governance-Github-Token");
+        return send(204);
+      }
+    }
+    const path = mcp ? "/api/mcp" : "/api/workflow";
+    let identity;
+    try {
+      identity = await authenticated(req.headers.authorization,path);
+      if (!identity) {res.setHeader("WWW-Authenticate",oauthChallenge(path));return send(401);}
+    } catch {return send(503,{error:"Authentication unavailable"});}
     if (req.method !== "POST") { res.setHeader("Allow","POST"); return send(405); }
     if (mcp && req.headers["mcp-protocol-version"] && req.headers["mcp-protocol-version"] !== protocol) return send(400);
     if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] ?? "")) return send(415);
@@ -98,7 +114,7 @@ export function endpoint(mcp) {
       }
       if (Buffer.byteLength(typeof body === "string" ? body : JSON.stringify(body)) > 32768) return send(413);
       if (typeof body === "string") body = JSON.parse(body);
-      if (identity === "actions") {
+      if (identity.kind === "actions") {
         const request = mcp ? body?.params?.arguments : body;
         const metadata = mcp && ["initialize","ping","tools/list","resources/list","resources/read","resources/templates/list","notifications/initialized"].includes(body?.method);
         const read = mcp && body?.method === "tools/call" && [catalogTool.name,skillTool.name,resourceTool.name,contextTool.name].includes(body.params?.name) ||
@@ -106,7 +122,8 @@ export function endpoint(mcp) {
           (body?.method === "tools/call" && body.params?.name === governanceTool.name));
         if (!metadata && !read) return send(403,{error:"Actions identity is read-only"});
       }
-      const token = req.headers["x-governance-github-token"] ?? process.env.GOVERNANCE_GITHUB_TOKEN;
+      const token = req.headers["x-governance-github-token"] ??
+        (identity.kind === "github" ? identity.githubToken : process.env.GOVERNANCE_GITHUB_TOKEN);
       if (token !== undefined && (typeof token !== "string" || !/^[^\s]{16,1024}$/.test(token))) return send(400);
       const options = {github:githubClient(token)};
       if (!mcp) return send(200,body && (Object.hasOwn(body,"action") || typeof body.target === "string" || body.repository !== undefined) ? await govern(body,options) :
