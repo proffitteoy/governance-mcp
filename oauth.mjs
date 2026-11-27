@@ -223,7 +223,8 @@ export default async function oauth(req,res) {
       res.setHeader("Content-Security-Policy",`default-src 'none'; form-action 'self' https://github.com ${new URL(input.redirect_uri).origin}; frame-ancestors 'none'; base-uri 'none'`);
       res.setHeader("X-Frame-Options","DENY");
       res.setHeader("Cache-Control","no-store");
-      res.setHeader("Referrer-Policy","no-referrer");
+      // no-referrer turns Origin into null on browser form POSTs.
+      res.setHeader("Referrer-Policy","same-origin");
       res.setHeader("Content-Type","text/html; charset=utf-8");
       res.statusCode = 200;
       return res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>连接 GitHub · Governance MCP</title>
