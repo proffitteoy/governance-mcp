@@ -28,6 +28,8 @@ conditional列出历史动机、跨函数设计、UI/TUI、TLA+等触发条件�
 
 ## 发现已有验证
 
+项目也可提供 [governance.json 验收索引](project-verification.md)。verify/maintain 发现明确索引时维护既有验证；形式验证仍需对应形式化材料，不把属性测试当作证明。所有任务均可返回 plan.verification，按功能形成必跑项并绑定跨仓组合；record 的 verificationValidation 独立于方法报告检查执行/断言缺项和产品失败。
+
 verify/maintain在目标固定提交上搜索.cursor/skills、.claude/skills、.agents/skills、.codex/skills和skills目录。行为验证识别Launch/Drive及同目录feature map；形式验证识别性质、工具和命令。没有候选才创建，有候选则维护；识别不是运行证明。
 
 verificationPath可指定其它位置的SKILL.md。树截断、候选过多、读取失败或已有技能无法分类时返回context_required，转入调查，不能说项目没有验证。既有项目技能、每个feature文件和实际检查都需要由调用方读取及运行；executionVerified始终为false直到有真实执行证据，服务返回值本身不提升此项。

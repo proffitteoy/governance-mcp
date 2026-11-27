@@ -60,6 +60,8 @@ GitHub 登录默认允许所有 GitHub 用户，可配置允许列表。登录�
 
 ## 版本与报告
 
+项目可提供根目录 `governance.json`，将功能、性质与已有检查关联。workflow 返回明确必跑计划，checkpoint 绑定全部 companion SHA、索引摘要及输入版本，record 分别检查方法产物和逐性质执行证据。缺项、跳过、环境失败及旧组合不能成为已完成覆盖；证据仍为 caller_reported。协议、执行器和四项目接入见[项目验收](docs/project-verification.md)。
+
 checkpoint 绑定目标提交、任务、计划内全部技能原文摘要、整个资源包和调用合约版本。capabilities 是当前能力自报，缺项返回 capability_required；省略声明续接时保留历史缺项，历史可用声明仍为 unreported。
 
 读取上下文时传入 checkpoint 的 `expectedRevision`；PR 还传 `expectedBaseRevision`。PR patch 读取后复查 head/base，变化返回 409；第二页起必须携带两项预期版本，直接使用返回的 next。该检查检测可观察的版本漂移；需要原子固定 diff 时由调用方检出固定提交后运行 git diff。
