@@ -11,7 +11,7 @@ import { govern,readContext,getSkill,normalizeTarget } from "./coordinator.mjs";
 import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog } from "./skills.mjs";
 
 function fixture(repository="another/project",pullRequest=37) {
-  const state={repository,pullRequest,revision:"1".repeat(40),calls:[],projectSkills:{},truncated:false};
+  const state={repository,pullRequest,revision:"1".repeat(40),baseRevision:"2".repeat(40),calls:[],projectSkills:{},truncated:false};
   state.get=async(path,body)=> {
     assert.equal(body,undefined,"normal governance must not mutate GitHub");
     state.calls.push(path);
@@ -25,7 +25,7 @@ function fixture(repository="another/project",pullRequest=37) {
     if(path.startsWith(`${prefix}/commits/`)) return {sha:state.revision};
     if(path===`${prefix}/pulls/${pullRequest}`) return {number:pullRequest,title:"A user-selected change",body:"Review the actual behavior.",
       state:"open",head:{sha:state.revision,ref:"feature",repo:{full_name:repository}},
-      base:{sha:"2".repeat(40),ref:"main",repo:{full_name:repository,default_branch:"main"}},changed_files:1};
+      base:{sha:state.baseRevision,ref:"main",repo:{full_name:repository,default_branch:"main"}},changed_files:1};
     if(path===`${prefix}/contents?ref=${state.revision}`) return [{name:"AGENTS.md",path:"AGENTS.md",type:"file",sha:"3".repeat(40)},
       {name:"README.md",path:"README.md",type:"file",sha:"4".repeat(40)},{name:"docs",path:"docs",type:"dir",sha:"5".repeat(40)}];
     if(path.includes("/contents/")) {
@@ -84,8 +84,9 @@ test("the calling AI can read actual instructions, patches, conversation and CI"
   const input={target:`https://github.com/${state.repository}/pull/37`};
   const options={github:state.get};
   assert.match((await readContext({...input,path:"AGENTS.md"},options)).content,/Read project docs/);
-  assert.match((await readContext({...input,section:"files",page:2,limit:1},options)).files[0].patch,/value = 7/);
-  assert.ok(state.calls.at(-1).endsWith("per_page=1&page=2"));
+  const firstPage=await readContext({...input,section:"files",limit:1},options);
+  assert.match((await readContext(firstPage.next.arguments,options)).files[0].patch,/value = 7/);
+  assert.ok(state.calls.some(path=>path.endsWith("per_page=1&page=2")));
   assert.equal((await readContext({...input,path:"src/value.ts",side:"base"},options)).revision,"2".repeat(40));
   assert.match((await readContext({...input,section:"discussion"},options)).comments[0].body,/observable contract/);
   const ci=await readContext({...input,section:"ci"},options);
@@ -449,4 +450,25 @@ test("generic HTTP, coordinator and authentication load without legacy modules",
     if(getSkill({name:"pstack/how"}).name!=="how") throw Error("Generic skill read failed");
   `],{encoding:"utf8"});
   assert.equal(child.status,0,child.stderr);
+});
+
+test("PR patch reads reject head/base changes during collection and across pages",async()=> {
+  for(const field of ["revision","baseRevision"]) {
+    const state=fixture(),request={repository:state.repository,pullRequest:state.pullRequest,section:"files",limit:1};
+    const moving=async path=>{
+      const result=await state.get(path);
+      if(path.includes("/files?")) state[field]="9".repeat(40);
+      return result;
+    };
+    await assert.rejects(readContext(request,{github:moving}),error=>error.status===409 && /changed/.test(error.message));
+    state[field]=field==="revision" ? "1".repeat(40) : "2".repeat(40);
+    const page=await readContext(request,{github:state.get});
+    assert.equal(page.next.arguments.expectedRevision,state.revision);
+    assert.equal(page.next.arguments.expectedBaseRevision,state.baseRevision);
+    state[field]="8".repeat(40);state.calls=[];
+    await assert.rejects(readContext(page.next.arguments,{github:state.get}),error=>error.status===409);
+    assert.ok(!state.calls.some(path=>path.includes("/files?")),"stale pagination must fail before collecting patches");
+  }
+  const state=fixture();
+  await assert.rejects(readContext({repository:state.repository,pullRequest:state.pullRequest,section:"files",page:2},{github:state.get}),/expectedRevision/);
 });

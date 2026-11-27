@@ -98,6 +98,8 @@ export const contextInputSchema = {type:"object",additionalProperties:false,
     side:{enum:["head","base"],default:"head"},page:{type:"integer",minimum:1,maximum:1000},
     historyPath:{type:"string",maxLength:500,description:"Optional file path filter for section=history."},
     limit:{type:"integer",minimum:1,maximum:30,default:20},
+    expectedRevision:{type:"string",pattern:"^[a-f0-9]{40}$",description:"Bind reads and pagination to the workflow checkpoint's head commit."},
+    expectedBaseRevision:{type:"string",pattern:"^[a-f0-9]{40}$",description:"Bind PR reads to the checkpoint's base commit as well."},
   }};
 
 function fields(input, allowed) {
@@ -185,7 +187,8 @@ async function instructionFiles(snapshot,get) {
   return files.filter(file=>/^(AGENTS?\.md|README(?:\.[\w-]+)?|docs)$/i.test(file.name)).map(file=>({
     path:file.path,type:file.type,sha:file.sha,
     readWith:{tool:"governance_read_context",arguments:{repository:snapshot.target.repository,
-      ...(snapshot.target.pullRequest ? {pullRequest:snapshot.target.pullRequest} : {ref:snapshot.target.revision}),path:file.path}},
+      ...(snapshot.target.pullRequest ? {pullRequest:snapshot.target.pullRequest,expectedBaseRevision:snapshot.target.baseRevision} : {ref:snapshot.target.revision}),
+      expectedRevision:snapshot.target.revision,path:file.path}},
   }));
 }
 
@@ -197,9 +200,17 @@ export function getSkill(input) {
 }
 
 export async function readContext(input,{github=githubClient()}={}) {
-  fields(input,[...Object.keys(targetProperties),"section","path","side","page","limit","historyPath"]);
+  fields(input,[...Object.keys(targetProperties),"section","path","side","page","limit","historyPath","expectedRevision","expectedBaseRevision"]);
+  requireValue(input.expectedRevision===undefined || sha(input.expectedRevision),"expectedRevision must be a commit SHA.");
+  requireValue(input.expectedBaseRevision===undefined || sha(input.expectedBaseRevision) && input.expectedRevision!==undefined,
+    "expectedBaseRevision requires expectedRevision and a commit SHA.");
   const selection=normalizeTarget(input),snap=await targetSnapshot(selection,github);
+  requireValue((input.expectedRevision===undefined || input.expectedRevision===snap.target.revision) &&
+    (input.expectedBaseRevision===undefined || input.expectedBaseRevision===snap.target.baseRevision),
+    "Target changed from the expected commits; refresh the workflow and review the new context.",409);
   const {page,limit}=pageRequest(input);
+  const nextRead = () => ({tool:"governance_read_context",arguments:{...input,page:page+1,limit,
+    expectedRevision:snap.target.revision,...(snap.target.baseRevision ? {expectedBaseRevision:snap.target.baseRevision} : {})}});
   requireValue(input.side === undefined || ["head","base"].includes(input.side),"Choose head or base.");
   if (input.path !== undefined) {
     requireValue(typeof input.path === "string" && input.path.length<=500 && !input.path.startsWith("/") &&
@@ -234,11 +245,16 @@ export async function readContext(input,{github=githubClient()}={}) {
   }
   if (section === "files") {
     requireValue(snap.target.pullRequest,"Changed files are available for PR targets; use path for repository directories.");
+    requireValue(page===1 || input.expectedRevision!==undefined && input.expectedBaseRevision!==undefined,
+      "Continue PR file pagination using next, including expectedRevision and expectedBaseRevision.");
     const files=await github(`repos/${snap.target.repository}/pulls/${snap.target.pullRequest}/files?per_page=${limit}&page=${page}`);
     requireValue(Array.isArray(files),"PR file list is unavailable.",502);
+    const latest=await targetSnapshot(selection,github);
+    requireValue(same(snap.target,latest.target),"PR changed while reading patches; discard these pages and refresh the workflow.",409);
     return {target:snap.target,files:files.map(file=>({path:file.filename,previousPath:file.previous_filename,
       status:file.status,sha:file.sha,additions:file.additions,deletions:file.deletions,patch:file.patch?.slice(0,10000) ?? null,
-      patchTruncated:!file.patch || file.patch.length>10000})),page,limit,hasMore:files.length===limit};
+      patchTruncated:!file.patch || file.patch.length>10000})),page,limit,hasMore:files.length===limit,
+      ...(files.length===limit ? {next:nextRead()} : {}),consistency:"refs_checked_before_and_after"};
   }
   if (section === "discussion") {
     requireValue(snap.target.pullRequest,"Discussion is available for PR targets.");
