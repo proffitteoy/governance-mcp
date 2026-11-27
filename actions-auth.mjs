@@ -1,5 +1,5 @@
 import { createPublicKey, verify } from "node:crypto";
-import { deployment, policy } from "./coordinator.mjs";
+import { deployment, serviceIdentity } from "./deployment.mjs";
 
 const issuer = "https://token.actions.githubusercontent.com";
 let keys;
@@ -25,13 +25,13 @@ export async function authenticateActions(token, {getKeys = githubKeys, released
     if (parts.length !== 3 || parts.some(p => !/^[\w-]+$/.test(p))) return false;
     const header = JSON.parse(Buffer.from(parts[0],"base64url"));
     const claim = JSON.parse(Buffer.from(parts[1],"base64url"));
-    const path = `${policy.runner.repository}/.github/workflows/production-acceptance.yml@refs/heads/main`;
-    const [owner,repository] = policy.runner.repository.split("/");
-    const subjects = [`repo:${policy.runner.repository}:ref:refs/heads/main`,
-      `repo:${owner}@${policy.runner.ownerId}/${repository}@${policy.runner.repositoryId}:ref:refs/heads/main`];
+    const path = `${serviceIdentity.repository}/.github/workflows/production-acceptance.yml@refs/heads/main`;
+    const [owner,repository] = serviceIdentity.repository.split("/");
+    const subjects = [`repo:${serviceIdentity.repository}:ref:refs/heads/main`,
+      `repo:${owner}@${serviceIdentity.ownerId}/${repository}@${serviceIdentity.repositoryId}:ref:refs/heads/main`];
     if (header.alg !== "RS256" || typeof header.kid !== "string" || claim.iss !== issuer ||
-        claim.aud !== policy.runner.audience || claim.repository !== policy.runner.repository ||
-        claim.repository_id !== policy.runner.repositoryId || claim.repository_owner_id !== policy.runner.ownerId ||
+        claim.aud !== serviceIdentity.audience || claim.repository !== serviceIdentity.repository ||
+        claim.repository_id !== serviceIdentity.repositoryId || claim.repository_owner_id !== serviceIdentity.ownerId ||
         claim.ref !== "refs/heads/main" || !subjects.includes(claim.sub) ||
         claim.workflow_ref !== path || claim.workflow_sha !== released.revision ||
         !["workflow_run","workflow_dispatch"].includes(claim.event_name) ||

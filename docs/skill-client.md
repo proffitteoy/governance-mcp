@@ -1,33 +1,34 @@
 # MCP 客户端执行约定
 
-技能正文及配套文件来自返回的固定上游版本，保持原始字节。本文是 governance-mcp 的宿主适配说明，与原文分别提供。加载技能只提供方法，不代表已经分析、运行、证明、修复或授权任何外部写操作。
+技能正文及配套文件来自固定上游版本，保留原始字节。usage、任务计划及本文是本服务的独立适配合约，不能替代完整原文。用户指令、当前宿主约束和目标仓库规范始终决定授权范围。
 
-## 读取完整方法
+## 先读计划，再调用方法
 
-先用 `governance_list_skills` 按任务搜索，或读取 `governance_workflow` 选出的入口。使用带插件名的 `id`，例如 `pstack/interrogate`。同名技能必须按插件和依赖区分。
+提交明确task后，按plan.steps读取/启动每个readWith，完整读取readBefore；每个方法需要哪些输入、如何执行、必须形成哪些产物，以governance_get_skill返回的usage为准。routing.primarySkill是主方法。辅助TDD、测量、模型检查及表面控制嵌入主playbook的相应阶段，不先将辅助技能完整执行完才开始主流程。
 
-`governance_get_skill` 返回完整原文、原始内容 SHA-256、固定来源、所需能力和资源目录。原文中的相对路径使用 `governance_read_resource`，传原样的 `path` 和当前文件的 `relativeTo`；返回路径及 URI 可继续读取。目录支持分页，长文件支持 offset/limit；按 nextOffset 读完后再运行其步骤。不要从文件名猜步骤，也不要用摘要替代原文。
+原文中的相对路径用governance_read_resource，传原样path及正文文件relativeTo；文本和目录按nextOffset读完。把运行脚本下载到客户端时保持完整相对依赖目录、可执行模式，并核对摘要。服务只分发文件，程序由客户端实际环境运行。
 
-脚本、模板、agent 定义、playbook、图片和许可证均可读取。把配套程序下载到本地时按目录保持路径和可执行模式，并核对内容摘要。服务分发这些文件，不在 Vercel 请求中运行它们。安装、凭据、模型及进程由当前客户端和已授权的工作区提供。
+how要求实际源码调用链和一个只读子代理；没有子代理时标明降级，不能宣称完整执行上游方法。why要求提交/PR原始记录，不能从源码编造动机。interrogate只报告实际运行证明的问题，不应用修复。创建或维护验证技能必须按真实项目方法实跑；未运行的生成物只称draft。
 
-## 工具和运行环境映射
+## 精简范围与宿主映射
 
-| 原文概念 | 当前客户端应如何执行 |
-|---|---|
-| Task / Agent / poteto-agent / generalPurpose | 使用宿主实际提供且当前指令允许的代理工具；先读取对应 agent/worker 定义。模型名和参数只能使用宿主公布的值。没有子代理或多个模型时明确缺项，不能冒称已做独立或多厂商审查。 |
-| 读文件、Grep、Glob、GitHub CLI | 优先目标仓库现有工具；服务可读取固定版本源码、PR 讨论、提交历史及全部类型的 CI 元数据。 |
-| shell、Git、browser/CDP、PTY、control-ui/control-cli | 使用调用方已有命令、浏览器或终端工具和项目现有 harness；发现真实启动命令、目标和选择器后执行。遵守宿主对浏览器和文件访问的具体规则。 |
-| AskQuestion / todolist | 使用宿主提供的输入或计划工具；没有工具时用当前会话表达。已有授权继续有效。 |
-| .cursor/skills、rules、会话目录 | 映射到当前项目及宿主的实际目录；先查项目规范。服务不能读取客户端私有会话或替客户端写全局模型配置。 |
-| /loop、stop/response hooks、Cursor Automations | 需要宿主真实支持。读取方法不创建循环或自动化；没有该能力时报告不可运行的步骤和可独立完成的部分。 |
-| Cursor Canvas、Cursor SDK、cloud agents | 需要对应运行环境及凭据。HTML 版 PR review 与 Cursor Canvas 版是不同技能，不互相冒充。 |
+当前保留65项，移除32项专用运行时、个人会话、教学及重复入口，逐项理由见 [skill-usage.md](skill-usage.md)。读取原文中的旧引用不代表被删方法仍可调用。
 
-`requirements` 是方法需要的能力，不是权限授予。调用方可以通过 `capabilities` 报告已有能力；服务返回缺项并将声明保存在 checkpoint 中。续接省略声明时保留历史缺项，来源标为 `checkpoint_capabilities`；历史可用声明仍标为 `unreported`，不推定当前具备。显式传入当前声明（包括空数组）会替换历史声明。旧 checkpoint 没有能力字段时仍为 `unreported`。验证材料的发现结果只说明读到了哪些文件，行为检查与形式证明仍需实际运行。
+- Task/Agent/poteto-agent映射到宿主实际提供且指令允许的代理工具。先读对应worker/agent定义。只使用宿主公布的模型；继承宿主配置，不猜原文slug。
+- setup-pstack已删除，不安装或写全局Cursor模型规则；同模型的多次调用不能冒称跨模型或跨厂商审查。缺少必要能力要报告，不用一个普通审查冒充完整interrogate。
+- shell、Git、browser/CDP、PTY及control-ui/control-cli使用客户端真实已授权工具及项目已有harness，先发现真实启动命令、目标和选择器，遵守宿主浏览器规则。
+- .cursor/skills可映射到当前项目和宿主实际技能目录；服务读不到客户端私有会话。show-me-your-work完整流程需要本次运行transcript和跨厂商审核能力，没有时明确缺项。
+- Cursor SDK、Canvas专版、hooks、Benny、orchestrate、Ralph和专用自动化不在当前可调用目录。保留的poteto-mode等原文仍可能提到它们；这些分支标为unsupported，不安装或暗中替代。普通HTML版PR review保留。
+- 原文的开PR、shipping、消息和配置步骤不扩大授权。只有用户授权相应交付时才加入git_write/github_write等要求并读取对应资料；只读任务不能进入修改或发布流程。
 
-## 范围、证据和续接
+requirements是所需能力，不是权限授予；capabilities只是自报。任务检查合并所有必需方法和选定playbook。首次未报告为unreported；续接省略声明保留历史缺项，历史可用声明仍降为unreported；显式当前列表（包括空数组）替换旧声明。
 
-用户指令、目标仓库 AGENT.md / AGENTS.md、README、docs 和现有代码风格决定具体范围。上游关于模型、自动发布、合并、消息发送、权限或重构的默认值不能覆盖这些约束。只读审查保留发现与复现，不擅自进入修复或发布。
+## 调研、版本和证据
 
-执行后记录目标版本、实际命令、观察结果、证据路径及未验证部分。源码检查、CI、真实用户行为和模型证明各自有覆盖范围。无法运行、环境错误、未找到反例，都不自动表示行为通过。
+至少形成plan中具名outputs。how记录组件位置、运行流程、边界和未查清事项；历史动机任务形成有出处的why结果；修改任务有真实baseline/treatment，性能有测量有效性，形式验证有代码映射、边界及破坏变体。
 
-checkpoint 由调用方保存在会话、工作区或仓库中。提交 report 必须携带审查开始时返回的 checkpoint；`record` 同时要求 report。服务比较目标版本和整个固定资源包与本适配说明的版本；变化后保留旧记录并将旧覆盖标记为 unverified。调用方报告来源始终标为 caller_reported，不表示完整方法已执行或独立验证通过。没有隐藏的后台模型、自动修复或目标任务数据库。
+读取上下文携带checkpoint的expectedRevision；PR同时携带expectedBaseRevision。文件分页直接使用next，避免跨版本拼接。发现截断或无法读取时用客户端已有工具补齐，不能把资料缺失说成没有问题。
+
+每个report.steps条目包含skill、原文sha256、completed/blocked和outputs；每个output包含name、非空summary及证据引用。record须携带任务开始时的checkpoint。缺项返回report_incomplete，版本变化返回context_changed并保留previousCheckpoint；只提交summary不足以完成任务最低流程。
+
+调用方保存checkpoint和实际工件。完整报告仍是caller_reported，reportValidation.executionVerified及independentlyVerified为false；服务只校验计划、结构和版本，不确认引用真实存在或客户端确已执行。VERIFIED、NOT VERIFIED、INCONCLUSIVE、源码阅读和CI元数据有不同覆盖范围，不能相互替代。

@@ -1,14 +1,5 @@
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { unzipSync } from "fflate";
-import { advancePR, readGovernanceSkill } from "./workflow.mjs";
-import { capabilityNames, executionRequirements, libraryVersion, librarySummary, skillByName } from "./skills.mjs";
+import { readGovernanceSkill, capabilityNames, executionRequirements, libraryVersion, librarySummary, skillByName, skillUsage, taskWorkflows, playbookContracts } from "./skills.mjs";
 
-export const policy = JSON.parse(readFileSync(new URL("./policy.json", import.meta.url), "utf8"));
-export const deployment = (() => {
-  try { return JSON.parse(readFileSync(new URL("./deployment.json", import.meta.url), "utf8")); }
-  catch (error) { if (error.code === "ENOENT") return {}; throw error; }
-})();
 const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 export class GovernanceError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -16,7 +7,6 @@ export class GovernanceError extends Error {
 function requireValue(condition, message, status) {
   if (!condition) throw new GovernanceError(message, status);
 }
-const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const same = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]);
 
 async function bounded(response, limit) {
@@ -41,12 +31,12 @@ async function bounded(response, limit) {
 // Tokens go only to api.github.com. Signed artifact downloads use no credentials.
 export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetcher = fetch) {
   return async (path, body) => {
+    requireValue(body===undefined,"The governance GitHub client is read-only.");
     requireValue(path === "user" || (typeof path === "string" && /^repos\/[\w.-]+\/[\w.-]+(?:\/|$)/.test(path) && !path.includes("..")), "Invalid GitHub path.");
     const headers = {accept:"application/vnd.github+json", "x-github-api-version":"2022-11-28"};
     if (token) headers.authorization = `Bearer ${token}`;
-    if (body) headers["content-type"] = "application/json";
     const response = await fetcher(`https://api.github.com/${path}`, {
-      method:body ? "POST" : "GET", headers, body:body ? JSON.stringify(body) : undefined,
+      method:"GET", headers,
       redirect:"manual", signal:AbortSignal.timeout(15000),
     });
     if (path.endsWith("/zip")) {
@@ -62,117 +52,6 @@ export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetche
   };
 }
 
-async function snapshot(get) {
-  const prefix = `repos/${policy.repository}/`;
-  const pr = await get(`${prefix}pulls/${policy.pullRequest}`);
-  requireValue(pr.number === policy.pullRequest && [pr.head,pr.base].every(ref =>
-    ref?.repo?.full_name === policy.repository && sha(ref.sha)), "Unexpected PR identity.", 502);
-  const target = {repository:policy.repository,pullRequest:policy.pullRequest,
-    revision:pr.head.sha,baseRevision:pr.base.sha};
-  if (pr.merged || pr.state !== "open" || target.revision !== policy.revision || target.baseRevision !== policy.baseRevision) {
-    return {pr,target};
-  }
-  await Promise.all(Object.entries(policy.paths).map(async ([key, path]) => {
-    const record = await get(`${prefix}contents/${path}?ref=${target.revision}`);
-    requireValue(record.type === "file" && record.path === path && sha(record.sha), "Unexpected file identity.", 502);
-    target[key] = record.sha;
-    if (key === "check") return;
-    const base = await get(`${prefix}contents/${path}?ref=${target.baseRevision}`);
-    requireValue(base.type === "file" && base.path === path && sha(base.sha), "Unexpected base file identity.", 502);
-    target[key === "app" ? "baseApp" : "baseStorage"] = base.sha;
-  }));
-  return {pr,target};
-}
-
-// GitHub stores execution history and artifacts. No in-memory job state is relied on.
-export async function verifyPilot(input, {github = githubClient(), runnerSha = process.env.GOVERNANCE_RUNNER_SHA ?? deployment.revision,
-  runnerRef = process.env.GOVERNANCE_RUNNER_REF ?? "main"} = {}) {
-  requireValue(input && typeof input === "object" && !Array.isArray(input) &&
-    Object.keys(input).every(k => ["action","repository","pullRequest","runId"].includes(k)) &&
-    ["inspect","start","status"].includes(input.action) && input.repository === policy.repository &&
-    input.pullRequest === policy.pullRequest && (input.runId === undefined ||
-      (input.action === "status" && Number.isSafeInteger(input.runId) && input.runId > 0)), "Use the reviewed repository, PR and action; caller evidence is not accepted.");
-  const {pr,target} = await snapshot(github);
-  const result = {operation:policy.operation,commitment:policy.commitment,target,
-    pullRequestUrl:`https://github.com/${policy.repository}/pull/${policy.pullRequest}`,
-    independentlyVerified:false,mergeAllowed:false,storage:"github_actions",policyVersion:policy.version};
-  if (pr.merged) return {...result,status:"post_merge_unverified",next:"run_regression_on_actual_main"};
-  if (pr.state !== "open") return {...result,status:"closed",next:"select_an_open_reviewed_target"};
-  if (target.revision !== policy.revision || target.baseRevision !== policy.baseRevision || target.check !== policy.checker) {
-    return {...result,status:"stale",next:"review_changed_context_and_rebaseline"};
-  }
-  if (!sha(runnerSha)) return {...result,status:"configuration_required",next:"pin_GOVERNANCE_RUNNER_SHA_to_reviewed_runner_commit"};
-  const prefix = `repos/${policy.runner.repository}/`;
-  const workflow = `.github/workflows/${policy.runner.workflow}`;
-  if (input.action === "start") {
-    const actor = await github("user");
-    requireValue(actor.login === policy.runner.actor, "Dispatch requires the configured primary GitHub account.", 403);
-    // GitHub must know this workflow on the default branch before dispatch is enabled.
-    const registered = await github(`${prefix}actions/workflows/${policy.runner.workflow}`);
-    requireValue(registered.path === workflow && registered.state === "active", "Install the reviewed workflow on main before dispatch.", 409);
-    requireValue(/^[\w./-]{1,200}$/.test(runnerRef) && !runnerRef.includes(".."), "Invalid runner ref.");
-    const ref = await github(`${prefix}commits/${runnerRef}`);
-    requireValue(ref.sha === runnerSha, "Runner ref moved; review and repin before dispatch.", 409);
-    await github(`${prefix}actions/workflows/${policy.runner.workflow}/dispatches`, {ref:runnerRef});
-    return {...result,status:"queued",runnerSha,next:"poll_status_for_runner_commit"};
-  }
-  if (input.action === "inspect") return {...result,status:"ready",runnerSha,next:"start_reviewed_verification"};
-  let run;
-  if (input.runId) run = await github(`${prefix}actions/runs/${input.runId}`);
-  else {
-    const records = await github(`${prefix}actions/workflows/${policy.runner.workflow}/runs?head_sha=${runnerSha}&per_page=1`);
-    run = records.workflow_runs?.[0];
-  }
-  if (!run) return {...result,status:"not_started",runnerSha,next:"start_reviewed_verification"};
-  requireValue(run.repository?.full_name === policy.runner.repository && run.head_sha === runnerSha &&
-    run.path === workflow && ["push","workflow_dispatch","schedule"].includes(run.event) &&
-    Number.isSafeInteger(run.id) && run.id > 0, "Run does not belong to the reviewed executor.", 409);
-  result.execution = {runId:run.id,runnerSha,url:`https://github.com/${policy.runner.repository}/actions/runs/${run.id}`};
-  if (run.status !== "completed") return {...result,status:"running",next:"poll_status"};
-  if (run.conclusion !== "success") return {...result,status:"execution_failed",next:"inspect_execution_logs_and_retry"};
-  const artifacts = await github(`${prefix}actions/runs/${run.id}/artifacts?per_page=100`);
-  const matches = artifacts.artifacts?.filter(a => a.name === policy.runner.artifact && !a.expired) ?? [];
-  if (matches.length !== 1) return {...result,status:"evidence_unavailable",next:"rerun_to_restore_retained_evidence"};
-  const artifact = matches[0];
-  requireValue(Number.isSafeInteger(artifact.id) && artifact.id > 0 &&
-    /^sha256:[a-f0-9]{64}$/.test(artifact.digest) && artifact.size_in_bytes <= 65536,
-    "Invalid artifact metadata.", 409);
-  const zip = await github(`${prefix}actions/artifacts/${artifact.id}/zip`);
-  requireValue(zip.length <= 65536 && artifact.digest === `sha256:${digest(zip)}`, "Artifact digest mismatch.", 409);
-  const entries = unzipSync(zip, {filter:file => {
-    requireValue(["receipt.json","provenance.json"].includes(file.name) && file.originalSize <= 8192,
-      "Unexpected artifact entry or size.", 409);
-    return true;
-  }});
-  requireValue(Object.keys(entries).length === 2 && entries["receipt.json"] && entries["provenance.json"], "Incomplete artifact.", 409);
-  const raw = entries["receipt.json"];
-  const receipt = JSON.parse(Buffer.from(raw).toString("utf8"));
-  const provenance = JSON.parse(Buffer.from(entries["provenance.json"]).toString("utf8"));
-  requireValue(digest(raw) === policy.receiptSha256 && provenance.receiptSha256 === digest(raw) &&
-    provenance.runId === run.id && provenance.runnerSha === runnerSha && provenance.repository === policy.runner.repository,
-    "Receipt provenance mismatch.", 409);
-  requireValue(receipt.target && same(receipt.target,target) && receipt.evidence?.target && same(receipt.evidence.target,target) &&
-    advancePR(receipt,policy.operation).status === "caller_reported_pass", "Behavior evidence is stale or unsuccessful.", 409);
-  const ciRuns = await github(`repos/${policy.repository}/actions/runs?head_sha=${target.revision}&event=pull_request&per_page=10`);
-  const ci = (ciRuns.workflow_runs ?? []).filter(ci => ci.head_sha === target.revision && ci.event === "pull_request" &&
-    ci.repository?.full_name === policy.repository && Number.isSafeInteger(ci.id) && ci.id > 0).map(ci => ({
-      runId:ci.id,headSha:ci.head_sha,status:ci.status,conclusion:ci.conclusion,
-      url:`https://github.com/${policy.repository}/actions/runs/${ci.id}`,source:"github",scope:"ci_only"}));
-  // Blob identities are immutable for these commits. Re-read PR refs last.
-  // This catches collection-time changes, without claiming atomicity with a later merge.
-  const latest = await github(`repos/${policy.repository}/pulls/${policy.pullRequest}`);
-  if (latest.number !== policy.pullRequest || latest.state !== "open" || latest.merged ||
-      [latest.head,latest.base].some(ref => ref?.repo?.full_name !== policy.repository) ||
-      latest.head.sha !== target.revision || latest.base.sha !== target.baseRevision) {
-    return {...result,status:"stale",next:"inspect_current_pr_and_rerun"};
-  }
-  return {...result,status:"awaiting_review",next:"maintainer_review_then_post_merge_regression",
-    independentlyVerified:true,verificationScope:"github_provenance_and_paired_receipt",
-    evidence:{positive:receipt.evidence.positive,negative:receipt.evidence.negative,
-      receiptSha256:digest(raw),artifactId:artifact.id,artifactDigest:artifact.digest},
-    ci};
-}
-
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/;
 const targetProperties = {
   target:{type:"string",maxLength:2048,description:"GitHub PR/repository URL, or owner/repository."},
@@ -180,9 +59,17 @@ const targetProperties = {
   pullRequest:{type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER},
   ref:{type:"string",minLength:1,maxLength:200,description:"Optional branch, tag or commit for repository governance."},
 };
-const tasks=["govern","investigate","explain","rationale","review","fix","feature","refactor","performance",
-  "verify","maintain","formal_verify","formal_maintain","correct"];
+const tasks=Object.keys(taskWorkflows);
 const capabilitiesSchema={type:"array",uniqueItems:true,maxItems:capabilityNames.length,items:{enum:capabilityNames}};
+const additionalSkillsSchema={type:"array",uniqueItems:true,maxItems:6,items:{type:"string",maxLength:200}};
+const stepsSchema={type:"array",maxItems:16,items:{type:"object",additionalProperties:false,
+  required:["skill","sha256","status","outputs"],properties:{
+    skill:{type:"string",maxLength:200},sha256:{type:"string",pattern:"^[a-f0-9]{64}$"},status:{enum:["completed","blocked"]},
+    outputs:{type:"array",maxItems:12,items:{type:"object",additionalProperties:false,required:["name","summary","evidence"],properties:{
+      name:{type:"string",maxLength:100},summary:{type:"string",minLength:1,maxLength:1000},
+      evidence:{type:"array",minItems:1,maxItems:4,items:{type:"string",minLength:1,maxLength:500}},
+    }}},
+  }}};
 const checkpointSchema = {type:"object",additionalProperties:false,required:["target","skillVersions"],properties:{
   target:{type:"object",additionalProperties:false,required:["repository","revision"],properties:{
     repository:{type:"string"},pullRequest:{type:"integer",minimum:1},revision:{type:"string",pattern:"^[a-f0-9]{40}$"},
@@ -190,6 +77,7 @@ const checkpointSchema = {type:"object",additionalProperties:false,required:["ta
   skillVersions:{type:"object",additionalProperties:{type:"string",pattern:"^[a-f0-9]{64}$"}},
   libraryVersion:{type:"string",pattern:"^[a-f0-9]{64}$"},task:{enum:tasks},
   capabilities:capabilitiesSchema,
+  additionalSkills:additionalSkillsSchema,steps:stepsSchema,
   verificationPath:{type:"string",maxLength:500},
   summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},
 }};
@@ -202,10 +90,11 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
     action:{enum:["inspect","start","resume","status","record"],default:"inspect"},
     task:{enum:tasks,default:"govern",description:"The user's intended work. verify/maintain discover existing project verification before choosing create or maintain. Omit to load the task router."},
     capabilities:capabilitiesSchema,
+    additionalSkills:{...additionalSkillsSchema,description:"Add a retained skill when a conditional trigger applies; its requirements and outputs become mandatory."},
     verificationPath:{type:"string",maxLength:500,description:"Optional known project verification SKILL.md, relative to the target repository."},
     checkpoint:checkpointSchema,
     report:{type:"object",additionalProperties:false,required:["summary"],properties:{
-      summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}}}},
+      summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},steps:stepsSchema}},
     runId:{type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER,
       description:"Optional legacy #231 evidence lookup only. Omit for normal PR/repository governance."},
   }};
@@ -219,6 +108,8 @@ export const contextInputSchema = {type:"object",additionalProperties:false,
     side:{enum:["head","base"],default:"head"},page:{type:"integer",minimum:1,maximum:1000},
     historyPath:{type:"string",maxLength:500,description:"Optional file path filter for section=history."},
     limit:{type:"integer",minimum:1,maximum:30,default:20},
+    expectedRevision:{type:"string",pattern:"^[a-f0-9]{40}$",description:"Bind reads and pagination to the workflow checkpoint's head commit."},
+    expectedBaseRevision:{type:"string",pattern:"^[a-f0-9]{40}$",description:"Bind PR reads to the checkpoint's base commit as well."},
   }};
 
 function fields(input, allowed) {
@@ -306,7 +197,8 @@ async function instructionFiles(snapshot,get) {
   return files.filter(file=>/^(AGENTS?\.md|README(?:\.[\w-]+)?|docs)$/i.test(file.name)).map(file=>({
     path:file.path,type:file.type,sha:file.sha,
     readWith:{tool:"governance_read_context",arguments:{repository:snapshot.target.repository,
-      ...(snapshot.target.pullRequest ? {pullRequest:snapshot.target.pullRequest} : {ref:snapshot.target.revision}),path:file.path}},
+      ...(snapshot.target.pullRequest ? {pullRequest:snapshot.target.pullRequest,expectedBaseRevision:snapshot.target.baseRevision} : {ref:snapshot.target.revision}),
+      expectedRevision:snapshot.target.revision,path:file.path}},
   }));
 }
 
@@ -318,9 +210,17 @@ export function getSkill(input) {
 }
 
 export async function readContext(input,{github=githubClient()}={}) {
-  fields(input,[...Object.keys(targetProperties),"section","path","side","page","limit","historyPath"]);
+  fields(input,[...Object.keys(targetProperties),"section","path","side","page","limit","historyPath","expectedRevision","expectedBaseRevision"]);
+  requireValue(input.expectedRevision===undefined || sha(input.expectedRevision),"expectedRevision must be a commit SHA.");
+  requireValue(input.expectedBaseRevision===undefined || sha(input.expectedBaseRevision) && input.expectedRevision!==undefined,
+    "expectedBaseRevision requires expectedRevision and a commit SHA.");
   const selection=normalizeTarget(input),snap=await targetSnapshot(selection,github);
+  requireValue((input.expectedRevision===undefined || input.expectedRevision===snap.target.revision) &&
+    (input.expectedBaseRevision===undefined || input.expectedBaseRevision===snap.target.baseRevision),
+    "Target changed from the expected commits; refresh the workflow and review the new context.",409);
   const {page,limit}=pageRequest(input);
+  const nextRead = () => ({tool:"governance_read_context",arguments:{...input,page:page+1,limit,
+    expectedRevision:snap.target.revision,...(snap.target.baseRevision ? {expectedBaseRevision:snap.target.baseRevision} : {})}});
   requireValue(input.side === undefined || ["head","base"].includes(input.side),"Choose head or base.");
   if (input.path !== undefined) {
     requireValue(typeof input.path === "string" && input.path.length<=500 && !input.path.startsWith("/") &&
@@ -355,11 +255,16 @@ export async function readContext(input,{github=githubClient()}={}) {
   }
   if (section === "files") {
     requireValue(snap.target.pullRequest,"Changed files are available for PR targets; use path for repository directories.");
+    requireValue(page===1 || input.expectedRevision!==undefined && input.expectedBaseRevision!==undefined,
+      "Continue PR file pagination using next, including expectedRevision and expectedBaseRevision.");
     const files=await github(`repos/${snap.target.repository}/pulls/${snap.target.pullRequest}/files?per_page=${limit}&page=${page}`);
     requireValue(Array.isArray(files),"PR file list is unavailable.",502);
+    const latest=await targetSnapshot(selection,github);
+    requireValue(same(snap.target,latest.target),"PR changed while reading patches; discard these pages and refresh the workflow.",409);
     return {target:snap.target,files:files.map(file=>({path:file.filename,previousPath:file.previous_filename,
       status:file.status,sha:file.sha,additions:file.additions,deletions:file.deletions,patch:file.patch?.slice(0,10000) ?? null,
-      patchTruncated:!file.patch || file.patch.length>10000})),page,limit,hasMore:files.length===limit};
+      patchTruncated:!file.patch || file.patch.length>10000})),page,limit,hasMore:files.length===limit,
+      ...(files.length===limit ? {next:nextRead()} : {}),consistency:"refs_checked_before_and_after"};
   }
   if (section === "discussion") {
     requireValue(snap.target.pullRequest,"Discussion is available for PR targets.");
@@ -442,25 +347,90 @@ async function verificationContext(snap,get,kind,explicitPath) {
 }
 
 async function selectWorkflow(input,snap,get,task) {
-  const playbooks={investigate:"investigation",fix:"bug-fix",feature:"feature",refactor:"refactoring",performance:"perf-issue"};
-  const named={investigate:"how",explain:"how",rationale:"why",review:"interrogate",correct:"correct"};
-  let name=named[task]??"poteto-mode",reason="user_task",verification;
+  const definition=taskWorkflows[task];
+  let name=definition.primary,reason="user_task",verification;
   if(["verify","maintain","formal_verify","formal_maintain"].includes(task)) {
     const formal=task.startsWith("formal_");
     verification=await verificationContext(snap,get,formal?"formal":"behavioral",input.verificationPath??input.checkpoint?.verificationPath);
-    name=verification.status==="incomplete" ? "how" : verification.candidates.length ?
+    name="pstack/"+(verification.status==="incomplete" ? "how" : verification.candidates.length ?
       formal?"maintain-formal-verification-skill":"maintain-verification-skill" :
-      formal?"create-formal-verification-skill":"create-verification-skill";
+      formal?"create-formal-verification-skill":"create-verification-skill");
     reason=verification.status==="incomplete" ? "verification_discovery_incomplete" : verification.candidates.length ?
       "project_verification_candidate_found" : "no_project_verification_in_searched_locations";
   }
-  const playbook=playbooks[task]??(task==="govern"&&input.action==="resume"?"session-pickup":undefined);
-  return {skill:skillByName(`pstack/${name}`),reason,verification,...(playbook?{playbook:{
+  const playbook=definition.playbook;
+  return {skill:skillByName(name),reason,verification,...(playbook?{playbook:{
     tool:"governance_read_resource",arguments:{path:`pstack/skills/poteto-mode/playbooks/${playbook}.md`}}}:{})};
 }
 
+function taskPlan(task,selected,additional=[]) {
+  requireValue(Array.isArray(additional) && additional.length<=6 && new Set(additional).size===additional.length,
+    "Use up to six distinct additional skill ids.");
+  const definition=taskWorkflows[task],ids=[...new Set(definition.steps.map(id=>id==="$selected"?selected.skill.id:id))];
+  const conditionalOrder=id=>definition.conditional?.findIndex(rule=>rule.skill===id)??-1;
+  const ordered=[...additional].sort((a,b)=>{
+    const x=conditionalOrder(a),y=conditionalOrder(b);
+    return (x<0?100:x)-(y<0?100:y) || String(a).localeCompare(String(b),"en");
+  });
+  for(const id of ordered) {
+    requireValue(skillByName(id).id===id,"Use plugin-qualified additional skill ids.");
+    if(ids.includes(id)) continue;
+    const rule=definition.conditional?.find(rule=>rule.skill===id);
+    const anchor=rule?.after??rule?.before??selected.skill.id;
+    const index=ids.indexOf(anchor==="$selected"?selected.skill.id:anchor);
+    ids.splice(index<0?ids.length:index+(rule?.after?1:0),0,id);
+  }
+  const steps=ids.map(id=>{
+    const skill=skillByName(id),usage=skillUsage(id);
+    requireValue(!["explain","investigate","rationale","review"].includes(task) || usage.mode==="read_only",
+      "Read-only tasks cannot add a skill that modifies the workspace or an external service.");
+    const book=id===selected.skill.id && definition.playbook ? playbookContracts[definition.playbook] : undefined;
+    return {skill:id,sha256:skill.sha256,readWith:{tool:"governance_get_skill",arguments:{name:id}},
+      ...usage,mode:book?.mode??usage.mode,requirements:[...new Set([...skill.requirements,...(book?.requirements??[])])],
+      outputs:book?.outputs??(id===selected.skill.id&&definition.primaryOutputs?definition.primaryOutputs:usage.outputs),
+      readBefore:[...usage.readBefore,...(book?.readBefore??[]).map(path=>({path,readWith:{tool:"governance_read_resource",arguments:{path}}}))]};
+  });
+  return {primarySkill:selected.skill.id,order:"read_and_start_order",steps,conditional:definition.conditional??[],
+    instructions:"Read and start methods in the listed order, including every readBefore resource. The primary method owns execution phases: weave TDD, measurement audits, surface control and model checking into its baseline/implementation/verification phases, rather than completing each helper before starting the next method. Reuse artifacts across methods. Loading is not completion; record named outputs with evidence and the original skill sha256 after the corresponding phase actually runs."};
+}
+
+function validateSteps(steps) {
+  if(steps===undefined) return;
+  requireValue(Array.isArray(steps) && steps.length<=16,"Use up to sixteen skill step reports.");
+  const seen=new Set();
+  for(const step of steps) {
+    fields(step,["skill","sha256","status","outputs"]);
+    requireValue(typeof step.skill==="string" && step.skill.length<=200 && !seen.has(step.skill) &&
+      typeof step.sha256==="string" && /^[a-f0-9]{64}$/.test(step.sha256) && ["completed","blocked"].includes(step.status) &&
+      Array.isArray(step.outputs) && step.outputs.length<=12,"Invalid or duplicate skill step report.");
+    seen.add(step.skill);
+    const outputs=new Set();
+    for(const output of step.outputs) {
+      fields(output,["name","summary","evidence"]);
+      requireValue(typeof output.name==="string" && /^[a-z][a-z0-9_]{0,99}$/.test(output.name) && !outputs.has(output.name) &&
+        typeof output.summary==="string" && output.summary.trim().length>0 && output.summary.length<=1000 &&
+        Array.isArray(output.evidence) && output.evidence.length>0 && output.evidence.length<=4 &&
+        output.evidence.every(item=>typeof item==="string" && item.trim().length>0 && item.length<=500),
+        "Each named output needs a nonempty summary and one to four evidence references.");
+      outputs.add(output.name);
+    }
+  }
+}
+
+function reportCoverage(plan,steps=[]) {
+  const missing=[];
+  for(const expected of plan.steps) {
+    const actual=steps.find(step=>step.skill===expected.skill);
+    const outputs=Object.keys(expected.outputs).filter(name=>!actual?.outputs.some(output=>output.name===name));
+    if(!actual || actual.status!=="completed" || actual.sha256!==expected.sha256 || outputs.length)
+      missing.push({skill:expected.skill,reason:!actual?"step_not_reported":actual.sha256!==expected.sha256?"skill_version_changed":actual.status!=="completed"?"step_blocked":"outputs_missing",outputs});
+  }
+  for(const step of steps) requireValue(plan.steps.some(expected=>expected.skill===step.skill),"Report only planned skills; add conditional skills with additionalSkills first.");
+  return {status:missing.length?"incomplete":"complete",missing,source:"caller_reported",executionVerified:false};
+}
+
 export async function govern(input,options={}) {
-  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","verificationPath","checkpoint","report","runId"]);
+  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","additionalSkills","verificationPath","checkpoint","report","runId"]);
   const selection=normalizeTarget(input),action=input.action ?? "inspect";
   requireValue(["inspect","start","resume","status","record"].includes(action),"Choose inspect, start, resume, status or record.");
   if(action==="record" || input.report!==undefined)
@@ -472,12 +442,14 @@ export async function govern(input,options={}) {
     "Use a relative verificationPath ending in /SKILL.md.");
   if (input.runId !== undefined) {
     requireValue(action === "status","runId is an optional legacy evidence lookup; omit it for normal governance.");
+    const {verifyPilot}=await import("./legacy.mjs");
     return verifyPilot({...selection,action,runId:input.runId},options);
   }
   const snap=await targetSnapshot(selection,options.github ?? githubClient());
   const previous=input.checkpoint;
   if (previous !== undefined) {
-    fields(previous,["target","skillVersions","libraryVersion","task","capabilities","verificationPath","summary","findings"]);
+    fields(previous,["target","skillVersions","libraryVersion","task","capabilities","additionalSkills","verificationPath","summary","findings","steps"]);
+    validateSteps(previous.steps);
     executionRequirements([],previous.capabilities);
     requireValue(previous.target && typeof previous.target === "object" && !Array.isArray(previous.target) &&
       typeof previous.target.repository === "string" && sha(previous.target.revision) &&
@@ -499,26 +471,32 @@ export async function govern(input,options={}) {
   const task=input.task??previous?.task??"govern";
   requireValue(tasks.includes(task),"Choose a task from the tool schema.");
   const selected=await selectWorkflow(input,snap,options.github??githubClient(),task);
-  const versions={[selected.skill.id]:selected.skill.sha256};
+  const additional=input.additionalSkills!==undefined ? input.additionalSkills : previous?.additionalSkills===undefined ? [] : previous.additionalSkills;
+  const plan=taskPlan(task,selected,additional);
+  const versions=Object.fromEntries(plan.steps.map(step=>[step.skill,step.sha256]));
+  const verificationPath=input.verificationPath??previous?.verificationPath;
   const changed=Boolean(previous && (!same(previous.target,snap.target) || !same(previous.skillVersions,versions) ||
-    previous.libraryVersion!==libraryVersion || (previous.task??"govern")!==task));
+    previous.libraryVersion!==libraryVersion || (previous.task??"govern")!==task || previous.verificationPath!==verificationPath));
   const report=input.report;
   if (report !== undefined) {
-    fields(report,["summary","findings"]);
-    requireValue(typeof report.summary === "string" && report.summary.length<=2000 &&
+    fields(report,["summary","findings","steps"]);
+    validateSteps(report.steps);
+    requireValue(typeof report.summary === "string" && report.summary.trim().length>0 && report.summary.length<=2000 &&
       (report.findings===undefined || (Array.isArray(report.findings) && report.findings.length<=20 &&
         report.findings.every(item=>typeof item === "string" && item.length<=500))),"Use a short summary and up to 20 textual findings.");
   }
   requireValue(action !== "record" || report,"record requires the caller's report.");
   const checkpoint={target:snap.target,skillVersions:versions,libraryVersion,task};
+  if(additional.length) checkpoint.additionalSkills=[...additional];
   const capabilities=input.capabilities??previous?.capabilities;
   if(capabilities!==undefined) checkpoint.capabilities=[...capabilities];
-  const verificationPath=input.verificationPath??previous?.verificationPath;
   if(verificationPath!==undefined) checkpoint.verificationPath=verificationPath;
   const retained=changed ? undefined : (report ?? previous);
   if (retained?.summary !== undefined) checkpoint.summary=retained.summary;
   if (retained?.findings !== undefined) checkpoint.findings=retained.findings;
-  const execution=executionRequirements(selected.skill.requirements,capabilities);
+  if (retained?.steps !== undefined) checkpoint.steps=retained.steps;
+  const coverage=reportCoverage(plan,checkpoint.steps);
+  const execution=executionRequirements([...new Set(plan.steps.flatMap(step=>step.requirements))],capabilities);
   if(input.capabilities===undefined && capabilities!==undefined) {
     execution.evidence="checkpoint_capabilities";
     // Keep unresolved gaps, but do not promote historical availability to a current declaration.
@@ -526,14 +504,15 @@ export async function govern(input,options={}) {
   }
   return {target:snap.target,overview:snap.overview,status:changed ? "context_changed" :
       selected.verification?.status==="incomplete" ? "context_required" : execution.status==="capability_required" ? "capability_required" :
+      action === "record" && coverage.status==="incomplete" ? "report_incomplete" :
       action === "record" ? "caller_reported" : action === "inspect" || action === "status" ? "ready" : "in_progress",
     executor:"calling_ai",independentlyVerified:false,checkpoint,checkpointStorage:"caller",
     ...(changed ? {previousCheckpoint:previous,previousCoverage:"unverified"} : {}),
-    ...(report ? {reportSource:"caller_reported"} : {}),
-    instructions:await instructionFiles(snap,options.github ?? githubClient()),library:librarySummary,skills:[selected.skill],task,execution,
-    routing:{reason:selected.reason,...(selected.playbook?{playbook:selected.playbook}:{})},
+    ...(report ? {reportSource:"caller_reported"} : {}),reportValidation:coverage,plan,
+    instructions:await instructionFiles(snap,options.github ?? githubClient()),library:librarySummary,skills:plan.steps.map(step=>skillByName(step.skill)),task,execution,
+    routing:{reason:selected.reason,primarySkill:selected.skill.id,...(selected.playbook?{playbook:selected.playbook}:{})},
     ...(selected.verification?{verification:selected.verification}:{}),
-    next:{tool:"governance_get_skill",arguments:{name:selected.skill.id,repository:snap.target.repository,
+    next:coverage.status==="complete" ? null : {tool:"governance_get_skill",arguments:{name:coverage.missing[0]?.skill??plan.steps[0].skill,repository:snap.target.repository,
       ...(input.capabilities!==undefined?{capabilities:input.capabilities}:{}),
       ...(snap.target.pullRequest ? {pullRequest:snap.target.pullRequest} : {ref:snap.target.revision})}},
     workflow:["Read repository instructions and relevant source with governance_read_context.",

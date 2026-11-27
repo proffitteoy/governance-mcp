@@ -1,38 +1,28 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { advance, advancePR, baseline, commitment, draftInputSchema, draftOperation, inputSchema, operation } from "./workflow.mjs";
 import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, listResources, readMcpResource } from "./skills.mjs";
-import { govern, governanceInputSchema, GovernanceError, githubClient, deployment, getSkill, readContext, skillInputSchema, contextInputSchema } from "./coordinator.mjs";
+import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, skillInputSchema, contextInputSchema } from "./coordinator.mjs";
+import { deployment } from "./deployment.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
 
 const protocol = "2025-06-18";
-const tool = { name:"registration_workflow", description:"Legacy compatibility tool for the pinned registration display example. Use governance_workflow for ordinary user-supplied PRs and repositories. Baseline: " +
-  JSON.stringify(baseline) + ". Commitment: " + commitment + ". Operation: " + operation, inputSchema };
-const draftTool = {
-  name:"application_draft_clear_workflow",
-  description:"Legacy compatibility tool for Web #19 draft-removal reports. Use governance_workflow and governance_get_skill for ordinary user-supplied targets. Caller reports are not independently verified evidence.",
-  inputSchema:draftInputSchema,
-};
-for (const descriptor of [tool,draftTool]) descriptor.annotations = {
-  readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false,
-};
 const governanceTool = {
   name:"governance_workflow",
-  description:"Start or resume a user-supplied PR/repository task. Choose a task or load the task router; verify/maintain discover project verification first. Returns actual revisions, a complete Skill entry point, required client capabilities, and a checkpoint bound to the resource library. The calling AI executes the work.",
+  description:"Start or resume a PR/repository task. Returns actual revisions, mandatory skill read/start order, per-method prerequisites and named research/verification outputs. Combine all playbook capabilities. Record step reports with version hashes and evidence; missing outputs return report_incomplete. The calling AI executes and saves the checkpoint.",
   inputSchema:governanceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
 };
 const catalogTool = {name:"governance_list_skills",description:"Search the pinned plugin library by task words, plugin or kind. Returns qualified ids, complete descriptions, runtime requirements and source identities. Paginate using nextOffset. Automation setup instructions are distinguished from ordinary skills.",inputSchema:listSkillInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
-const skillTool = {name:"governance_get_skill",description:"Read an original, complete Skill by its plugin-qualified id from governance_list_skills. Returns exact source/hash, separate MCP client adaptation, requirements and a resource directory. Follow referenced playbooks, templates and scripts with governance_read_resource. Loading a skill does not execute it.",inputSchema:skillInputSchema,
+const skillTool = {name:"governance_get_skill",description:"Read a complete original Skill by qualified id. Also returns usage: required inputs, exact prerequisite read calls, procedure, capabilities, named outputs and caveats. Read the original and prerequisites; the usage contract is not a replacement. Removed skills return a reason. Loading does not execute.",inputSchema:skillInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
 const resourceTool = {name:"governance_read_resource",description:"Read a bundled playbook, reference, agent definition, script, template, image or license. List directories; paginate text/items with nextOffset. Resolve original relative links by passing the containing file as relativeTo. Every file is pinned and hash checked; no code is executed.",inputSchema:resourceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
-const contextTool = {name:"governance_read_context",description:"Read actual GitHub PR/repository instructions, files/directories, paginated PR patches, conversations, commit history or CI metadata (Actions, check runs and external statuses). The calling AI uses this context while following a Skill; CI metadata is not behavior proof.",inputSchema:contextInputSchema,
+const contextTool = {name:"governance_read_context",description:"Read GitHub instructions, source, patches, discussions, history and all CI metadata. Pass checkpoint expectedRevision and expectedBaseRevision. PR patch reads recheck refs and reject drift; paginate using returned next to preserve both commits. CI metadata is not behavior proof.",inputSchema:contextInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
 const tools = new Map([[governanceTool.name,[governanceTool,govern]],
   [catalogTool.name,[catalogTool,listSkills]],[skillTool.name,[skillTool,getSkill]],
-  [resourceTool.name,[resourceTool,readResource]],[contextTool.name,[contextTool,readContext]],
-  [tool.name,[tool,advance]],[draftTool.name,[draftTool,input => advancePR(input,draftOperation)]]]);
+  [resourceTool.name,[resourceTool,readResource]],[contextTool.name,[contextTool,readContext]]]);
+const legacyNames = ["registration_workflow","application_draft_clear_workflow"];
 async function authenticated(header) {
   const expected = process.env.GOVERNANCE_KEY_SHA256;
   if (typeof header !== "string" || !/^Bearer [^\s]{16,16384}$/.test(header)) return null;
@@ -49,9 +39,12 @@ async function rpc(body, options) {
   if (body.jsonrpc !== "2.0" || typeof method !== "string" ||
       !(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) return fail(-32600,"Invalid request");
   let result;
-  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{},resources:{}}, serverInfo:{name:"governance",version:"0.4.0"},deployment};
+  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{},resources:{}}, serverInfo:{name:"governance",version:"0.5.0"},deployment};
   else if (method === "ping") result = {};
-  else if (method === "tools/list") result = {tools:[...tools.values()].map(([descriptor]) => descriptor)};
+  else if (method === "tools/list") {
+    const {legacyTools}=await import("./legacy.mjs");
+    result = {tools:[...tools.values(),...legacyTools.values()].map(([descriptor]) => descriptor)};
+  }
   else if (["resources/list","resources/read","resources/templates/list"].includes(method)) {
     try {
       result=method==="resources/list" ? listResources(params?.cursor) : method==="resources/read" ? readMcpResource(params?.uri) :
@@ -59,9 +52,10 @@ async function rpc(body, options) {
           description:"Original skill files and their complete scripts, templates, references, images and licenses. Discover paths with governance_read_resource."}]};
     } catch(error) { return fail(-32602,error instanceof TypeError ? error.message : "Resource unavailable; verify the bundled library build."); }
   }
-  else if (method === "tools/call" && tools.has(params?.name)) {
+  else if (method === "tools/call" && (tools.has(params?.name) || legacyNames.includes(params?.name))) {
     try {
-      const data = await tools.get(params.name)[1](params.arguments,options);
+      const selected=tools.get(params.name) ?? (await import("./legacy.mjs")).legacyTools.get(params.name);
+      const data = await selected[1](params.arguments,options);
       result = {content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
     }
     catch (error) {
@@ -116,7 +110,7 @@ export function endpoint(mcp) {
       if (token !== undefined && (typeof token !== "string" || !/^[^\s]{16,1024}$/.test(token))) return send(400);
       const options = {github:githubClient(token)};
       if (!mcp) return send(200,body && (Object.hasOwn(body,"action") || typeof body.target === "string" || body.repository !== undefined) ? await govern(body,options) :
-        body?.operation === draftOperation ? advancePR(body,draftOperation) : advance(body));
+        (await import("./legacy.mjs")).legacyRest(body));
       if (body?.jsonrpc === "2.0" && body.id === undefined && typeof body.method === "string") return send(202);
       return send(200,await rpc(body,options));
     } catch (error) {

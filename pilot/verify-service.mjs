@@ -4,7 +4,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { policy } from "../coordinator.mjs";
+import { serviceIdentity } from "../deployment.mjs";
 import { authenticateActions } from "../actions-auth.mjs";
 
 if (process.argv[2] === "--wait-production") {
@@ -13,7 +13,7 @@ if (process.argv[2] === "--wait-production") {
   let ready = false;
   for (let attempt=0;attempt<24;attempt++) {
     try {
-      const response = await fetch(`${policy.runner.audience}/api/workflow?health=1`,{
+      const response = await fetch(`${serviceIdentity.audience}/api/workflow?health=1`,{
         redirect:"error",signal:AbortSignal.timeout(15000)});
       if (response.ok) {
         const state = await response.json();
@@ -51,7 +51,7 @@ if (!endpoint) {
   if (!key && process.env.GITHUB_ACTIONS === "true") {
     const url = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
     assert.ok(url.protocol === "https:" && url.hostname.endsWith(".actions.githubusercontent.com"));
-    url.searchParams.set("audience",policy.runner.audience);
+    url.searchParams.set("audience",serviceIdentity.audience);
     const identity = await fetch(url,{headers:{authorization:`Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}`},
       redirect:"error",signal:AbortSignal.timeout(15000)});
     assert.equal(identity.status,200,"GitHub could not issue the production identity");
@@ -99,7 +99,7 @@ try {
     }
     const call=async(name,args)=> {
       const rpc=await post(mcpUrl,{jsonrpc:"2.0",id:3,method:"tools/call",params:{name,arguments:args}});
-      assert.ok(!rpc.error && !rpc.result?.isError,"MCP tool failed");
+      assert.ok(!rpc.error && !rpc.result?.isError,`MCP ${name} failed: ${JSON.stringify(rpc.error??rpc.result?.content)}`);
       return rpc.result.structuredContent;
     };
     const results=[];
@@ -109,10 +109,10 @@ try {
       const page=await call("governance_list_skills",{offset,limit:30});
       catalog.push(...page.skills);library=page.library;offset=page.nextOffset;
     } while(offset!==null);
-    assert.equal(catalog.length,97);
-    assert.equal(new Set(catalog.map(s=>s.id)).size,97);
-    assert.equal(library.skills,94);assert.equal(library.automations,3);
-    assert.equal(library.plugins.length,13);
+    assert.equal(catalog.length,65);
+    assert.equal(new Set(catalog.map(s=>s.id)).size,65);
+    assert.equal(library.skills,65);assert.equal(library.automations,0);
+    assert.equal(library.plugins.length,4);
     const router=await call("governance_get_skill",{name:"pstack/poteto-mode"});
     const playbook=await call("governance_read_resource",{path:"playbooks/bug-fix.md",relativeTo:router.path});
     assert.match(playbook.content,/Reproduce it yourself/);
@@ -127,9 +127,15 @@ try {
     assert.match(original.content,/4\. \*\*Live pass/);
     assert.equal(original.source.revision,"b1fbf4b60ac6813b4583ccc356850dafcf492665");
     const html=await call("governance_get_skill",{name:"cursor-team-kit/pr-review-canvas"});
-    const canvas=await call("governance_get_skill",{name:"pr-review-canvas/pr-review-canvas"});
-    assert.match(html.content,/template\.html/);assert.ok(canvas.requirements.includes("cursor_canvas"));
-    const targets=[process.argv[3] ?? "https://github.com/gduf-community/ai-data-competitions-ui/pull/231",policy.runner.repository];
+    assert.match(html.content,/template\.html/);
+    assert.ok(!catalog.some(skill=>skill.id==="pr-review-canvas/pr-review-canvas"));
+    assert.ok(catalog.every(skill=>skill.requiredOutputs.length>0));
+    const fixPlan=await call("governance_workflow",{target:serviceIdentity.repository,task:"fix",capabilities:[]});
+    assert.equal(fixPlan.status,"capability_required");
+    assert.ok(fixPlan.execution.missing.includes("command_execution"));
+    assert.ok(fixPlan.execution.missing.includes("subagents"));
+    assert.deepEqual(fixPlan.plan.steps.map(step=>step.skill),["pstack/how","pstack/poteto-mode","cursor-team-kit/verify-this"]);
+    const targets=[process.argv[3] ?? "https://github.com/gduf-community/ai-data-competitions-ui/pull/231",serviceIdentity.repository];
     for(const target of targets) {
       const request={target,action:"start"};
       const rest=await post(endpoint,request),mcp=await call("governance_workflow",request);
@@ -147,6 +153,12 @@ try {
       assert.ok(document,"Target instructions are unavailable");
       const file=await call("governance_read_context",document.readWith.arguments);
       assert.ok(typeof file.content === "string" && file.content.length>0);
+      if(!actionsIdentity) {
+        const incomplete=await call("governance_workflow",{target,action:"record",checkpoint:rest.checkpoint,
+          report:{summary:"Acceptance probe has not executed the required skills."}});
+        assert.equal(incomplete.status,"report_incomplete");
+        assert.equal(incomplete.reportValidation.executionVerified,false);
+      }
       const resumed=await call("governance_workflow",{target,action:"resume",checkpoint:rest.checkpoint});
       assert.equal(resumed.status,"in_progress");
       const patches=rest.target.pullRequest ? await call("governance_read_context",{target,section:"files",limit:5}) : null;
@@ -161,9 +173,9 @@ try {
         ciMetadata:{runs:ci.runs.length,checks:ci.checks.length,statuses:ci.statuses.length,scope:"ci_only"},
         checkpointStorage:resumed.checkpointStorage,restMcpMatch:true});
     }
-    const verification=await call("governance_workflow",{target:policy.runner.repository,action:"start",task:"verify"});
+    const verification=await call("governance_workflow",{target:serviceIdentity.repository,action:"start",task:"verify"});
     assert.equal(verification.verification.status,"complete");
-    assert.equal(verification.next.arguments.name,"pstack/create-verification-skill");
+    assert.equal(verification.routing.primarySkill,"pstack/create-verification-skill");
     if(actionsIdentity) {
       assert.equal((await send(endpoint,{target:targets[0],action:"record",report:{summary:"not permitted for CI identity"}})).status,403);
     }
@@ -171,8 +183,9 @@ try {
       productionRevision:init.result.deployment?.revision,service:"skills_governance",restMcpMatch:true,
       actionsReadOnly:actionsIdentity,library:{...library,catalog:undefined},
       resourceChecks:[playbook,template,image].map(r=>({path:r.path,sha256:r.sha256})),
-      verificationRouting:verification.next.arguments.name,targets:results},null,2));
+      verificationRouting:verification.routing.primarySkill,targets:results},null,2));
   } else {
+  const {policy}=await import("../legacy.mjs");
   const request = {action:"status",repository:policy.repository,pullRequest:policy.pullRequest,runId};
   const rest = await post(endpoint,request);
   const rpc = await post(mcpUrl,{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"governance_workflow",arguments:request}});

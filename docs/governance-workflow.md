@@ -1,90 +1,59 @@
-# 用户驱动的 MCP 长期代码治理
+# 用户驱动的代码治理流程
 
-## 执行边界
+## 范围与所有权
 
-用户提供 PR 或仓库及任务，服务获取实际 GitHub 版本、分发完整方法和配套资源，并生成续接数据。调用方 AI 使用自身已获授权的工具分析、修改、复现和验证。返回技能不等于已经执行了技能；CI 元数据不等于行为验证。
+调用方 AI 执行任务并保存 checkpoint；MCP 读取 GitHub、分发方法、给出最低流程并检查报告。服务不持有客户端会话，不运行目标代码，不保存目标任务数据库。读取技能不会授权推送、合并、部署或对外发消息。
 
-公共目标可以匿名读取。私仓使用部署方或请求方已有读取凭据。所有 MCP 工具和资源均需服务鉴权，服务密钥不扩大 GitHub 权限。
+通用入口是 coordinator.mjs 和 skills.mjs；协议由 http.mjs 处理。legacy.mjs 按需提供旧两个业务工具和固定 #231 回执查询。deployment.mjs 的服务身份与 policy.json 的历史目标分离；鉴权不再依赖旧业务模块。服务 GitHub 客户端只发 GET，拒绝写请求。旧沙箱仍由手动历史 Actions 执行。
 
-## 固定资源包
+## 方法及资源的版本
 
-[skill-library.json](../skill-library.json) 是来源与文件身份清单。pstack 使用 cursor/plugins 的 0.15.48 固定提交，其余十二个插件使用 poteto/plugins 的固定提交，具体 SHA 在清单中。94 个主技能包括原则，另有 3 份 Benny 自动化说明；自动化说明不是普通 slash skill，也不会因读取而启用。
+当前选取4个来源的65项技能（含24原则），567份上游文件保持原始字节和许可证。skill-library.json 管文件来源身份，skill-contracts.json 管当前服务的输入、步骤、能力、配套资料、产物和任务计划；后者及独立适配说明都参与 libraryVersion。
 
-747 份上游文件保持原始字节。构建核对 Git blob、SHA-256 和大小，读取时再次核对 SHA-256。客户端适配说明位于 [skill-client.md](skill-client.md)，与原文分开；它同样进入资源包版本。构建复制所有来源文件并保留原脚本可执行模式。
+移除32项专用运行时、个人会话、教学或重复入口，同时移除独占资源。完整清单和逐项调用方式见 [skill-usage.md](skill-usage.md)。保留原文中的旧工具或模型引用不构成支持承诺，适配规则见 [skill-client.md](skill-client.md)。
 
-库中的脚本和 SDK/hook 程序是给调用方或专门宿主运行的资料。Vercel 请求不运行这些程序，不持有客户端会话目录或浏览器，不自动安装 SDK、创建云 agent 或设置自动化。
+## 任务的最低流程
 
-## 从意图到方法与证据
+1. 确认实际task和目标提交，读取仓库规范。
+2. 完整读取plan.steps中每个技能及其readBefore资料。顺序指读取和启动，主方法控制实际执行阶段。
+3. 形成实际源码调研。how给出source_map、runtime_flow、boundaries、gaps；why在历史动机类问题形成带出处的decision_history、tradeoffs、inferences、record_gaps。
+4. 按任务执行。修改任务必须有实际基线和处理后证据；性能必须测量；验证创建/维护必须实际执行项目检查。辅助技能嵌入主方法，复用工件。
+5. 逐步记录具名产物及证据引用，再用原checkpoint提交report。服务不把自报当独立运行证明。
 
-| 步骤 | 服务返回什么 | 调用方要完成什么 |
-|---|---|---|
-| 提交目标与 task | 实际 PR head/base 或仓库提交，目标说明入口，选定方法和所需能力 | 理解用户范围，阅读 AGENT.md、AGENTS.md、README、相关 docs |
-| 发现方法 | 可按 query/plugin/kind 分页搜索的目录和带插件名 id | 选择与任务相符的方法，区分普通技能、原则和运行时配置 |
-| 读取方法 | 完整原版 Markdown、来源、摘要、适配说明、资源目录 | 读取原文和实际引用的 playbook/模板/agent 定义 |
-| 读取配套资料 | 目录分页、文件分页、完整图片、每个文件的身份 | 按 nextOffset 读完需要的长文件；执行脚本时保持目录与模式并核对摘要 |
-| 读取目标证据 | 源码、diff、讨论、提交历史、Actions/check runs/statuses | 跟踪调用关系并实际复现；必要时使用客户端自己的日志和运行工具 |
-| 记录与续接 | caller_reported 的 checkpoint，或版本漂移提示与旧记录 | 保存 checkpoint；复查变化涉及的行为和证据，保留未验证项 |
+默认govern只做目标分流；explain/investigate至少how，rationale至少why，review至少how与interrogate。fix/refactor包含对应playbook及verify-this；feature增加architect；performance增加benchmark-checklist。correct要求重复错误的历史证据、约束选择、旧错失败证明和规则执行表。
 
-MCP 核心工具为 governance_workflow、governance_list_skills、governance_get_skill、governance_read_resource 和 governance_read_context。旧两个业务示例工具继续保留，但不是普通治理的准入条件。
+conditional列出历史动机、跨函数设计、UI/TUI、TLA+等触发条件。命中后将对应完整id传入additionalSkills，返回计划即纳入其能力、版本及产物。review、explain、investigate、rationale不能加入修改类方法。服务无法替代调用方判断源码语义触发条件，不允许默默跳过已命中的要求。
 
-## 路由规则
+## 发现已有验证
 
-task 的 govern 默认加载 pstack/poteto-mode。仅提供仓库 URL 不说明项目已经有验证技能，不再默认进入维护。
+verify/maintain在目标固定提交上搜索.cursor/skills、.claude/skills、.agents/skills、.codex/skills和skills目录。行为验证识别Launch/Drive及同目录feature map；形式验证识别性质、工具和命令。没有候选才创建，有候选则维护；识别不是运行证明。
 
-- investigate/explain 进入 how，rationale 进入 why；review 进入 interrogate，保留“只报告，不修复”的原版限制。
-- fix、feature、refactor、performance 提供 poteto-mode 及对应原版 playbook 读取调用。
-- correct 提供原版重复错误纠正流程，保留历史反例、检查能失败和规则执行表要求。
-- verify/maintain 在固定目标提交上检查项目技能。搜索 .cursor/skills、.claude/skills、.agents/skills、.codex/skills 和 skills 目录；通过 Launch/Drive 章节及同目录 feature map 识别行为验证候选。
-- formal_verify/formal_maintain 查找含性质、工具及命令的形式验证候选；不会用行为 feature map 代替形式验证。
-- verificationPath 可以直接读取其它位置的 SKILL.md 及功能地图，不依赖整仓递归树。候选命中属于静态发现，返回 executionVerified: false，仍由原版技能定位和核查实际验证方法。
-- 搜索位置没有项目技能时进入 create；有验证候选时进入 maintain。树被截断、候选超过 30、读取失败或已有技能无法分类时返回 context_required 和原因，转入调查，不把搜索失败或非英语格式视为项目缺失。
-- resume 沿用 checkpoint 中的任务。通用任务可读取 session-pickup playbook；不会把所有续接变成验证维护。
+verificationPath可指定其它位置的SKILL.md。树截断、候选过多、读取失败或已有技能无法分类时返回context_required，转入调查，不能说项目没有验证。既有项目技能、每个feature文件和实际检查都需要由调用方读取及运行；executionVerified始终为false直到有真实执行证据，服务返回值本身不提升此项。
 
-capabilities 仅是客户端自报的能力列表，声明保存在 checkpoint 中。首次未报告为 unreported；缺项为 capability_required；reported_available 仍不是实际运行证明。续接省略声明时按历史声明保留缺项，来源标为 checkpoint_capabilities；历史声明满足要求时仍为 unreported，不据此宣称当前可用。显式传入当前列表（包括空数组）会替换历史声明；旧 checkpoint 没有该字段时仍为 unreported。专用 SDK、Canvas、hook 与自动化运行环境在目录中保持可识别。
+## 上下文一致性
 
-## 读取接口
+path、history和CI在请求解析得到的提交上读取。调用方从checkpoint传expectedRevision；PR再传expectedBaseRevision，前置检查不符即409。
 
-governance_list_skills 使用 query、plugin、kind、offset、limit，返回 total、hasMore、nextOffset。同名技能有不同插件 id；不按 name 悄悄覆盖。
+PR files接口本身跟随实时PR。服务读取前后比较head/base，发生漂移即409且不返回patch；跨页必须使用返回next，其中携带相同head/base。该方案检测请求边界可观察漂移，不声称GitHub实时接口具有原子快照；严格固定diff应由调用方检出head/base后运行git diff。讨论为当时读取的动态记录。
 
-governance_get_skill 返回完整正文，sha256 仅标识原始正文。独立的 adapter 字段解释工具、模型、目录、权限和证据的宿主映射。
+文本上下文上限、缺失patch和内容截断会明确标识；需要完整材料时使用调用方已有仓库工具。CI同时读取Actions、check runs、外部statuses，scope均为ci_only。
 
-governance_read_resource 的 path 是库内路径。读取原文中的相对链接时，relativeTo 是该原文返回的文件路径；服务只解析到清单内的资源。目录分页按条目，文本分页按字符；下一页始终使用 nextOffset。每页 sha256 指向完整原始文件。图片以 base64 返回。
+## 报告与续接
 
-标准 resources/list 使用游标分页，resources/read 返回完整文本或 blob；resources/templates/list 提供 governance://library/{+path}。旧唯一名称 URI 保持可读。不会通过资源 API 暴露服务密钥、策略文件或任意文件系统路径。
+checkpoint绑定target、task、计划内全部skillVersions和libraryVersion，可带additionalSkills、capabilities、verificationPath、summary、findings、steps。任一目标、计划或资源版本变化，返回context_changed、previousCheckpoint、previousCoverage:unverified，不转移旧产物。
 
-governance_read_context 的 section：
+record必须带checkpoint和report；其它action附report也必须带checkpoint。每个步骤记录skill、sha256、status和outputs，每个output包含name、summary和evidence。步骤不全、blocked、摘要不符或缺少具名产物时返回report_incomplete，并列出reportValidation.missing。完整自报返回caller_reported；reportValidation.executionVerified和顶层independentlyVerified仍为false。next指向首个未完成声明的技能，完整时为null。
 
-- overview：目标信息、实际版本、项目说明入口与技能库发现入口。
-- files：分页 PR 变更和 patch；长 patch 明确标记截断。
-- discussion：分页 Conversation、Review 和行内评论，保留来源。
-- history：固定提交的提交记录，可用 historyPath 过滤文件历史。
-- ci：同时读取 Actions、check runs、外部 statuses，全部标为 ci_only。
-- path：固定目标版本上的文本或目录；PR 可用 side: head/base。
+能力来自当前声明。未报告为unreported，缺项为capability_required；整个计划合并主技能、辅助技能和选定playbook的要求。续接省略声明保留缺项，历史可用声明仍降为unreported。状态优先级为context_changed、context_required、capability_required、report_incomplete及动作状态；细节分别在verification、execution、reportValidation中保留。
 
-## checkpoint 和结果
+HTTP请求体限制32KiB，报告最多16个步骤、每步12个产物，每个摘要1000字符、每个产物1–4个500字符证据引用。旧summary/findings仍可保存，但不足以完成最低流程。证据引用是客户端声明，服务不检查其真实性或存在性。
 
-checkpoint 由调用方保存。内容包括 target、task、skillVersions、libraryVersion，可附 capabilities、verificationPath、summary 和 findings。libraryVersion 覆盖完整来源清单、文件身份、技能元数据与适配说明，任何配套文件变化均保守地要求复查。
+## 验收范围
 
-target、任务、主 Skill 或资源包变化时返回 context_changed，旧记录位于 previousCheckpoint，旧覆盖为 unverified；不把旧报告静默转为新版本的覆盖。record 必须携带审查开始时返回的 checkpoint 和 report；其他 action 提交 report 时同样要求 checkpoint，在读取目标前拒绝缺少 checkpoint 的报告。record 最多接受 20 条简短发现，报告来源始终标为 caller_reported，不标独立通过；存在能力缺项时顶层状态仍为 capability_required。请求体上限 32 KiB。
+确定性测试覆盖保留原文身份、全部调用合约引用、最低计划、能力组合、报告缺项、版本失效、跨页PR漂移、冷启动隔离、旧接口及鉴权。构建生成两个Node24 Function并校验全部选取资源；打包产物运行同套测试。
 
-任务数据不进入服务数据库。start 仅准备方法与上下文；status 仅查询当前状态；服务没有隐式的定期目标任务或通用自动修复循环。
+pilot/verify-service.mjs --service可通过真实GitHub目标检查精选目录、usage、配套资源、最低计划、能力漏项、README/patch/history/CI和checkpoint续接；CI只读身份不能record。生产验收等待部署SHA与验收提交一致。接口验收不是全部技能的模型评估，TLC、浏览器或目标行为仍需实际执行。
 
-## 验收
+## 历史回归
 
-确定性测试覆盖来源字节、目录去重、相对引用、长文件和图片、原版关键步骤、创建/维护分流、缺失能力、截断发现、目标及配套资源漂移、旧接口和鉴权。构建后的两个 Function 运行同一套 REST/MCP 检查。
-
-pilot/verify-service.mjs --service 还通过真实 GitHub 目标检查：
-
-1. 分页发现全部 97 项条目，区分 94 个主技能和 3 份自动化说明。
-2. 加载原版入口及验证维护步骤，并分别读取 HTML/Canvas 同名实现。
-3. 读取相对 playbook、feature-map 示例和图片，验证摘要及标准 resources/read 一致性。
-4. 读取目标真实 README、PR patch 与提交历史，携带 checkpoint 续接。
-5. 对本服务仓库执行新验证入口发现；检查 CI 身份不能 record。
-
-生产验收等待健康入口的部署提交与验收提交一致后调用真实生产 REST/MCP。验收脚本输出方法和资源身份，不将代码部署 Ready 或本地测试结果当作生产通过。十个可供模型使用的只读问题记录在 [skill-evaluations.xml](../pilot/skill-evaluations.xml)；未运行模型评估时不声称已经运行。
-
-## 历史 #231 回归
-
-#231 用于同 checker 的候选/错误基线及可追溯工件回归。历史 [正式执行](https://github.com/proffitteoy/governance-mcp/actions/runs/45804976298) 与 [生产核验](https://github.com/proffitteoy/governance-mcp/actions/runs/45805169894) 保留。
-
-旧 governance-pilot.yml 仅供手动历史回归。固定提交、checker 和回执不限制普通目标，也不因读取某个上游 shipping playbook 而授权合并或部署。
+policy.json及手动governance-pilot.yml保留#231同checker候选/错误基线回执。只有runId加status进入旧lookup；普通任务不受固定案例限制。旧回执的来源验证只覆盖该固定案例，不代替任意目标的行为验证或合并后回归。
