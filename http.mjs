@@ -39,7 +39,7 @@ async function rpc(body, options) {
   if (body.jsonrpc !== "2.0" || typeof method !== "string" ||
       !(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) return fail(-32600,"Invalid request");
   let result;
-  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{},resources:{}}, serverInfo:{name:"governance",version:"0.4.0"},deployment};
+  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{},resources:{}}, serverInfo:{name:"governance",version:"0.5.0"},deployment};
   else if (method === "ping") result = {};
   else if (method === "tools/list") {
     const {legacyTools}=await import("./legacy.mjs");

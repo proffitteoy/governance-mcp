@@ -44,7 +44,7 @@ jobs:
           node pilot/verify-service.mjs --wait-production
           node pilot/verify-service.mjs --service "$TARGET" > "$RUNNER_TEMP/production.json"
           cat "$RUNNER_TEMP/production.json"
-          printf '### Production MCP accepted\n\nThe client discovered the full library, read original Skills and referenced resources, selected verification creation, read real PR/repository history and CI, and resumed governance through production.\n\nProduction: https://governance-mcp.vercel.app\n\nSource: `%s`\n' \
+          printf '### Production MCP accepted\n\nThe client discovered the curated library and invocation contracts, checked mandatory task skills and missing capabilities, read original Skills and resources, selected verification creation, read real PR/repository history and CI, and resumed governance through production.\n\nProduction: https://governance-mcp.vercel.app\n\nSource: `%s`\n' \
             "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
