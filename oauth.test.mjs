@@ -126,6 +126,7 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
   }
   const consent = await authorize();
   assert.equal(consent.status,200);
+  assert.equal(consent.headers.get("referrer-policy"),"same-origin","HTML form navigation must preserve Origin for the consent POST");
   assert.equal(consent.headers.get("location"),null);
   assert.match(consent.headers.get("content-security-policy"),/frame-ancestors 'none'/);
   const cookies = cookieHeader(consent), html = await consent.text();
@@ -136,6 +137,7 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
   const pending = /name="request" value="([^"]+)"/.exec(html)[1];
   const approve = (headers = {}) => form("/oauth/authorize",{request:pending,decision:"approve"},{origin:issuer,cookie:cookies,...headers});
   assert.equal((await approve({origin:"https://attacker.example"})).status,403);
+  assert.equal((await approve({origin:"null"})).status,403);
   assert.equal((await approve({cookie:""})).status,400);
   assert.equal((await form("/oauth/authorize",{request:pending,decision:"approve",csrf:"wrong"},{origin:issuer,cookie:"__Host-governance-csrf=wrong"})).status,400);
   const denied = await form("/oauth/authorize",{request:pending,decision:"deny"},{origin:issuer,cookie:cookies});
