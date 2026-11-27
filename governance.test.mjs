@@ -99,6 +99,43 @@ test("the calling AI can read actual instructions, patches, conversation and CI"
   assert.match(state.calls.at(-1),/&path=src%2Fvalue.ts$/);
 });
 
+test("PR patch reads reject head/base changes during collection and across pages",async()=> {
+  for(const field of ["revision","baseRevision"]) {
+    const state=fixture(),request={repository:state.repository,pullRequest:state.pullRequest,section:"files",limit:1};
+    const moving=async path=>{
+      const result=await state.get(path);
+      if(path.includes("/files?")) state[field]="9".repeat(40);
+      return result;
+    };
+    await assert.rejects(readContext(request,{github:moving}),error=>error.status===409 && /changed/.test(error.message));
+    state[field]=field==="revision" ? "1".repeat(40) : "2".repeat(40);
+    const page=await readContext(request,{github:state.get});
+    assert.equal(page.next.arguments.expectedRevision,state.revision);
+    assert.equal(page.next.arguments.expectedBaseRevision,state.baseRevision);
+    state[field]="8".repeat(40);state.calls=[];
+    await assert.rejects(readContext(page.next.arguments,{github:state.get}),error=>error.status===409);
+    assert.ok(!state.calls.some(path=>path.includes("/files?")),"stale pagination must fail before collecting patches");
+  }
+  const state=fixture();
+  await assert.rejects(readContext({repository:state.repository,pullRequest:state.pullRequest,section:"files",page:2},{github:state.get}),/expectedRevision/);
+});
+
+test("generic HTTP, coordinator and authentication load without legacy modules",()=> {
+  const child=spawnSync(process.execPath,["--input-type=module","-e",`
+    import {registerHooks} from "node:module";
+    registerHooks({load(url,context,next){
+      if(["/workflow.mjs","/legacy.mjs"].some(path=>url.endsWith(path)) || url.includes("/fflate/"))
+        throw Error("Unexpected legacy dependency: "+url);
+      return next(url,context);
+    }});
+    const {getSkill}=await import("./coordinator.mjs");
+    await import("./http.mjs");
+    await import("./actions-auth.mjs");
+    if(getSkill({name:"pstack/how"}).name!=="how") throw Error("Generic skill read failed");
+  `],{encoding:"utf8"});
+  assert.equal(child.status,0,child.stderr);
+});
+
 test("long-term checkpoints retain caller findings and invalidate coverage on changes",async()=> {
   const state=fixture(),options={github:state.get},input={target:state.repository,action:"start"};
   const initial=await govern(input,options);
@@ -157,7 +194,8 @@ test("reports require a checkpoint and cannot transfer coverage to a changed PR 
   const initial=await govern({...input,action:"start"},options);
   await assert.rejects(govern({...input,action:"record",checkpoint:initial.checkpoint},options),/report/i);
   const saved=await govern({...input,action:"record",checkpoint:initial.checkpoint,report},options);
-  assert.equal(saved.status,"caller_reported");
+  assert.equal(saved.status,"report_incomplete");
+  assert.equal(saved.reportValidation.status,"incomplete");
   assert.equal(saved.reportSource,"caller_reported");
   assert.equal(saved.independentlyVerified,false);
   state.revision="9".repeat(40);
@@ -167,6 +205,30 @@ test("reports require a checkpoint and cannot transfer coverage to a changed PR 
   assert.equal(changed.previousCheckpoint.summary,report.summary);
   assert.equal(changed.checkpoint.summary,undefined);
   assert.equal(changed.checkpoint.findings,undefined);
+});
+
+test("the curated source pack retains selected original bytes, licenses and verification gates",()=> {
+  const manifest=JSON.parse(readFileSync("skill-library.json","utf8"));
+  assert.equal(Object.keys(manifest.sources).length,4);
+  assert.equal(Object.keys(manifest.files).length,567);
+  for(const [path,record] of Object.entries(manifest.files)) {
+    const plugin=path.split("/")[0],local=`${manifest.sources[plugin].directory}/${path.slice(plugin.length+1)}`;
+    const bytes=readFileSync(local);
+    assert.equal(createHash("sha1").update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`),bytes])).digest("hex"),record.blob,path);
+    assert.equal(createHash("sha256").update(bytes).digest("hex"),record.sha256,path);
+  }
+  for(const plugin of Object.keys(manifest.sources)) assert.ok(readResource({path:`${plugin}/LICENSE`}).content.includes("MIT"));
+  assert.equal(librarySummary.skills,65);
+  assert.equal(librarySummary.automations,0);
+  assert.equal(skillCatalog.filter(s=>s.plugin==="pstack"&&s.kind!=="automation").length,47);
+  assert.match(getSkill({name:"correct"}).content,/## Fix and prove/);
+  assert.match(getSkill({name:"correct"}).content,/## Keep the rule table/);
+  const maintain=getSkill({name:"maintain-verification-skill"});
+  assert.match(maintain.content,/0\. \*\*Locate the target/);
+  assert.match(maintain.content,/4\. \*\*Live pass/);
+  assert.match(maintain.content,/6\. \*\*Ship or stop/);
+  assert.doesNotMatch(maintain.content,/Apply to ongoing repository governance/);
+  assert.equal(maintain.source.revision,"b1fbf4b60ac6813b4583ccc356850dafcf492665");
 });
 
 test("discovery is searchable, paginated, qualified and keeps runtime setup distinct",()=> {
@@ -412,89 +474,6 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
 });
 
 
-test("generic HTTP, coordinator and authentication load without legacy modules",()=> {
-  const child=spawnSync(process.execPath,["--input-type=module","-e",`
-    import {registerHooks} from "node:module";
-    registerHooks({load(url,context,next){
-      if(["/workflow.mjs","/legacy.mjs"].some(path=>url.endsWith(path)) || url.includes("/fflate/"))
-        throw Error("Unexpected legacy dependency: "+url);
-      return next(url,context);
-    }});
-    const {getSkill}=await import("./coordinator.mjs");
-    await import("./http.mjs");
-    await import("./actions-auth.mjs");
-    if(getSkill({name:"pstack/how"}).name!=="how") throw Error("Generic skill read failed");
-  `],{encoding:"utf8"});
-  assert.equal(child.status,0,child.stderr);
-});
-
-test("PR patch reads reject head/base changes during collection and across pages",async()=> {
-  for(const field of ["revision","baseRevision"]) {
-    const state=fixture(),request={repository:state.repository,pullRequest:state.pullRequest,section:"files",limit:1};
-    const moving=async path=>{
-      const result=await state.get(path);
-      if(path.includes("/files?")) state[field]="9".repeat(40);
-      return result;
-    };
-    await assert.rejects(readContext(request,{github:moving}),error=>error.status===409 && /changed/.test(error.message));
-    state[field]=field==="revision" ? "1".repeat(40) : "2".repeat(40);
-    const page=await readContext(request,{github:state.get});
-    assert.equal(page.next.arguments.expectedRevision,state.revision);
-    assert.equal(page.next.arguments.expectedBaseRevision,state.baseRevision);
-    state[field]="8".repeat(40);state.calls=[];
-    await assert.rejects(readContext(page.next.arguments,{github:state.get}),error=>error.status===409);
-    assert.ok(!state.calls.some(path=>path.includes("/files?")),"stale pagination must fail before collecting patches");
-  }
-  const state=fixture();
-  await assert.rejects(readContext({repository:state.repository,pullRequest:state.pullRequest,section:"files",page:2},{github:state.get}),/expectedRevision/);
-});
-
-test("the curated source pack retains selected original bytes, licenses and verification gates",()=> {
-  const manifest=JSON.parse(readFileSync("skill-library.json","utf8"));
-  assert.equal(Object.keys(manifest.sources).length,4);
-  assert.equal(Object.keys(manifest.files).length,567);
-  for(const [path,record] of Object.entries(manifest.files)) {
-    const plugin=path.split("/")[0],local=`${manifest.sources[plugin].directory}/${path.slice(plugin.length+1)}`;
-    const bytes=readFileSync(local);
-    assert.equal(createHash("sha1").update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`),bytes])).digest("hex"),record.blob,path);
-    assert.equal(createHash("sha256").update(bytes).digest("hex"),record.sha256,path);
-  }
-  for(const plugin of Object.keys(manifest.sources)) assert.ok(readResource({path:`${plugin}/LICENSE`}).content.includes("MIT"));
-  assert.equal(librarySummary.skills,65);
-  assert.equal(librarySummary.automations,0);
-  assert.equal(skillCatalog.filter(s=>s.plugin==="pstack"&&s.kind!=="automation").length,47);
-  assert.match(getSkill({name:"correct"}).content,/## Fix and prove/);
-  assert.match(getSkill({name:"correct"}).content,/## Keep the rule table/);
-  const maintain=getSkill({name:"maintain-verification-skill"});
-  assert.match(maintain.content,/0\. \*\*Locate the target/);
-  assert.match(maintain.content,/4\. \*\*Live pass/);
-  assert.match(maintain.content,/6\. \*\*Ship or stop/);
-  assert.doesNotMatch(maintain.content,/Apply to ongoing repository governance/);
-  assert.equal(maintain.source.revision,"b1fbf4b60ac6813b4583ccc356850dafcf492665");
-});
-
-test("every retained skill has an audited callable contract and all prerequisites remain readable",()=> {
-  const contracts=JSON.parse(readFileSync("skill-contracts.json","utf8"));
-  assert.equal(Object.keys(contracts.skills).length,65);
-  assert.equal(Object.keys(contracts.removed).length,32);
-  assert.equal(skillCatalog.filter(skill=>skill.kind==="principle").length,24);
-  for(const skill of skillCatalog) {
-    const loaded=getSkill({name:skill.id});
-    assert.ok(loaded.usage.inputs.length && loaded.usage.procedure.length,skill.id);
-    assert.ok(Object.keys(loaded.usage.outputs).length,skill.id);
-    assert.ok(!loaded.usage.readBefore.some(resource=>resource.path===loaded.path),"loading a skill must not ask to load itself again");
-    for(const resource of loaded.usage.readBefore) {
-      if(resource.readWith.tool==="governance_get_skill") assert.ok(getSkill(resource.readWith.arguments).content.length>0,resource.path);
-      else assert.ok(readResource(resource.readWith.arguments).content.length>0,resource.path);
-    }
-  }
-  for(const id of Object.keys(contracts.removed)) {
-    assert.ok(!skillCatalog.some(skill=>skill.id===id));
-    assert.throws(()=>getSkill({name:id}),/removed/);
-  }
-});
-
-
 test("task plans require actual research and combine playbook capabilities",async()=> {
   const expected={
     explain:["pstack/how"],rationale:["pstack/why"],review:["pstack/how","pstack/interrogate"],
@@ -527,4 +506,86 @@ test("task plans require actual research and combine playbook capabilities",asyn
   await assert.rejects(govern({repository:state.repository,task:"review",additionalSkills:["pstack/no-comments"]},options),/Read-only/);
   await assert.rejects(govern({repository:state.repository,additionalSkills:null},options));
   assert.equal(getSkill({name:"pstack/architect",capabilities:[]}).execution.status,"reported_available");
+});
+
+test("recording checks named outputs, skill versions, blocked steps and evidence without claiming execution",async()=> {
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"]};
+  const start=await govern({...input,action:"start"},options);
+  assert.deepEqual(Object.keys(start.plan.steps[0].outputs),["source_map","runtime_flow","boundaries","gaps"]);
+  const report={summary:"Fixture source investigation",steps:[{skill:"pstack/how",sha256:start.checkpoint.skillVersions["pstack/how"],status:"completed",
+    outputs:["source_map","runtime_flow","boundaries","gaps"].map(name=>({name,summary:"Fixture observation for "+name,evidence:["fixture://source/value.ts:1"]}))}]};
+  const record=async patch=>govern({...input,action:"record",checkpoint:start.checkpoint,report:{...report,...patch}},options);
+  assert.equal((await record({steps:undefined})).status,"report_incomplete");
+  const missing=structuredClone(report.steps);missing[0].outputs.pop();
+  const partial=await record({steps:missing});
+  assert.equal(partial.status,"report_incomplete");
+  assert.deepEqual(partial.reportValidation.missing[0].outputs,["gaps"]);
+  const blocked=structuredClone(report.steps);blocked[0].status="blocked";
+  assert.equal((await record({steps:blocked})).reportValidation.missing[0].reason,"step_blocked");
+  const stale=structuredClone(report.steps);stale[0].sha256="0".repeat(64);
+  assert.equal((await record({steps:stale})).reportValidation.missing[0].reason,"skill_version_changed");
+  const empty=structuredClone(report.steps);empty[0].outputs[0].evidence=[];
+  await assert.rejects(record({steps:empty}),/evidence/);
+  await assert.rejects(record({steps:[...report.steps,...report.steps]}),/duplicate/);
+  const complete=await record({});
+  assert.equal(complete.status,"caller_reported");
+  assert.equal(complete.reportValidation.status,"complete");
+  assert.equal(complete.reportValidation.executionVerified,false);
+  assert.equal(complete.independentlyVerified,false);
+  assert.deepEqual(complete.checkpoint.steps,report.steps);
+  assert.equal(complete.next,null);
+  state.revision="9".repeat(40);
+  const changed=await govern({...input,action:"resume",checkpoint:complete.checkpoint},options);
+  assert.equal(changed.status,"context_changed");
+  assert.equal(changed.checkpoint.steps,undefined);
+  assert.deepEqual(changed.previousCheckpoint.steps,report.steps);
+});
+
+test("every retained skill has an audited callable contract and all prerequisites remain readable",()=> {
+  const contracts=JSON.parse(readFileSync("skill-contracts.json","utf8"));
+  assert.equal(Object.keys(contracts.skills).length,65);
+  assert.equal(Object.keys(contracts.removed).length,32);
+  assert.equal(skillCatalog.filter(skill=>skill.kind==="principle").length,24);
+  for(const skill of skillCatalog) {
+    const loaded=getSkill({name:skill.id});
+    assert.ok(loaded.usage.inputs.length && loaded.usage.procedure.length,skill.id);
+    assert.ok(Object.keys(loaded.usage.outputs).length,skill.id);
+    assert.ok(!loaded.usage.readBefore.some(resource=>resource.path===loaded.path),"loading a skill must not ask to load itself again");
+    for(const resource of loaded.usage.readBefore) {
+      if(resource.readWith.tool==="governance_get_skill") assert.ok(getSkill(resource.readWith.arguments).content.length>0,resource.path);
+      else assert.ok(readResource(resource.readWith.arguments).content.length>0,resource.path);
+    }
+  }
+  for(const id of Object.keys(contracts.removed)) {
+    assert.ok(!skillCatalog.some(skill=>skill.id===id));
+    assert.throws(()=>getSkill({name:id}),/removed/);
+  }
+});
+
+
+test("verification scope changes invalidate completed reports and optional order stays stable",async()=> {
+  const state=fixture(),options={github:state.get};
+  for(const name of ["one","two"]) {
+    state.projectSkills["skills/"+name+"/SKILL.md"]="## Launch\nRun app.\n## Drive\nExercise behavior.";
+    state.projectSkills["skills/"+name+"/features/README.md"]="Feature map";
+  }
+  const input={repository:state.repository,task:"maintain",verificationPath:"skills/one/SKILL.md"};
+  const start=await govern(input,options);
+  const steps=start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Fixture evidence for one",evidence:["fixture://skills/one/"+name]}))}));
+  const saved=await govern({...input,action:"record",checkpoint:start.checkpoint,report:{summary:"One reviewed",steps}},options);
+  assert.equal(saved.reportValidation.status,"complete");
+  const changed=await govern({...input,action:"resume",verificationPath:"skills/two/SKILL.md",checkpoint:saved.checkpoint},options);
+  assert.equal(changed.status,"context_changed");
+  assert.equal(changed.checkpoint.steps,undefined);
+  assert.equal(changed.previousCheckpoint.summary,"One reviewed");
+  assert.equal(changed.verification.candidates[0].path,"skills/two/SKILL.md");
+  const first=await govern({repository:state.repository,task:"fix",additionalSkills:["pstack/tdd","pstack/architect"]},options);
+  const resumed=await govern({repository:state.repository,action:"resume",checkpoint:first.checkpoint,
+    additionalSkills:["pstack/architect","pstack/tdd"]},options);
+  assert.deepEqual(resumed.plan,first.plan);
+  assert.notEqual(resumed.status,"context_changed");
+  const prEdit=getSkill({name:"cursor-team-kit/make-pr-easy-to-review",capabilities:[]});
+  assert.equal(prEdit.execution.status,"capability_required");
+  assert.ok(prEdit.execution.missing.includes("github_write"));
 });

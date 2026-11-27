@@ -7,17 +7,17 @@ import { authenticateActions } from "./actions-auth.mjs";
 const protocol = "2025-06-18";
 const governanceTool = {
   name:"governance_workflow",
-  description:"Start or resume a user-supplied PR/repository task. Choose a task or load the task router; verify/maintain discover project verification first. Returns actual revisions, a complete Skill entry point, required client capabilities, and a checkpoint bound to the resource library. The calling AI executes the work.",
+  description:"Start or resume a PR/repository task. Returns actual revisions, mandatory skill read/start order, per-method prerequisites and named research/verification outputs. Combine all playbook capabilities. Record step reports with version hashes and evidence; missing outputs return report_incomplete. The calling AI executes and saves the checkpoint.",
   inputSchema:governanceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
 };
 const catalogTool = {name:"governance_list_skills",description:"Search the pinned plugin library by task words, plugin or kind. Returns qualified ids, complete descriptions, runtime requirements and source identities. Paginate using nextOffset. Automation setup instructions are distinguished from ordinary skills.",inputSchema:listSkillInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
-const skillTool = {name:"governance_get_skill",description:"Read an original, complete Skill by its plugin-qualified id from governance_list_skills. Returns exact source/hash, separate MCP client adaptation, requirements and a resource directory. Follow referenced playbooks, templates and scripts with governance_read_resource. Loading a skill does not execute it.",inputSchema:skillInputSchema,
+const skillTool = {name:"governance_get_skill",description:"Read a complete original Skill by qualified id. Also returns usage: required inputs, exact prerequisite read calls, procedure, capabilities, named outputs and caveats. Read the original and prerequisites; the usage contract is not a replacement. Removed skills return a reason. Loading does not execute.",inputSchema:skillInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
 const resourceTool = {name:"governance_read_resource",description:"Read a bundled playbook, reference, agent definition, script, template, image or license. List directories; paginate text/items with nextOffset. Resolve original relative links by passing the containing file as relativeTo. Every file is pinned and hash checked; no code is executed.",inputSchema:resourceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
-const contextTool = {name:"governance_read_context",description:"Read actual GitHub PR/repository instructions, files/directories, paginated PR patches, conversations, commit history or CI metadata (Actions, check runs and external statuses). The calling AI uses this context while following a Skill; CI metadata is not behavior proof.",inputSchema:contextInputSchema,
+const contextTool = {name:"governance_read_context",description:"Read GitHub instructions, source, patches, discussions, history and all CI metadata. Pass checkpoint expectedRevision and expectedBaseRevision. PR patch reads recheck refs and reject drift; paginate using returned next to preserve both commits. CI metadata is not behavior proof.",inputSchema:contextInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
 const tools = new Map([[governanceTool.name,[governanceTool,govern]],
   [catalogTool.name,[catalogTool,listSkills]],[skillTool.name,[skillTool,getSkill]],

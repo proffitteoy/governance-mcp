@@ -62,6 +62,14 @@ const targetProperties = {
 const tasks=Object.keys(taskWorkflows);
 const capabilitiesSchema={type:"array",uniqueItems:true,maxItems:capabilityNames.length,items:{enum:capabilityNames}};
 const additionalSkillsSchema={type:"array",uniqueItems:true,maxItems:6,items:{type:"string",maxLength:200}};
+const stepsSchema={type:"array",maxItems:16,items:{type:"object",additionalProperties:false,
+  required:["skill","sha256","status","outputs"],properties:{
+    skill:{type:"string",maxLength:200},sha256:{type:"string",pattern:"^[a-f0-9]{64}$"},status:{enum:["completed","blocked"]},
+    outputs:{type:"array",maxItems:12,items:{type:"object",additionalProperties:false,required:["name","summary","evidence"],properties:{
+      name:{type:"string",maxLength:100},summary:{type:"string",minLength:1,maxLength:1000},
+      evidence:{type:"array",minItems:1,maxItems:4,items:{type:"string",minLength:1,maxLength:500}},
+    }}},
+  }}};
 const checkpointSchema = {type:"object",additionalProperties:false,required:["target","skillVersions"],properties:{
   target:{type:"object",additionalProperties:false,required:["repository","revision"],properties:{
     repository:{type:"string"},pullRequest:{type:"integer",minimum:1},revision:{type:"string",pattern:"^[a-f0-9]{40}$"},
@@ -69,7 +77,7 @@ const checkpointSchema = {type:"object",additionalProperties:false,required:["ta
   skillVersions:{type:"object",additionalProperties:{type:"string",pattern:"^[a-f0-9]{64}$"}},
   libraryVersion:{type:"string",pattern:"^[a-f0-9]{64}$"},task:{enum:tasks},
   capabilities:capabilitiesSchema,
-  additionalSkills:additionalSkillsSchema,
+  additionalSkills:additionalSkillsSchema,steps:stepsSchema,
   verificationPath:{type:"string",maxLength:500},
   summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},
 }};
@@ -86,7 +94,7 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
     verificationPath:{type:"string",maxLength:500,description:"Optional known project verification SKILL.md, relative to the target repository."},
     checkpoint:checkpointSchema,
     report:{type:"object",additionalProperties:false,required:["summary"],properties:{
-      summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}}}},
+      summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},steps:stepsSchema}},
     runId:{type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER,
       description:"Optional legacy #231 evidence lookup only. Omit for normal PR/repository governance."},
   }};
@@ -386,6 +394,41 @@ function taskPlan(task,selected,additional=[]) {
     instructions:"Read and start methods in the listed order, including every readBefore resource. The primary method owns execution phases: weave TDD, measurement audits, surface control and model checking into its baseline/implementation/verification phases, rather than completing each helper before starting the next method. Reuse artifacts across methods. Loading is not completion; record named outputs with evidence and the original skill sha256 after the corresponding phase actually runs."};
 }
 
+function validateSteps(steps) {
+  if(steps===undefined) return;
+  requireValue(Array.isArray(steps) && steps.length<=16,"Use up to sixteen skill step reports.");
+  const seen=new Set();
+  for(const step of steps) {
+    fields(step,["skill","sha256","status","outputs"]);
+    requireValue(typeof step.skill==="string" && step.skill.length<=200 && !seen.has(step.skill) &&
+      typeof step.sha256==="string" && /^[a-f0-9]{64}$/.test(step.sha256) && ["completed","blocked"].includes(step.status) &&
+      Array.isArray(step.outputs) && step.outputs.length<=12,"Invalid or duplicate skill step report.");
+    seen.add(step.skill);
+    const outputs=new Set();
+    for(const output of step.outputs) {
+      fields(output,["name","summary","evidence"]);
+      requireValue(typeof output.name==="string" && /^[a-z][a-z0-9_]{0,99}$/.test(output.name) && !outputs.has(output.name) &&
+        typeof output.summary==="string" && output.summary.trim().length>0 && output.summary.length<=1000 &&
+        Array.isArray(output.evidence) && output.evidence.length>0 && output.evidence.length<=4 &&
+        output.evidence.every(item=>typeof item==="string" && item.trim().length>0 && item.length<=500),
+        "Each named output needs a nonempty summary and one to four evidence references.");
+      outputs.add(output.name);
+    }
+  }
+}
+
+function reportCoverage(plan,steps=[]) {
+  const missing=[];
+  for(const expected of plan.steps) {
+    const actual=steps.find(step=>step.skill===expected.skill);
+    const outputs=Object.keys(expected.outputs).filter(name=>!actual?.outputs.some(output=>output.name===name));
+    if(!actual || actual.status!=="completed" || actual.sha256!==expected.sha256 || outputs.length)
+      missing.push({skill:expected.skill,reason:!actual?"step_not_reported":actual.sha256!==expected.sha256?"skill_version_changed":actual.status!=="completed"?"step_blocked":"outputs_missing",outputs});
+  }
+  for(const step of steps) requireValue(plan.steps.some(expected=>expected.skill===step.skill),"Report only planned skills; add conditional skills with additionalSkills first.");
+  return {status:missing.length?"incomplete":"complete",missing,source:"caller_reported",executionVerified:false};
+}
+
 export async function govern(input,options={}) {
   fields(input,[...Object.keys(targetProperties),"action","task","capabilities","additionalSkills","verificationPath","checkpoint","report","runId"]);
   const selection=normalizeTarget(input),action=input.action ?? "inspect";
@@ -405,7 +448,8 @@ export async function govern(input,options={}) {
   const snap=await targetSnapshot(selection,options.github ?? githubClient());
   const previous=input.checkpoint;
   if (previous !== undefined) {
-    fields(previous,["target","skillVersions","libraryVersion","task","capabilities","additionalSkills","verificationPath","summary","findings"]);
+    fields(previous,["target","skillVersions","libraryVersion","task","capabilities","additionalSkills","verificationPath","summary","findings","steps"]);
+    validateSteps(previous.steps);
     executionRequirements([],previous.capabilities);
     requireValue(previous.target && typeof previous.target === "object" && !Array.isArray(previous.target) &&
       typeof previous.target.repository === "string" && sha(previous.target.revision) &&
@@ -432,11 +476,12 @@ export async function govern(input,options={}) {
   const versions=Object.fromEntries(plan.steps.map(step=>[step.skill,step.sha256]));
   const verificationPath=input.verificationPath??previous?.verificationPath;
   const changed=Boolean(previous && (!same(previous.target,snap.target) || !same(previous.skillVersions,versions) ||
-    previous.libraryVersion!==libraryVersion || (previous.task??"govern")!==task));
+    previous.libraryVersion!==libraryVersion || (previous.task??"govern")!==task || previous.verificationPath!==verificationPath));
   const report=input.report;
   if (report !== undefined) {
-    fields(report,["summary","findings"]);
-    requireValue(typeof report.summary === "string" && report.summary.length<=2000 &&
+    fields(report,["summary","findings","steps"]);
+    validateSteps(report.steps);
+    requireValue(typeof report.summary === "string" && report.summary.trim().length>0 && report.summary.length<=2000 &&
       (report.findings===undefined || (Array.isArray(report.findings) && report.findings.length<=20 &&
         report.findings.every(item=>typeof item === "string" && item.length<=500))),"Use a short summary and up to 20 textual findings.");
   }
@@ -449,6 +494,8 @@ export async function govern(input,options={}) {
   const retained=changed ? undefined : (report ?? previous);
   if (retained?.summary !== undefined) checkpoint.summary=retained.summary;
   if (retained?.findings !== undefined) checkpoint.findings=retained.findings;
+  if (retained?.steps !== undefined) checkpoint.steps=retained.steps;
+  const coverage=reportCoverage(plan,checkpoint.steps);
   const execution=executionRequirements([...new Set(plan.steps.flatMap(step=>step.requirements))],capabilities);
   if(input.capabilities===undefined && capabilities!==undefined) {
     execution.evidence="checkpoint_capabilities";
@@ -457,14 +504,15 @@ export async function govern(input,options={}) {
   }
   return {target:snap.target,overview:snap.overview,status:changed ? "context_changed" :
       selected.verification?.status==="incomplete" ? "context_required" : execution.status==="capability_required" ? "capability_required" :
+      action === "record" && coverage.status==="incomplete" ? "report_incomplete" :
       action === "record" ? "caller_reported" : action === "inspect" || action === "status" ? "ready" : "in_progress",
     executor:"calling_ai",independentlyVerified:false,checkpoint,checkpointStorage:"caller",
     ...(changed ? {previousCheckpoint:previous,previousCoverage:"unverified"} : {}),
-    ...(report ? {reportSource:"caller_reported"} : {}),plan,
+    ...(report ? {reportSource:"caller_reported"} : {}),reportValidation:coverage,plan,
     instructions:await instructionFiles(snap,options.github ?? githubClient()),library:librarySummary,skills:plan.steps.map(step=>skillByName(step.skill)),task,execution,
     routing:{reason:selected.reason,primarySkill:selected.skill.id,...(selected.playbook?{playbook:selected.playbook}:{})},
     ...(selected.verification?{verification:selected.verification}:{}),
-    next:{tool:"governance_get_skill",arguments:{name:plan.steps[0].skill,repository:snap.target.repository,
+    next:coverage.status==="complete" ? null : {tool:"governance_get_skill",arguments:{name:coverage.missing[0]?.skill??plan.steps[0].skill,repository:snap.target.repository,
       ...(input.capabilities!==undefined?{capabilities:input.capabilities}:{}),
       ...(snap.target.pullRequest ? {pullRequest:snap.target.pullRequest} : {ref:snap.target.revision})}},
     workflow:["Read repository instructions and relevant source with governance_read_context.",
