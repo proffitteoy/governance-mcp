@@ -26,6 +26,74 @@ test("feedback: GitHub failures identify the failed stage without guessing the c
   });
 });
 
+test("feedback: external snapshots continue checkpoints offline and invalidate reports when provenance or base changes",async()=> {
+  const options={github:async()=>{throw Error("External mode must not contact GitHub");}};
+  const input={repository:"example/private",pullRequest:221,task:"explain",externalContext:{revision:"a".repeat(40),baseRevision:"b".repeat(40),
+    evidence:["audit/pr-221.json"],files:[{path:"README.md",content:"Local fixed checkout"}]}};
+  const start=await govern({...input,action:"start"},options);
+  assert.equal(start.context.source,"caller_reported");
+  assert.equal(start.context.repositoryVerified,false);
+  const steps=start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",outputs:Object.keys(step.outputs).map(name=>({name,summary:"Source traced",evidence:["audit/source.md"]}))}));
+  const saved=await govern({...input,action:"record",checkpoint:start.checkpoint,report:{summary:"Source reviewed",steps,
+    coverage:[{category:"source",status:"passed",summary:"Fixed source reviewed",evidence:["audit/source.md"]},
+      {category:"database",status:"blocked",summary:"No local DB",evidence:[]}] }},options);
+  assert.equal(saved.status,"caller_reported");
+  assert.equal(saved.coverage.categories.source.status,"passed");
+  assert.equal(saved.coverage.categories.database.status,"blocked");
+  assert.equal(saved.coverage.categories.browser.status,"unreported");
+  assert.equal(saved.coverage.projectVerification,"unavailable");
+  const resumed=await govern({...input,action:"resume",checkpoint:saved.checkpoint},options);
+  assert.deepEqual(resumed.coverage,saved.coverage);
+  for(const change of [{baseRevision:"c".repeat(40)},{files:[{path:"README.md",content:"Changed context"}]}]) {
+    const changed=await govern({...input,externalContext:{...input.externalContext,...change},action:"resume",checkpoint:saved.checkpoint},options);
+    assert.equal(changed.status,"context_changed");
+    assert.equal(changed.checkpoint.coverage,undefined);
+    assert.equal(changed.coverage.categories.source.status,"unreported");
+  }
+  await assert.rejects(govern({...input,externalContext:{...input.externalContext,baseRevision:undefined}},options),/baseRevision/);
+});
+
+test("feedback: batch review keeps per-PR versions, errors and source coverage separate from verification",async()=> {
+  const first=fixture("example/api",221), second=fixture("example/web",234);
+  second.baseRevision="3".repeat(40);
+  const get=path=>path.startsWith("repos/example/api")?first.get(path):second.get(path);
+  const result=await govern({task:"review",action:"start",targets:[{repository:first.repository,pullRequest:221},{repository:second.repository,pullRequest:234}]},{github:get});
+  assert.equal(result.results.length,2);
+  assert.equal(result.results[0].checkpoint.target.baseRevision,first.baseRevision);
+  assert.equal(result.results[1].checkpoint.target.baseRevision,second.baseRevision);
+  assert.equal(result.summary.sourceReviewed,0);
+  assert.equal(result.summary.projectVerificationComplete,0);
+  const targets=result.results.map(item=>({repository:item.target.repository,pullRequest:item.target.pullRequest,checkpoint:item.checkpoint,
+    report:{summary:"Only source inspected",coverage:[{category:"source",status:"passed",summary:"Read source",evidence:["audit/source.md"]}]}}));
+  const saved=await govern({action:"record",targets},{github:get});
+  assert.equal(saved.summary.sourceReviewed,2);
+  assert.equal(saved.summary.methodsComplete,0);
+  assert.equal(saved.summary.projectVerificationComplete,0);
+  assert.equal(saved.summary.categories.browser.unreported,2);
+  first.baseRevision="4".repeat(40);
+  const changed=await govern({action:"resume",targets:saved.results.map(item=>({repository:item.target.repository,pullRequest:item.target.pullRequest,checkpoint:item.checkpoint}))},{github:get});
+  assert.equal(changed.results[0].status,"context_changed");
+  assert.equal(changed.summary.sourceReviewed,1);
+  await assert.rejects(govern({targets:[targets[0],targets[0]]},{github:get}),/distinct/);
+});
+
+test("feedback: batch context failure preserves other checkpoints and never counts CI metadata as browser verification",async()=> {
+  const state=fixture("example/web",234);
+  const denied=githubClient(undefined,async()=>new Response(null,{status:404}));
+  const get=path=>path.startsWith("repos/example/web")?state.get(path):denied(path);
+  const result=await govern({task:"review",targets:[{repository:state.repository,pullRequest:234},{repository:"example/private",pullRequest:221}]},{github:get});
+  assert.equal(result.status,"partial");
+  assert.equal(result.summary.contextUnavailable,1);
+  assert.ok(result.results[0].checkpoint);
+  assert.equal(result.results[1].diagnostics.stage,"pull_request");
+  assert.equal(result.summary.sourceReviewed,0);
+  const saved=await govern({repository:state.repository,pullRequest:234,action:"record",checkpoint:result.results[0].checkpoint,
+    report:{summary:"Only CI metadata",coverage:[{category:"ci",status:"passed",summary:"CI check metadata",evidence:["audit/ci.json"]}]}},{github:state.get});
+  assert.equal(saved.coverage.categories.browser.status,"unreported");
+  assert.equal(saved.coverage.categories.source.status,"unreported");
+  assert.equal(saved.reportValidation.status,"incomplete");
+});
+
 test("feedback: structured GitHub diagnostics distinguish rejected credentials, access, throttling, timeout and invalid response",async()=> {
   for(const [status,headers,code] of [[401,{},"github_authentication_failed"],[403,{},"github_access_forbidden"],
     [403,{"x-ratelimit-remaining":"0"},"github_rate_limited"],[429,{},"github_rate_limited"],[503,{},"github_unavailable"]]) {
@@ -609,6 +677,24 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   const file=(await rpc("tools/call",{name:"governance_read_context",arguments:{target:request.target,path:"AGENTS.md"}})).result.structuredContent;
   assert.match(file.content,/Read project docs/);
   assert.equal((await call("governance_read_context",{target:request.target,section:"ci"})).statuses[0].name,"External CI");
+  const previousFetch=globalThis.fetch;
+  globalThis.fetch=async(url,options)=>String(url).startsWith("https://api.github.com/repos/example/private")?
+    new Response("Never forward upstream response text",{status:404,headers:{"x-github-request-id":"TEST:404"}}):previousFetch(url,options);
+  const unavailable={repository:"example/private",pullRequest:221,action:"start",task:"explain"};
+  const restFailure=await post("workflow",unavailable);
+  assert.equal(restFailure.status,404);
+  const diagnostics=await restFailure.json();
+  assert.equal(diagnostics.diagnostics.stage,"pull_request");
+  const mcpFailure=(await rpc("tools/call",{name:"governance_workflow",arguments:unavailable})).result;
+  assert.equal(mcpFailure.isError,true);
+  assert.deepEqual(mcpFailure.structuredContent,diagnostics);
+  assert.deepEqual(JSON.parse(mcpFailure.content[0].text),diagnostics,"both MCP representations carry the same single payload");
+  const offline={...unavailable,externalContext:{revision:"a".repeat(40),baseRevision:"b".repeat(40),evidence:["audit/cli.json"],files:[]}};
+  assert.equal((await call("governance_workflow",offline)).context.source,"caller_reported");
+  const {action:batchAction,task:batchTask,...offlineTarget}=offline;
+  const batch=await (await post("workflow",{targets:[offlineTarget,{repository:state.repository}],action:batchAction,task:batchTask})).json();
+  assert.equal(batch.results.length,2);
+  assert.equal(batch.summary.contextUnavailable,0);
 });
 
 
