@@ -232,7 +232,7 @@ export default async function oauth(req,res) {
       res.statusCode = 200;
       return res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>连接 GitHub · Governance MCP</title>
 <h1>连接 Governance MCP</h1><p>客户端：<strong>${escapeHtml(client.client_name)}</strong>（名称由客户端自行提供）</p>
-<p>仅在你正在连接此客户端时继续。登录后，它可以读取治理技能并代表你查询仓库上下文、提交任务报告。</p>
+<p>仅在你正在连接此客户端时继续。登录后，它可以读取治理技能并代表你查询仓库上下文、提交任务报告。部署方另行允许你的账号时，它还可以提交 Lean 小文件到 Vercel 的隔离环境检查，消耗部署方的 Sandbox 额度。</p>
 <p>GitHub 授权范围：公开身份及公开仓库。此次登录不申请私有仓库、邮箱或写权限。</p>
 <p>授权结果将发回：<code>${escapeHtml(input.redirect_uri)}</code></p>
 <form method="post" action="/oauth/authorize"><input type="hidden" name="request" value="${escapeHtml(request)}">

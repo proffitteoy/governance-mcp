@@ -36,7 +36,7 @@ test("HTTP API and MCP share the plan, evidence and iteration", async t => {
   assert.equal((await call("initialize",{protocolVersion:"2025-06-18"})).result.protocolVersion,"2025-06-18");
   assert.equal((await post("mcp",{jsonrpc:"2.0",method:"notifications/initialized"})).status,202);
   const toolNames = (await call("tools/list",{})).result.tools.map(tool => tool.name);
-  assert.deepEqual(toolNames, ["governance_workflow","governance_list_skills","governance_get_skill","governance_read_resource","governance_read_context","registration_workflow","application_draft_clear_workflow"]);
+  assert.deepEqual(toolNames, ["governance_workflow","governance_list_skills","governance_get_skill","governance_read_resource","governance_read_context","governance_verify_lean","registration_workflow","application_draft_clear_workflow"]);
   const [name,draftName] = ["registration_workflow","application_draft_clear_workflow"];
   const request = {target:baseline,commitment,operation};
   assert.equal((await post("workflow",request,"wrong")).status,401);

@@ -1,6 +1,6 @@
 # governance-mcp
 
-代码治理的 MCP 服务：读取 GitHub 固定版本上下文，提供经过逐项审计的技能及调用合约，按任务规定最低调研和验证产物，比较由调用方保存的 checkpoint。调用方 AI 使用自身已获授权的工具执行，服务不内置模型或运行目标代码。
+代码治理的 MCP 服务：读取 GitHub 固定版本上下文，提供经过逐项审计的技能及调用合约，按任务规定最低调研和验证产物，比较由调用方保存的 checkpoint。调用方 AI 使用自身已获授权的工具执行；可选 Lean 检查在 Vercel Sandbox 中隔离运行，服务不内置模型。
 
 **目标和任务 → 仓库规范与实际调用链 → 必需方法及资料 → 调用方执行与验证 → 带版本和具名产物的报告。**
 
@@ -39,6 +39,7 @@ MCP：`https://governance-mcp.vercel.app/api/mcp`。协议 `2025-06-18`，Stream
 | governance_get_skill | 返回完整原文、来源摘要和独立 usage 调用合约 |
 | governance_read_resource | 读取原版配套资料，支持相对引用、目录和文本分页、图片 |
 | governance_read_context | 读取规范、源码、PR patch、讨论、历史及各类 CI 元数据 |
+| governance_verify_lean | 在 Vercel Sandbox 内检查 Lean 小文件及指定声明的公理；status 只读配置，不启动计算 |
 
 GitHub 登录默认允许所有 GitHub 用户，可配置允许列表。登录仅申请公开身份及公开仓库权限，不申请 `repo`、邮箱或 GitHub 写权限；服务只发 GET。OAuth 用户读取上下文时使用自己的 GitHub 授权，**不会回退到部署方 `GOVERNANCE_GITHUB_TOKEN`**。读取私仓可显式通过 `X-Governance-Github-Token` 提供调用方已有的读取凭据。部署方凭据只供服务密钥和受限 Actions 身份使用；因此服务密钥属于受信任的维护凭据，不应再分发给普通用户。生产验收的 Actions OIDC 身份只读，不能 record 或触发执行。
 
@@ -61,6 +62,26 @@ GitHub 登录默认允许所有 GitHub 用户，可配置允许列表。登录�
 - 历史动机、跨函数边界、UI/TUI 等条件要求在 `plan.conditional` 返回，命中后通过 `additionalSkills` 加入计划。只读任务拒绝加入会修改代码的技能。
 
 每个 `governance_get_skill` 的 `usage` 给出 inputs、readBefore、procedure、requirements、outputs 和 caveats。必须完整阅读原文及配套资料。目录 offset 按条目，文本 offset 按字符；用 nextOffset 继续读取。读取方法不证明完成执行。
+
+## Lean 远程检查
+
+Lean 执行也完全使用 Vercel：MCP 保持普通 Functions，工具链放在固定 Sandbox 快照中，不需要大包函数、外部服务器或调用方安装 Lean。支持 Lean 4.36.0 的基础库，无 Mathlib；源码最多 12KiB，指定 1–8 个完整声明名。每次使用独立、断网、1 vCPU 的临时 VM；Lean 内部内存限制 768MB、20 秒 CPU 和 25 秒墙钟上限，VM 的总超时为 45 秒。超时、资源中止、输出超过 16KiB、缺少或重复公理记录都不能判为完成。
+
+管理员先确认目标团队的 Sandbox 方案与额度。Hobby 在免费额度内可运行，超额停止创建；Pro 等方案按实际用量计费。本服务不自动升级方案或提供跨实例的个人费用上限。默认仅维护密钥可调用；OAuth 用户还需在 `GOVERNANCE_LEAN_ALLOWED_USERS` 中明确授权，Actions 只读身份不能调用。
+
+首次可在目标 Vercel 部署环境设置 `GOVERNANCE_PREPARE_LEAN=1`，构建会用固定官方地址及 SHA-256 准备工具链，关闭外网并生成快照，将其 ID 写入部署包。后续设置 `GOVERNANCE_LEAN_SNAPSHOT_ID` 复用该 ID，并移除准备标记，避免重复准备；快照设置 30 天未使用过期，失效后重新准备。已有 Vercel OIDC 上下文的管理员也可运行 `node lean.mjs --prepare`。准备和保存快照同样消耗 Sandbox 资源；未配置时工具返回 unavailable，不创建 VM。平台需向构建/函数提供有效 Vercel OIDC；认证失败保持不可用。
+
+```json
+{"name":"governance_verify_lean","arguments":{"action":"status"}}
+```
+
+```json
+{"name":"governance_verify_lean","arguments":{"source":"theorem identityProof (p : Prop) : p → p := fun h => h","theorems":["identityProof"]}}
+```
+
+结果为 checked、rejected 或 incomplete。checked 表示编译和标准公理检查完成，只允许 `propext`、`Classical.choice`、`Quot.sound`；`sorryAx` 与其他公理被拒绝。返回原始及实际编译输入摘要、快照和 Lean 版本、诊断及逐声明公理。独立 supervisor 降权后运行输入，限制输出并结束进程组；VM 最后停止，清理未确认时结果降为 incomplete。此工具不是对抗性证明认证，`independentlyVerified` 始终为 false，也不自动改变 workflow 的 caller_reported 证据或证明模型与产品代码相符。源码不上传到 GitHub，不传入服务凭据。
+
+2026-11-28 已在 Vercel Hobby 预览完成正确证明、sorry、额外公理、错误证明和超时五项真实 MCP 验收；生产部署须配置快照及执行用户允许列表。结果与边界见[可行性及验收记录](docs/formal-verification-feasibility.md#当前验证范围)。构建将 Sandbox SDK 打成 ESM，并检查在禁用实验性 `require(ESM)` 的 Node 环境中加载，避免云端传递依赖兼容问题。
 
 ## 版本与报告
 
@@ -90,12 +111,15 @@ record 必须携带原 checkpoint 和 report。报告中的 `steps` 逐项记录
 | `GOVERNANCE_KEY_SHA256` | 可选，仅为已有受信任自动化保留的服务密钥 SHA-256；不配置即可停用服务密钥 |
 | `GOVERNANCE_ALLOWED_ORIGIN` | 可选，仅允许此浏览器 Origin 调用 MCP/REST；同时提供 CORS 预检和授权发现响应头 |
 | `GOVERNANCE_GITHUB_TOKEN` | 可选，仅供服务密钥/Actions 请求使用的 GitHub 读取凭据 |
+| `GOVERNANCE_PREPARE_LEAN` | 可选，首次设置为 `1`，在 Vercel 构建中准备并打包 Lean 快照 ID；有现成快照时不重复准备 |
+| `GOVERNANCE_LEAN_SNAPSHOT_ID` | 可选，复用已准备且版本一致的 Lean 快照；优先于部署包配置 |
+| `GOVERNANCE_LEAN_ALLOWED_USERS` | 可选，允许调用 Lean 的 GitHub 用户名，逗号分隔；不配置时仅维护密钥可用 |
 
 生成加密密钥：`node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`，直接保存在部署方的密钥管理中。三个 OAuth 必需变量要一起配置；不完整配置返回 503，不能降级为无鉴权。轮换加密密钥会使现有注册、登录状态和服务令牌失效，客户端需重新连接。预览环境使用独立的公开地址、OAuth App 和密钥，避免与生产混用。不记录或提交任何明文凭据。
 
 OAuth 提供 `/.well-known/oauth-protected-resource/api/mcp`、`/.well-known/oauth-protected-resource/api/workflow` 和 `/.well-known/oauth-authorization-server`；401 包含 `WWW-Authenticate`。授权端点为 `/oauth/authorize`，注册、回调和交换端点分别为 `/oauth/register`、`/oauth/callback`、`/oauth/token`。服务令牌绑定 MCP 或 REST 的具体 resource，不能互换；REST 客户端须使用 `/api/workflow` resource 单独授权。
 
-向所有用户开放前，建议在 [Vercel WAF](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) 设置一条按 IP 的固定窗口限流，例如每 60 秒 120 次、超过返回 429，覆盖 `/api/mcp`、`/api/workflow`、`/api/oauth` 和 `/oauth/`，再按共享出口和实际调用量调整。限流在函数外执行，避免异常流量进入应用；单实例内存计数不能替代跨实例限流。本仓库不自动修改平台防火墙，发布时需核验生效。服务无模型推理或目标代码执行；OAuth 每次请求多一次 GitHub 身份查询，仍占用网络等待期间的内存和用户 GitHub API 额度。公开访问不保证总用量在免费额度内，应观察项目及同团队其他项目的 CPU、内存、调用数和流量。
+向所有用户开放前，建议在 [Vercel WAF](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) 设置一条按 IP 的固定窗口限流，例如每 60 秒 120 次、超过返回 429，覆盖 `/api/mcp`、`/api/workflow`、`/api/oauth` 和 `/oauth/`，再按共享出口和实际调用量调整。限流在函数外执行，避免异常流量进入应用；单实例内存计数不能替代跨实例限流。本仓库不自动修改平台防火墙，发布时需核验生效。服务无模型推理；可选 Lean 执行另消耗 Sandbox 资源。OAuth 每次请求多一次 GitHub 身份查询，仍占用网络等待期间的内存和用户 GitHub API 额度。公开访问不保证总用量在免费额度内，应观察项目及同团队其他项目的 CPU、内存、调用数和流量。
 
 浏览器每次先确认发起连接的客户端和精确回调地址，再跳转 GitHub。状态使用加密值及安全 Cookie 校验，注册仅支持公开客户端、授权码和 S256 PKCE。回调时尚不兑换 GitHub 授权码；兑换只在客户端提交正确 verifier 时进行，依赖 GitHub 授权码的一次性消费，在多实例间防止重放，无需新增会话数据库。此实现不提供注册管理或单独撤销某客户端的接口；如需停止授权，可撤销 GitHub OAuth App 授权，或由部署方调整用户列表、轮换加密密钥。协议依据见 [MCP 授权规范](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)及 [GitHub OAuth/PKCE](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)。
 
