@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { validateManifest, projectPlan, fingerprint, executionCoverage } from "./project-verification.mjs";
 import { govern } from "./coordinator.mjs";
-import { verifyProject } from "./verify-project.mjs";
+import { verifyProject, plannedTestFiles } from "./verify-project.mjs";
 
 const revision = "1".repeat(40), companion = "2".repeat(40);
 const manifest = {version:1,components:{web:{repository:"example/web",ref:"main"}},inputs:["fixture"],
@@ -27,12 +27,54 @@ function fixture() {
   return state;
 }
 function execution(plan) {
-  return {identity:plan.identity,checks:plan.checks.map(check => ({check:check.id,status:"passed",source:"caller_reported",command:check.command,
-    environment:"Node in synthetic environment",exitCode:0,assertions:check.properties.map(property => ({property,status:"passed",evidence:["logs/conflict.log"]})),artifacts:["logs/conflict.log"]}))};
+  return {identity:plan.identity,runnerSha256:plan.runner.sha256,checks:plan.checks.map(check => ({check:check.id,status:"passed",source:"caller_reported",command:check.command,
+    environment:"Node in synthetic environment",exitCode:0,assertions:check.properties.map(property => ({property,status:"passed",evidence:["logs/conflict.log"]})),artifacts:["logs/conflict.log"],
+    preflight:{node:process.version,requirements:[],testFiles:plannedTestFiles(check).map(pattern=>({pattern,files:[pattern]})),command:check.command,issues:[]}}))};
 }
 function steps(result) {
   return result.plan.steps.map(step => ({skill:step.skill,sha256:step.sha256,status:"completed",outputs:Object.keys(step.outputs).map(name => ({name,summary:"Observed execution",evidence:["logs/method.log"]}))}));
 }
+
+test("MCP refuses legacy passed reports without runner preflight evidence",async()=>{
+  const state=fixture(),start=await govern({repository:"example/api",task:"review",inputVersions:{fixture:"v1"}},{github:state.get});
+  const proof=execution(start.plan.verification);
+  for(const result of proof.checks) delete result.preflight;
+  delete proof.runnerSha256;
+  const recorded=await govern({repository:"example/api",action:"record",checkpoint:start.checkpoint,
+    report:{summary:"Legacy runner says passed",steps:steps(start),execution:proof}},{github:state.get});
+  assert.equal(recorded.status,"report_incomplete");
+  assert.ok(recorded.verificationValidation.missing.some(item=>item.reason==="preflight_not_reported"));
+  assert.equal(recorded.independentlyVerified,false);
+});
+
+test("MCP checks reported runtime and planned files even when command and assertions claim passed",()=>{
+  const indexed=structuredClone(manifest);
+  indexed.checks[0].command=["node","--test","present.test.mjs","missing.test.mjs"];
+  const plan=projectPlan(indexed,fingerprint(JSON.stringify(indexed)),{target:{repository:"example/api",revision}},undefined,{fixture:"v1"});
+  const valid=execution(plan);
+  assert.equal(executionCoverage(plan,valid).status,"complete");
+  for(const mutate of [
+    proof=>proof.checks[0].preflight.requirements=[{source:"target/.node-version",required:`${Number(process.versions.node.split(".")[0])+1}.0.0`}],
+    proof=>proof.checks[0].preflight.testFiles=proof.checks[0].preflight.testFiles.slice(0,1),
+    proof=>proof.checks[0].preflight.testFiles[1].files=[],
+    proof=>proof.checks[0].preflight.command=["node","--test","present.test.mjs"],
+    proof=>proof.checks[0].preflight.issues=["Unavailable test environment"],
+    proof=>proof.checks[0].preflight.node=null,
+    proof=>proof.runnerSha256="a".repeat(64),
+  ]) {
+    const proof=structuredClone(valid); mutate(proof);
+    assert.equal(executionCoverage(plan,proof).status,"incomplete");
+  }
+  const custom=structuredClone(valid); delete custom.runnerSha256;
+  assert.equal(executionCoverage(plan,custom).status,"complete","caller-owned execution is allowed with complete preflight evidence");
+  assert.equal(executionCoverage(plan,custom).independentlyVerified,false);
+  const nativeManifest=structuredClone(manifest);nativeManifest.checks[0].command=["cargo","test"];
+  const nativePlan=projectPlan(nativeManifest,fingerprint(JSON.stringify(nativeManifest)),{target:{repository:"example/api",revision}},undefined,{fixture:"v1"});
+  const nativeProof=execution(nativePlan);delete nativeProof.runnerSha256;nativeProof.checks[0].preflight.node=null;
+  assert.equal(executionCoverage(nativePlan,nativeProof).status,"complete","caller-owned native tools do not acquire a Node dependency");
+  const obsolete=structuredClone(valid);obsolete.runnerSha256="a".repeat(64);
+  assert.equal(executionCoverage(plan,obsolete).missing.find(item=>item.reason==="runner_version_changed").readWith.arguments.path,"verify-project.mjs");
+});
 
 test("feedback: exit zero alone cannot discharge a declared consumer coverage obligation",()=> {
   const bound=structuredClone(manifest);

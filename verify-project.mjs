@@ -13,8 +13,8 @@ const relativePath = value => typeof value==="string" && value.length>0 && value
   !/[\\:\0]/.test(value) && !value.split("/").some(part=>["..",".",".git",""].includes(part));
 
 // Deliberately bounded grammar: unsupported aliases/ranges block instead of being ignored.
-function matchesNode(constraint) {
-  const actual=process.versions.node.split(".").map(Number);
+export function matchesNode(constraint,version=process.versions.node) {
+  const actual=version.replace(/^v/,"").split(".").map(Number);
   const compare=version=>actual.reduce((difference,value,index)=>difference || Math.sign(value-version[index]),0);
   return constraint.split("||").some(alternative=> {
     const terms=alternative.trim().replace(/(>=|<=|>|<|\^|~|=)\s+/g,"$1").split(/\s+/);
@@ -41,11 +41,14 @@ function matchesNode(constraint) {
   });
 }
 
-async function preflight(check,root) {
-  const issues=[],expanded=new Map();
+export function plannedTestFiles(check) {
   const nodeTest=check.command[0]==="node" && check.command.includes("--test");
   const argumentsToExpand=nodeTest?check.command.slice(1).filter(value=>!value.startsWith("-") && (/(?:\.[cm]?[jt]sx?)$/.test(value) || /[*?\[]/.test(value))):[];
-  const patterns=[...new Set([...(check.testFiles??[]),...argumentsToExpand,...(check.coverage??[]).flatMap(binding=>binding.tests)])];
+  return [...new Set([...(check.testFiles??[]),...argumentsToExpand,...(check.coverage??[]).flatMap(binding=>binding.tests)])];
+}
+
+async function preflight(check,root) {
+  const issues=[],expanded=new Map(),patterns=plannedTestFiles(check);
   for(const pattern of patterns) {
     if(!relativePath(pattern)) throw Error("Use repository-relative planned test files or globs");
     const files=[];
@@ -60,7 +63,8 @@ async function preflight(check,root) {
     catch(error) { if(error.code!=="ENOENT") throw error; issues.push(`Missing consumer target: ${path}`); }
   }
   return {check:check.id,testFiles:[...expanded].map(([pattern,files])=>({pattern,files})),issues,
-    command:nodeTest?check.command.flatMap(value=>argumentsToExpand.includes(value)?expanded.get(value):[value]):check.command};
+    command:check.command[0]==="node" && check.command.includes("--test")?
+      check.command.flatMap((value,index)=>index>0 && expanded.has(value)?expanded.get(value):[value]):check.command};
 }
 
 export async function verifyProject(args = process.argv.slice(2), root = process.cwd()) {
@@ -142,13 +146,14 @@ export async function verifyProject(args = process.argv.slice(2), root = process
   }
   for(const requirement of requirements) if(!matchesNode(requirement.required)) issues.push(`Node requirement ${requirement.source}: ${requirement.required}; actual ${process.version} (${process.execPath}). Version mismatch or unsupported constraint.`);
   const preflights=await Promise.all(checks.map(check=>preflight(check,root)));
-  const identity = {manifestSha256:hash(raw),targets:sorted(targets),features:selected,inputVersions:sorted(inputVersions)};
+  const runnerSha256=hash((await readFile(new URL(import.meta.url),"utf8")).replaceAll("\r\n","\n"));
+  const identity = {manifestSha256:hash(raw),runnerSha256,targets:sorted(targets),features:selected,inputVersions:sorted(inputVersions)};
   const plan = {...identity,identity:hash(JSON.stringify(identity)),checks,issues,
     preflight:{node:process.version,executable:process.execPath,requirements,checks:preflights}};
   if (planOnly) return {plan};
   await mkdir(output,{recursive:true});
   const results = [];
-  const environment = `platform=${process.platform}/${process.arch}; node=${process.version}; runner=${hash(await readFile(new URL(import.meta.url)))}; inputs=${JSON.stringify(sorted(inputVersions))}`;
+  const environment = `platform=${process.platform}/${process.arch}; node=${process.version}; runner=${runnerSha256}; inputs=${JSON.stringify(sorted(inputVersions))}`;
   // Secrets are inherited by the child, never serialized or printed by this runner.
   const env = {...process.env};
   const pathKey=Object.keys(env).find(key=>key.toLowerCase()==="path")??"PATH";
@@ -159,6 +164,8 @@ export async function verifyProject(args = process.argv.slice(2), root = process
     const prepared=preflights.find(item=>item.check===check.id);
     const missing = (check.requires ?? []).filter(key => !env[key]);
     const platformUnavailable = check.platforms && !check.platforms.includes(process.platform);
+    const preflightIssues=[...issues,...prepared.issues,...missing.map(name=>`Missing environment ${name}`),
+      ...(platformUnavailable?[`Required platforms: ${check.platforms.join(",")}; actual: ${process.platform}`]:[])];
     const log = join(output,`${check.id}.log`);
     let exitCode = null, failureType, status = "incomplete";
     if (issues.some(issue => !issue.startsWith("Uncommitted ")) || missing.length || platformUnavailable || prepared.issues.length) {
@@ -194,7 +201,8 @@ export async function verifyProject(args = process.argv.slice(2), root = process
       await writeFile(log,"\nConsumer coverage needs caller import_trace or mutation evidence; exit zero alone is insufficient.\n",{flag:"a"});
     }
     results.push({check:check.id,status,source:"caller_reported",command:check.command,environment,exitCode,
-      ...(failureType ? {failureType} : {}),assertions,artifacts:[log]});
+      ...(failureType ? {failureType} : {}),assertions,artifacts:[log],
+      preflight:{node:process.version,requirements,testFiles:prepared.testFiles,command:prepared.command,issues:preflightIssues}});
     process.stdout.write(`${check.id}: ${status}\n`);
   }
   // Changes during execution invalidate every result, including companion updates.
@@ -204,7 +212,7 @@ export async function verifyProject(args = process.argv.slice(2), root = process
       issues.push(`${name} changed while checks ran`);
     }
   }
-  const report = {summary:"Project verification execution; read individual checks and logs.",execution:{identity:plan.identity,checks:results}};
+  const report = {summary:"Project verification execution; read individual checks and logs.",execution:{identity:plan.identity,runnerSha256,checks:results}};
   const categories=[...new Set(checks.map(check=>check.category).filter(Boolean))];
   if(categories.length) report.coverage=categories.map(category=> {
     const group=results.filter(result=>checks.find(check=>check.id===result.check).category===category);
