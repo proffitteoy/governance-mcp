@@ -7,6 +7,8 @@ const manifest = JSON.parse(readFileSync(new URL("./skill-library.json",import.m
 const contracts = JSON.parse(readFileSync(new URL("./skill-contracts.json",import.meta.url),"utf8"));
 export const taskWorkflows = contracts.tasks;
 export const playbookContracts = contracts.playbooks;
+export const skillPhases = ["understand","design","implement","verify","review","deliver"];
+export const skillDiscoveryInstructions = "When choosing a method for code explanations, design, fixes, reviews, verification, CI or PR delivery, browse governance_list_skills with kind=skill and the current phase. Compare selection.useWhen, notWhen and related before loading the chosen original with governance_get_skill. Use how for current code flow, why for historical rationale, verify-this for a known claim, arena for competing candidates, and swarm for parallel slices. Recheck helpers when the situation or phase changes; use additionalSkills to add applicable methods to a workflow. Short Chinese/English queries help locate candidates; scores are lexical matches, not a selection or authorization. Omit query if no candidate fits. Principles supplement matching methods, not every task.";
 const adapterBytes = readFileSync(new URL("./docs/skill-client.md",import.meta.url));
 export const clientAdapter = {path:"governance/client.md",uri:"governance://library/governance/client.md",
   mimeType:"text/markdown",sha256:digest(adapterBytes),content:adapterBytes.toString("utf8")};
@@ -60,9 +62,15 @@ export const skillCatalog = Object.keys(manifest.files).flatMap(path=>{
   const contract=contracts.skills[`${plugin}/${name}`];
   if(!contract) throw new Error(`Skill has no audited invocation contract: ${plugin}/${name}`);
   const kind=automation ? "automation" : name.startsWith("principle-") ? "principle" : "skill";
+  const selection=contract.selection;
+  if(!selection?.useWhen || !selection.notWhen || !selection.phases?.length || !selection.keywords?.length ||
+      selection.phases.some(phase=>!skillPhases.includes(phase)) || !Array.isArray(selection.related) ||
+      selection.related.some(item=>!Object.hasOwn(contracts.skills,item.skill) || !item.when))
+    throw new Error(`Skill has no valid selection guidance: ${plugin}/${name}`);
   return [{id:`${plugin}/${automation ? `${automation[2]}/` : ""}${name}`,name,plugin,kind,path,
     description:metadata(content,"description"),sha256:manifest.files[path].sha256,uri:uriFor(path),
     invocation:metadata(content,"disable-model-invocation")==="true" ? "explicit" : "task_matched",
+    mode:contract.mode,inputs:contract.inputs,selection,
     executionMode:"calling_ai",requirements:contract.requirements,requiredOutputs:Object.keys(contract.outputs),source:sourceFor(path)}];
 }).sort((a,b)=>a.id.localeCompare(b.id,"en"));
 export const libraryVersion = digest(JSON.stringify({manifest,contracts,adapter:clientAdapter.sha256,catalog:skillCatalog}));
@@ -101,19 +109,43 @@ export function readGovernanceSkill(name,capabilities) {
 }
 
 export const listSkillInputSchema = {type:"object",additionalProperties:false,properties:{
-  query:{type:"string",maxLength:200},plugin:{enum:Object.keys(manifest.sources)},kind:{enum:["skill","principle","automation"]},
+  query:{type:"string",maxLength:200,description:"Short situation or keywords in Chinese or English. Ranked lexical discovery, not an automatic skill choice; omit to browse."},
+  phase:{enum:skillPhases,description:"Optional current work phase; use selection.useWhen/notWhen and related skills to decide what applies."},
+  plugin:{enum:Object.keys(manifest.sources)},kind:{enum:["skill","principle","automation"]},
   offset:{type:"integer",minimum:0},limit:{type:"integer",minimum:1,maximum:50,default:20}}};
+
+const searchText = value => value.normalize("NFKC").toLowerCase().trim();
+function skillMatch(skill,query) {
+  const compact=value=>searchText(value).replace(/\s+/g,"");
+  const keywords=skill.selection.keywords.map(searchText);
+  const fields=[[skill.id,12],[keywords.join(" "),8],[skill.selection.useWhen,4],
+    [skill.description,2],[skill.inputs.join(" "),1],[skill.requirements.join(" "),1]].map(([value,weight])=>[searchText(value),weight]);
+  const terms=query.split(/\s+/).filter(Boolean),matched=[];
+  let score=0;
+  for(const term of terms) {
+    const weight=fields.find(([value])=>value.includes(term))?.[1]??0;
+    if(weight) {score+=weight;matched.push(term);}
+  }
+  const phrases=keywords.filter(word=>compact(query).includes(compact(word)));
+  if(phrases.length) score+=phrases.some(word=>compact(word)===compact(query)) ? 24 : 16;
+  if(query===searchText(skill.id) || query===searchText(skill.name)) score+=1000;
+  return {score,terms:[...new Set([...matched,...phrases])]};
+}
 export function listSkills(input={}) {
-  if(!input || typeof input!=="object" || Array.isArray(input) || Object.keys(input).some(k=>!Object.hasOwn(listSkillInputSchema.properties,k))) throw new TypeError("Use query, plugin, kind, offset and limit.");
-  const {query="",plugin,kind,offset=0,limit=20}=input;
+  if(!input || typeof input!=="object" || Array.isArray(input) || Object.keys(input).some(k=>!Object.hasOwn(listSkillInputSchema.properties,k))) throw new TypeError("Use query, phase, plugin, kind, offset and limit.");
+  const {query="",phase,plugin,kind,offset=0,limit=20}=input;
   if(typeof query!=="string" || query.length>200 || (plugin!==undefined && !Object.hasOwn(manifest.sources,plugin)) ||
+    (phase!==undefined && !skillPhases.includes(phase)) ||
     (kind!==undefined && !["skill","principle","automation"].includes(kind)) || !Number.isSafeInteger(offset) || offset<0 ||
     !Number.isSafeInteger(limit) || limit<1 || limit>50) throw new TypeError("Invalid skill filter or page; use a limit between 1 and 50.");
-  const terms=query.toLowerCase().split(/\s+/).filter(Boolean);
-  const filtered=skillCatalog.filter(s=>(!plugin||s.plugin===plugin)&&(!kind||s.kind===kind)&&
-    terms.every(term=>`${s.id} ${s.description} ${s.requirements.join(" ")}`.toLowerCase().includes(term)));
+  const normalized=searchText(query);
+  const filtered=skillCatalog.filter(s=>(!plugin||s.plugin===plugin)&&(!kind||s.kind===kind)&&(!phase||s.selection.phases.includes(phase)))
+    .map(skill=>normalized ? {...skill,match:skillMatch(skill,normalized)} : skill)
+    .filter(skill=>!normalized || skill.match.score>0);
+  if(normalized) filtered.sort((a,b)=>b.match.score-a.match.score || a.id.localeCompare(b.id,"en"));
   return {library:librarySummary,skills:filtered.slice(offset,offset+limit),total:filtered.length,offset,limit,
-    hasMore:offset+limit<filtered.length,nextOffset:offset+limit<filtered.length ? offset+limit : null};
+    hasMore:offset+limit<filtered.length,nextOffset:offset+limit<filtered.length ? offset+limit : null,
+    guidance:skillDiscoveryInstructions};
 }
 
 export const resourceInputSchema={type:"object",additionalProperties:false,required:["path"],properties:{
@@ -167,7 +199,7 @@ export function listResources(cursor) {
     offset=parsed.offset;
   }
   const resources=[{uri:clientAdapter.uri,name:"governance/client",description:"Read before following upstream skills in this MCP client.",mimeType:"text/markdown"},
-    ...skillCatalog.map(s=>({uri:s.uri,name:s.id,description:s.description,mimeType:"text/markdown"}))];
+    ...skillCatalog.map(s=>({uri:s.uri,name:s.id,description:s.selection.useWhen,mimeType:"text/markdown"}))];
   return {resources:resources.slice(offset,offset+30),...(offset+30<resources.length ?
     {nextCursor:Buffer.from(JSON.stringify({version:libraryVersion,offset:offset+30})).toString("base64url")} : {})};
 }

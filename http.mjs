@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, listResources, readMcpResource } from "./skills.mjs";
+import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, listResources, readMcpResource, skillDiscoveryInstructions } from "./skills.mjs";
 import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, skillInputSchema, contextInputSchema } from "./coordinator.mjs";
 import { deployment } from "./deployment.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
@@ -12,7 +12,7 @@ const governanceTool = {
   inputSchema:governanceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
 };
-const catalogTool = {name:"governance_list_skills",description:"Search the pinned plugin library by task words, plugin or kind. Returns qualified ids, complete descriptions, runtime requirements and source identities. Paginate using nextOffset. Automation setup instructions are distinguished from ordinary skills.",inputSchema:listSkillInputSchema,
+const catalogTool = {name:"governance_list_skills",description:"Use when choosing which skill fits a code explanation, design, fix, review, verification, CI failure or PR delivery. Browse kind=skill by phase, or search short Chinese/English situation keywords. Compare selection.useWhen, notWhen and related; scores locate candidates, not choose them. Read the selected original with governance_get_skill. Principles are conditional helpers. Paginate using nextOffset.",inputSchema:listSkillInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
 const skillTool = {name:"governance_get_skill",description:"Read a complete original Skill by qualified id. Also returns usage: required inputs, exact prerequisite read calls, procedure, capabilities, named outputs and caveats. Read the original and prerequisites; the usage contract is not a replacement. Removed skills return a reason. Loading does not execute.",inputSchema:skillInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
@@ -41,7 +41,7 @@ async function rpc(body, options) {
   if (body.jsonrpc !== "2.0" || typeof method !== "string" ||
       !(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) return fail(-32600,"Invalid request");
   let result;
-  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{},resources:{}}, serverInfo:{name:"governance",version:"0.5.0"},deployment};
+  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{},resources:{}}, serverInfo:{name:"governance",version:"0.5.0"},instructions:skillDiscoveryInstructions,deployment};
   else if (method === "ping") result = {};
   else if (method === "tools/list") {
     const {legacyTools}=await import("./legacy.mjs");

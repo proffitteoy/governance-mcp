@@ -23,7 +23,29 @@
       "caveats": [
         "实际执行验证增加command_execution；交互终端检查增加terminal_control。",
         "不把示例命令视为目标项目已有功能。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "设计或审查CLI命令、参数、help、错误及非交互自动化接口时。",
+        "notWhen": "需要实际驱动交互式CLI/TUI或复现挂起时，选择control-cli。",
+        "phases": [
+          "design",
+          "review"
+        ],
+        "keywords": [
+          "CLI设计",
+          "命令行设计",
+          "非交互",
+          "help",
+          "cli flags",
+          "agent friendly CLI"
+        ],
+        "related": [
+          {
+            "skill": "cursor-team-kit/control-cli",
+            "when": "需要启动并驱动终端交互，而非只审查命令接口设计时。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/check-compiler-errors": {
       "inputs": [
@@ -49,7 +71,28 @@
       "mode": "workspace_write",
       "caveats": [
         "正文包含修复，不应在只读审查中自动应用。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "当前编译或类型检查失败，需要运行项目命令并定位修复时。",
+        "notWhen": "只有只读审查请求时不自动修复；PR附着检查失败且需要日志及交付跟进时选择fix-ci。",
+        "phases": [
+          "implement",
+          "verify"
+        ],
+        "keywords": [
+          "编译失败",
+          "类型检查",
+          "typecheck",
+          "compiler errors",
+          "compile failure"
+        ],
+        "related": [
+          {
+            "skill": "cursor-team-kit/fix-ci",
+            "when": "故障来自PR附着CI检查，需要读取job日志及修复交付时。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/control-cli": {
       "inputs": [
@@ -78,7 +121,33 @@
       "caveats": [
         "POSIX示例按当前宿主真实PTY能力适配，不在Windows假称支持pty模块。",
         "不向受控会话输入凭据或破坏性命令。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要真实驱动CLI/TUI，复现终端挂起、提示流程、启动或内存回归时。",
+        "notWhen": "纯命令行接口设计用cli-for-agents；普通HTTP或库行为不需要终端控制。",
+        "phases": [
+          "implement",
+          "verify"
+        ],
+        "keywords": [
+          "CLI交互",
+          "TUI",
+          "终端挂起",
+          "终端验证",
+          "interactive CLI",
+          "terminal harness"
+        ],
+        "related": [
+          {
+            "skill": "cli-for-agent/cli-for-agents",
+            "when": "只讨论命令参数、help或自动化接口设计时。"
+          },
+          {
+            "skill": "cursor-team-kit/verify-this",
+            "when": "需要核验明确主张时，终端控制作为其实际观察手段。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/control-ui": {
       "inputs": [
@@ -108,7 +177,29 @@
       "caveats": [
         "必须遵守当前宿主指定的浏览器API和安全边界，不能因上游Playwright示例改用被禁止的控制方式。",
         "不为一次探针新增项目依赖，优先宿主已有工具。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要真实操作Web、GUI或Electron界面，复现交互、截图或性能问题时。",
+        "notWhen": "纯源码解释、HTTP或库测试不需要浏览器；不能由此推导界面已验证。",
+        "phases": [
+          "implement",
+          "verify"
+        ],
+        "keywords": [
+          "界面验证",
+          "浏览器",
+          "UI复现",
+          "截图",
+          "GUI",
+          "browser harness"
+        ],
+        "related": [
+          {
+            "skill": "cursor-team-kit/verify-this",
+            "when": "需要比较明确界面主张的前后行为时，提供真实界面证据。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/deslop": {
       "inputs": [
@@ -131,7 +222,32 @@
       "caveats": [
         "实际运行回归增加command_execution。",
         "不是大规模重构入口，也不自动清理未改历史代码。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要清理当前diff里的AI生成代码噪声、冗余防御和偏离仓库风格的改动时。",
+        "notWhen": "普通文字表达用unslop；不要扩展成清理未修改历史代码或大规模重构。",
+        "phases": [
+          "implement",
+          "review"
+        ],
+        "keywords": [
+          "清理代码噪声",
+          "AI代码",
+          "代码风格",
+          "deslop",
+          "code slop"
+        ],
+        "related": [
+          {
+            "skill": "pstack/unslop",
+            "when": "要改善的是解释或技术文字，而非产品代码时。"
+          },
+          {
+            "skill": "pstack/no-comments",
+            "when": "目标明确是整理注释并将真实约束编码进代码时。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/fix-ci": {
       "inputs": [
@@ -160,7 +276,32 @@
       "caveats": [
         "保留正文push语义，所以基础需要git_write/github_write及相应用户授权。",
         "不能只看GitHub Actions而忽略外部checks；不修改身份或绕过hooks。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "PR的CI失败或附着检查报错，需要读取完整日志、做针对性修复及获授权交付时。",
+        "notWhen": "需要持续等到所有检查结束并循环处理新失败时用loop-on-ci；只读查状态不启动修复。",
+        "phases": [
+          "implement",
+          "verify"
+        ],
+        "keywords": [
+          "CI失败",
+          "修复CI",
+          "failed checks",
+          "fix CI",
+          "check failure"
+        ],
+        "related": [
+          {
+            "skill": "cursor-team-kit/loop-on-ci",
+            "when": "用户要求持续跟进CI直到终态，并在授权范围内处理后续失败时。"
+          },
+          {
+            "skill": "cursor-team-kit/check-compiler-errors",
+            "when": "已经确定问题只是本地编译或类型检查失败时。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/fix-merge-conflicts": {
       "inputs": [
@@ -186,7 +327,22 @@
       "mode": "workspace_write",
       "caveats": [
         "本文明确不push或tag；不额外要求github_write。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "Git已出现合并冲突，需要根据双方意图解决并验证冲突结果时。",
+        "notWhen": "普通实现分歧先设计讨论；本方法本身不推送或打tag。",
+        "phases": [
+          "implement",
+          "deliver"
+        ],
+        "keywords": [
+          "合并冲突",
+          "解决冲突",
+          "merge conflict",
+          "conflict resolution"
+        ],
+        "related": []
+      }
     },
     "cursor-team-kit/get-pr-comments": {
       "inputs": [
@@ -211,7 +367,27 @@
       "caveats": [
         "可由服务context读取完成；仅选择CLI执行方式时才需要command_execution。",
         "只读取不要求github_write，也不自动发表评论。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要读取并汇总明确PR的review和conversation意见时。",
+        "notWhen": "读取意见不等于审查代码，也不自动发表评论或实施修复。",
+        "phases": [
+          "understand",
+          "review"
+        ],
+        "keywords": [
+          "PR评论",
+          "审查意见",
+          "review comments",
+          "PR discussion"
+        ],
+        "related": [
+          {
+            "skill": "pstack/interrogate",
+            "when": "需要根据代码与真实复现独立寻找缺陷时。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/loop-on-ci": {
       "inputs": [
@@ -238,7 +414,29 @@
       "caveats": [
         "真正修复并push时增加git_write/github_write；纯watch分支不需要写权限。",
         "不要创建automation代替当前任务watch；禁止为强行通过而跳过hooks。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "用户要求持续跟进PR检查、等待CI终态，并在授权范围内循环修复失败时。",
+        "notWhen": "只处理当前一次失败用fix-ci；纯watch分支不需要推送，不能由监控要求推导写入授权。",
+        "phases": [
+          "verify",
+          "deliver"
+        ],
+        "keywords": [
+          "等待CI",
+          "持续跟进CI",
+          "CI直到通过",
+          "monitor CI",
+          "watch checks",
+          "loop on CI"
+        ],
+        "related": [
+          {
+            "skill": "cursor-team-kit/fix-ci",
+            "when": "只需诊断并修复当前已知失败，不持续监控时。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/make-pr-easy-to-review": {
       "inputs": [
@@ -265,7 +463,32 @@
       "caveats": [
         "只编辑PR说明增加github_write；真正改历史才增加command_execution/git_write。",
         "force-push或历史重写需要具体用户授权；不能把普通整理说明当成授权。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "已有PR需要整理提交、说明核心改动、减少机械噪声或补reviewer指引时。",
+        "notWhen": "不用于改变产品行为；整理说明不代表获准重写历史。新开PR用new-branch-and-pr。",
+        "phases": [
+          "deliver"
+        ],
+        "keywords": [
+          "整理PR",
+          "拆分提交",
+          "整理commits",
+          "方便审查",
+          "tidy PR",
+          "reviewable commits"
+        ],
+        "related": [
+          {
+            "skill": "cursor-team-kit/new-branch-and-pr",
+            "when": "尚无PR且用户要求完成变更后创建PR时。"
+          },
+          {
+            "skill": "cursor-team-kit/review-and-ship",
+            "when": "还需要实际检查、修复和验证代码再交付时。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/new-branch-and-pr": {
       "inputs": [
@@ -294,7 +517,27 @@
       "caveats": [
         "普通分析或准备checkpoint任务不能因本技能存在自动进入发布。",
         "写操作遵守用户账号核验及现有git作者配置。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "用户要求把一个明确变更集通过新分支和PR交付时。",
+        "notWhen": "只读调查或整理已有PR不应创建新PR；已有PR说明和提交整理用make-pr-easy-to-review。",
+        "phases": [
+          "deliver"
+        ],
+        "keywords": [
+          "新建PR",
+          "开PR",
+          "创建分支",
+          "new branch",
+          "open PR"
+        ],
+        "related": [
+          {
+            "skill": "cursor-team-kit/make-pr-easy-to-review",
+            "when": "目标PR已经存在，重点是改善其审查体验时。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/pr-review-canvas": {
       "inputs": [
@@ -326,7 +569,28 @@
       "caveats": [
         "预览时需要browser_control；它是普通HTML实现，不需要cursor_canvas。",
         "patch中可能含闭合script标签，必须按原文做HTML script-safe转义。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要把明确PR的diff、核心改动和批注制作成可交互HTML审查导览时。",
+        "notWhen": "普通文字审查无需生成HTML；导览不能代替缺陷复现或独立审查。",
+        "phases": [
+          "review",
+          "deliver"
+        ],
+        "keywords": [
+          "PR导览",
+          "HTML审查",
+          "交互diff",
+          "review walkthrough",
+          "PR canvas"
+        ],
+        "related": [
+          {
+            "skill": "pstack/interrogate",
+            "when": "目标是发现并证明缺陷，而非制作审查导览时。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/review-and-ship": {
       "inputs": [
@@ -356,7 +620,30 @@
       "caveats": [
         "大型diff使用子代理时增加subagents；不普遍强制multiple_models。",
         "这是修复加交付流程，不能代替只读review。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "用户要求检查当前分支、修复已确认问题、运行验证并提交或更新PR时。",
+        "notWhen": "只读review不能进入修复和交付；仅整理已有PR用make-pr-easy-to-review。",
+        "phases": [
+          "deliver"
+        ],
+        "keywords": [
+          "审查并交付",
+          "检查后提交",
+          "review and ship",
+          "ship branch"
+        ],
+        "related": [
+          {
+            "skill": "pstack/interrogate",
+            "when": "只需要分析并报告可复现问题，不应用修复或发布时。"
+          },
+          {
+            "skill": "cursor-team-kit/make-pr-easy-to-review",
+            "when": "代码行为无需改变，只整理历史、PR说明或reviewer指引时。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/run-smoke-tests": {
       "inputs": [
@@ -383,7 +670,25 @@
       "caveats": [
         "UI套件按实际harness需要browser_control；示例npm scripts不保证项目存在。",
         "不擅自隔离或弱化测试以得到通过。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "项目已有smoke suite，需要运行冒烟测试并根据trace或日志排查失败时。",
+        "notWhen": "不要假设示例npm命令存在；需要从零建立项目验证技能时用create-verification-skill。",
+        "phases": [
+          "verify"
+        ],
+        "keywords": [
+          "冒烟测试",
+          "smoke tests",
+          "Playwright suite"
+        ],
+        "related": [
+          {
+            "skill": "pstack/create-verification-skill",
+            "when": "缺少可复用的项目行为验证方法，需要先建立时。"
+          }
+        ]
+      }
     },
     "cursor-team-kit/verify-this": {
       "inputs": [
@@ -414,7 +719,37 @@
         "UI时必读cursor-team-kit/skills/control-ui/SKILL.md并增加browser_control，交互CLI时必读cursor-team-kit/skills/control-cli/SKILL.md并增加terminal_control。",
         "复用上层playbook已经生成的有效baseline/treatment，不为技能调用次数重复整套验证。",
         "没有有效baseline应判INCONCLUSIVE，不能从当前绿测试推导前后改善。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要核验改动是否有效，或用新鲜前后证据检验一个明确的行为或性能主张时。",
+        "notWhen": "寻找未知缺陷用审查方法；建立或维护项目验证方法用create/maintain-verification-skill。缺基线不能声称改善。",
+        "phases": [
+          "verify"
+        ],
+        "keywords": [
+          "核验改动",
+          "验证改动",
+          "验证主张",
+          "是否有效",
+          "verify claim",
+          "baseline treatment",
+          "verify"
+        ],
+        "related": [
+          {
+            "skill": "pstack/interrogate",
+            "when": "尚没有明确待验证主张，需要寻找可复现缺陷时。"
+          },
+          {
+            "skill": "pstack/create-verification-skill",
+            "when": "需要建立供后续复用的项目验证方法时。"
+          },
+          {
+            "skill": "pstack/maintain-verification-skill",
+            "when": "已有项目验证技能，需要检查其覆盖和漂移时。"
+          }
+        ]
+      }
     },
     "pstack/architect": {
       "inputs": [
@@ -438,7 +773,31 @@
       "mode": "read_only",
       "caveats": [
         "仅大型或争议设计必读pstack/skills/arena/SKILL.md并进入arena；这时再要求subagents及实际多模型能力。不能把条件arena能力作为architect基础能力。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "实现前需要确定类型、签名、模块边界或状态所有权，直接写代码会锁定错误结构时。",
+        "notWhen": "仅解释当前机制用how；同一争议设计需要竞争候选、比较和择优时用arena。",
+        "phases": [
+          "design"
+        ],
+        "keywords": [
+          "架构设计",
+          "设计模块",
+          "类型设计",
+          "architect",
+          "module design"
+        ],
+        "related": [
+          {
+            "skill": "pstack/how",
+            "when": "需要先解释当前系统如何运行及边界归属时。"
+          },
+          {
+            "skill": "pstack/arena",
+            "when": "大型或有争议的设计需要生成多个候选并评分择优时。"
+          }
+        ]
+      }
     },
     "pstack/arena": {
       "inputs": [
@@ -477,7 +836,32 @@
         "执行工件或探针时增加command_execution；建立git worktree时增加git_write。",
         "多厂商评审需要multiple_models；生成任务允许重复同一模型，正文也允许judge不可用时披露跳过。不得把多个同模型代理称为多模型审查。",
         "poteto-mode仅提供与当前任务相关的代理约定；模型slug和代理参数以当前宿主公布的值为准。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "同一问题有多个合理方案，需要对比多种方案、按rubric择优并吸收其他候选优点时。",
+        "notWhen": "只需划分独立切片并汇总覆盖时优先swarm；普通局部设计可直接用architect。",
+        "phases": [
+          "design",
+          "implement"
+        ],
+        "keywords": [
+          "对比多种方案",
+          "方案竞争",
+          "候选择优",
+          "competing candidates",
+          "compare alternatives"
+        ],
+        "related": [
+          {
+            "skill": "pstack/swarm",
+            "when": "主要需求是独立切片的并行覆盖和汇总时。"
+          },
+          {
+            "skill": "pstack/architect",
+            "when": "只需厘清类型、签名和模块结构，无需候选竞赛时。"
+          }
+        ]
+      }
     },
     "pstack/benchmark-checklist": {
       "inputs": [
@@ -509,7 +893,29 @@
       "caveats": [
         "仅用户明确要粗略ballpark时允许一次运行；仍必须核查错误和工作确实发生，并标注一次运行。",
         "本技能读取和运行测量，可产生临时测量工件；不给产品变更、对外发布或安装任意工具的授权。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "即将运行基准，或要相信、汇报、依据测得的加速和回归数字做决定时。",
+        "notWhen": "没有性能测量或数字主张时无需启动；具体修改的前后验证可与verify-this共享工件。",
+        "phases": [
+          "verify",
+          "review"
+        ],
+        "keywords": [
+          "性能测量",
+          "基准测试",
+          "加速比",
+          "benchmark",
+          "speedup",
+          "performance measurement"
+        ],
+        "related": [
+          {
+            "skill": "cursor-team-kit/verify-this",
+            "when": "还需要对明确改动主张给出前后对照结论时。"
+          }
+        ]
+      }
     },
     "pstack/blast-radius": {
       "inputs": [
@@ -541,7 +947,32 @@
       "caveats": [
         "历史动机问题必读pstack/skills/why/SKILL.md并增加history_read；需要运行架构解释时读pstack/skills/how/SKILL.md。",
         "大型或宽变更按正文条件进入pstack/skills/arena/SKILL.md并合并其能力；不是每次都强制多模型。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要查明变更会破坏哪里，尤其是跨服务、依赖、协议或存储边界的隐含影响时。",
+        "notWhen": "只解释系统机制用how；不能把diff内局部审查当作跨边界影响已经核实。",
+        "phases": [
+          "design",
+          "review"
+        ],
+        "keywords": [
+          "影响范围",
+          "波及范围",
+          "会破坏哪里",
+          "blast radius",
+          "cross boundary"
+        ],
+        "related": [
+          {
+            "skill": "pstack/how",
+            "when": "当前调用关系和组件边界尚不清楚时。"
+          },
+          {
+            "skill": "pstack/why",
+            "when": "安全性依赖历史契约或防御逻辑的设计动机时。"
+          }
+        ]
+      }
     },
     "pstack/correct": {
       "inputs": [
@@ -570,7 +1001,27 @@
       "caveats": [
         "正式提交时增加git_write，对外PR增加github_write，并遵守用户账号规则。",
         "原文异常审批不能被解释为每个常规修复都需重新审批；依具体异常规则和现有授权判断。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "同类错误在代理或仓库中反复出现，需要从真实旧错提取结构、类型或检查约束时。",
+        "notWhen": "单次普通bug优先现有修复playbook；没有历史错误证据时不能宣称完成重复错误治理。",
+        "phases": [
+          "implement"
+        ],
+        "keywords": [
+          "重复错误",
+          "反复犯错",
+          "结构约束",
+          "recurring mistakes",
+          "encode lessons"
+        ],
+        "related": [
+          {
+            "skill": "pstack/why",
+            "when": "需要先查清旧错误、回滚和规则来源时。"
+          }
+        ]
+      }
     },
     "pstack/create-formal-verification-skill": {
       "inputs": [
@@ -603,7 +1054,32 @@
       "caveats": [
         "TLA+分支必读pstack/skills/statechart/SKILL.md，生成技能只引用statechart名称，不复制其随版本变化的命令。",
         "不擅自修改产品以消除发现；安装与网络能力属于具体所选工具的运行前置。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "并发、重试、状态机、解析器或unsafe区域有高风险性质，需要建立可执行的项目形式验证方法时。",
+        "notWhen": "已有形式验证技能或模型需要同步代码时用maintain-formal-verification-skill；普通行为检查用create-verification-skill。",
+        "phases": [
+          "design",
+          "verify"
+        ],
+        "keywords": [
+          "建立形式验证",
+          "证明不变量",
+          "并发模型",
+          "formal verification setup",
+          "prove invariant"
+        ],
+        "related": [
+          {
+            "skill": "pstack/maintain-formal-verification-skill",
+            "when": "已经有项目形式验证材料，需要同步模型与代码时。"
+          },
+          {
+            "skill": "pstack/statechart",
+            "when": "选定TLA+后需要实际运行TLC、读取状态路径及反例时。"
+          }
+        ]
+      }
     },
     "pstack/create-verification-skill": {
       "inputs": [
@@ -637,7 +1113,32 @@
         "UI表面增加browser_control，交互CLI增加terminal_control；普通HTTP或库验证不需要两者。",
         "未实际执行的生成物只能标为draft。",
         "上游.cursor/skills路径可映射目标项目实际宿主技能目录，不强行创建Cursor专用全局配置。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "项目尚无可用验证技能，需要建立可复用的真实UI、CLI、服务或库行为验证方法时。",
+        "notWhen": "已有项目验证技能及feature map需要核对时用maintain-verification-skill；单次主张核验用verify-this。",
+        "phases": [
+          "verify"
+        ],
+        "keywords": [
+          "建立验证技能",
+          "创建验证",
+          "没有验证技能",
+          "verification setup",
+          "create verification",
+          "verify"
+        ],
+        "related": [
+          {
+            "skill": "pstack/maintain-verification-skill",
+            "when": "已存在可用项目验证技能，需要维护覆盖和一致性时。"
+          },
+          {
+            "skill": "cursor-team-kit/verify-this",
+            "when": "只需核验本次明确主张，无需生成项目方法时。"
+          }
+        ]
+      }
     },
     "pstack/figure-it-out": {
       "inputs": [
@@ -676,7 +1177,32 @@
         "一向门设计条件读pstack/skills/architect/SKILL.md及必要arena。",
         "session_history/subagents/multiple_models来自完整show-me-your-work审计要求，不能只生成一个TSV便宣称完成整套流程。",
         "不要用于已有简单playbook能覆盖的任务；外部提交、PR仍需相应git_write/github_write和授权。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "大型迁移、跨阶段改造或无人值守工作没有更窄playbook可用，需要制定可审计执行方案时。",
+        "notWhen": "已有简单调查、修复、功能或重构playbook足够时不要升级到此流程。",
+        "phases": [
+          "design",
+          "implement"
+        ],
+        "keywords": [
+          "大型迁移",
+          "跨阶段改造",
+          "没有合适流程",
+          "large migration",
+          "figure it out"
+        ],
+        "related": [
+          {
+            "skill": "pstack/poteto-mode",
+            "when": "现有具体任务playbook已经覆盖工作时。"
+          },
+          {
+            "skill": "pstack/show-me-your-work",
+            "when": "执行跨度长、需保留可核对的实际决策轨迹时。"
+          }
+        ]
+      }
     },
     "pstack/how": {
       "inputs": [
@@ -702,7 +1228,29 @@
       "mode": "read_only",
       "caveats": [
         "原文要求一个只读子代理；没有子代理时只能提供标记为直接源码分析的降级结果，不能声称完整执行上游how。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要说明当前源码怎样运行、梳理架构、调用链、组件归属或系统边界时。",
+        "notWhen": "历史设计动机、阈值来源和为什么保留某项约束应查why，不能仅从当前源码推断。",
+        "phases": [
+          "understand",
+          "review"
+        ],
+        "keywords": [
+          "架构",
+          "运行机制",
+          "调用链",
+          "代码导览",
+          "how it works",
+          "architecture walkthrough"
+        ],
+        "related": [
+          {
+            "skill": "pstack/why",
+            "when": "问题是为什么这样设计、回归起因或历史约束来源时。"
+          }
+        ]
+      }
     },
     "pstack/in-your-own-words": {
       "inputs": [
@@ -719,7 +1267,26 @@
       "mode": "read_only",
       "caveats": [
         "作为interrogate的必要配套依赖保留，不将它自动叠加到每个任务。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "用户目标存在歧义，或审查前需要用自己的话核对实际意图时。",
+        "notWhen": "目标清楚的常规任务无需重复复述；它不能替代源码调查。",
+        "phases": [
+          "understand"
+        ],
+        "keywords": [
+          "复述目标",
+          "核对意图",
+          "restate goals",
+          "user intent"
+        ],
+        "related": [
+          {
+            "skill": "pstack/how",
+            "when": "已经明确问题，需要实际追踪源码时。"
+          }
+        ]
+      }
     },
     "pstack/interrogate": {
       "inputs": [
@@ -752,7 +1319,37 @@
         "不应用修复。临时复现应放在隔离位置，不改目标工作区产品代码。",
         "git worktree可用时增加git_write；否则按arena使用隔离临时目录。",
         "缺少多模型能力时必须报告评审缺口，不应声称已完整执行默认的多模型对抗审查。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要对改动或设计做对抗审查、寻找未知缺陷，并以实际运行证明发现时。",
+        "notWhen": "只有一个明确主张待核验时用verify-this；只读审查不修复或交付。缺真实多模型能力须披露缺口。",
+        "phases": [
+          "review"
+        ],
+        "keywords": [
+          "对抗审查",
+          "找缺陷",
+          "多模型审查",
+          "adversarial review",
+          "find bugs",
+          "代码审查",
+          "review"
+        ],
+        "related": [
+          {
+            "skill": "cursor-team-kit/verify-this",
+            "when": "已知待验证声明和比较条件，只需核验它时。"
+          },
+          {
+            "skill": "thermos/thermos",
+            "when": "需要分别审查正确性安全和代码维护性两个维度时。"
+          },
+          {
+            "skill": "thermos/thermo-nuclear-code-quality-review",
+            "when": "目标仅是维护性、抽象和结构质量审查时。"
+          }
+        ]
+      }
     },
     "pstack/maintain-formal-verification-skill": {
       "inputs": [
@@ -786,7 +1383,31 @@
         "readBefore以动态发现的项目SKILL、模型和性质为准；不存在时指向create-formal-verification-skill。",
         "TLA+分支读取pstack/skills/statechart/SKILL.md。",
         "只改验证，不因结果失败而弱化性质或擅自修产品。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "代码变化后，已有项目形式验证技能、模型、性质或sync commit需要与真实实现重新核对时。",
+        "notWhen": "尚无项目形式验证对象时用create-formal-verification-skill；不能弱化性质以掩盖产品bug。",
+        "phases": [
+          "verify"
+        ],
+        "keywords": [
+          "维护形式验证",
+          "模型漂移",
+          "同步模型",
+          "formal verification maintenance",
+          "model drift"
+        ],
+        "related": [
+          {
+            "skill": "pstack/create-formal-verification-skill",
+            "when": "确认不存在可用项目形式验证方法，需要先建立时。"
+          },
+          {
+            "skill": "pstack/statechart",
+            "when": "维护对象是TLA+，需要运行TLC和查看反例路径时。"
+          }
+        ]
+      }
     },
     "pstack/maintain-verification-skill": {
       "inputs": [
@@ -818,7 +1439,32 @@
         "readBefore中的自身正文之外，实际项目SKILL和全部feature文件由发现结果动态提供，不能填写样例文件冒充目标。",
         "UI增加browser_control，交互CLI增加terminal_control；对外PR交付时增加git_write/github_write。",
         "没有目标技能时应指向create-verification-skill，不虚构维护对象。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "已有验证技能及feature map，需要核对源码覆盖、真实行为、近期变更和验证漂移时。",
+        "notWhen": "确认没有可维护验证技能时用create-verification-skill；单次改动主张核验用verify-this。",
+        "phases": [
+          "verify"
+        ],
+        "keywords": [
+          "已有验证",
+          "维护验证技能",
+          "验证漂移",
+          "audit verify skill",
+          "verification maintenance",
+          "verify"
+        ],
+        "related": [
+          {
+            "skill": "pstack/create-verification-skill",
+            "when": "确认没有可用目标技能，需要先建立时。"
+          },
+          {
+            "skill": "cursor-team-kit/verify-this",
+            "when": "只需验证一个明确主张，不进行整套feature维护时。"
+          }
+        ]
+      }
     },
     "pstack/no-comments": {
       "inputs": [
@@ -852,7 +1498,31 @@
         "真正运行检查时增加command_execution。",
         "本技能具有删除注释和改代码的意图，绝不能自动作为只读review的前置。",
         "Comment Sicko的偏好服从仓库规范及用户范围；合法许可、公有API契约和外部约束不能因偏好删除。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "明确要求整理注释、删除重复解释，或把注释声称的真实约束编码进实现时。",
+        "notWhen": "仅做只读代码审查不能自动使用；合法许可、公有契约和外部约束应保留。",
+        "phases": [
+          "implement"
+        ],
+        "keywords": [
+          "整理注释",
+          "清理注释",
+          "注释约束",
+          "comment cleanup",
+          "no comments"
+        ],
+        "related": [
+          {
+            "skill": "pstack/why",
+            "when": "注释背后的历史约束和防御意图不清楚时。"
+          },
+          {
+            "skill": "cursor-team-kit/deslop",
+            "when": "目标是当前diff中的一般代码噪声，而非注释约束时。"
+          }
+        ]
+      }
     },
     "pstack/poteto-mode": {
       "inputs": [
@@ -884,7 +1554,34 @@
         "上游setup-pstack已从本服务删除，不提供全局模型配置；不猜模型slug，不写用户全局配置。",
         "上游/loop、/create-skill、/automate和专用shipping等是宿主外部能力；本服务不因原文提及而承诺支持。",
         "开PR仅用户授权交付时读取playbooks/opening-a-pr.md并增加git_write/github_write；不从原文结尾推出发布授权。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要把明确目标归入调查、修复、新增功能、重构或性能等既有playbook，或用户明确要求poteto风格时。",
+        "notWhen": "具体任务已有主方法时不重复启动路由；不能从流程结尾推导发布或外部写入授权。",
+        "phases": [
+          "understand",
+          "design",
+          "implement",
+          "verify",
+          "deliver"
+        ],
+        "keywords": [
+          "任务分流",
+          "修复bug",
+          "新增功能",
+          "保持行为重构",
+          "性能优化",
+          "bug fix",
+          "feature",
+          "refactor"
+        ],
+        "related": [
+          {
+            "skill": "pstack/figure-it-out",
+            "when": "所有更窄playbook都不覆盖的大型跨阶段任务时。"
+          }
+        ]
+      }
     },
     "pstack/principle-attack-the-premise": {
       "inputs": [
@@ -908,7 +1605,20 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "共享同一前提的两个修复已在同一检查点失败，需要直接检验前提时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "understand",
+          "implement"
+        ],
+        "keywords": [
+          "检验前提",
+          "premise"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-boundary-discipline": {
       "inputs": [
@@ -932,7 +1642,21 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "处理外部输入、验证、错误或框架适配，需要确定真正系统边界时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design",
+          "implement",
+          "review"
+        ],
+        "keywords": [
+          "边界校验",
+          "boundary validation"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-build-the-lever": {
       "inputs": [
@@ -956,7 +1680,21 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "非平凡重复修改、迁移或检查需要可重跑工具来完成或证明时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design",
+          "implement"
+        ],
+        "keywords": [
+          "可重跑工具",
+          "codemod",
+          "repeatable tool"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-encode-lessons-in-structure": {
       "inputs": [
@@ -980,7 +1718,21 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "同一纠正或规则再次出现，需要判断是否编码为结构或检查时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design",
+          "implement"
+        ],
+        "keywords": [
+          "编码规则",
+          "反复纠正",
+          "structural lessons"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-exhaust-the-design-space": {
       "inputs": [
@@ -1004,7 +1756,19 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "新颖交互或架构决策没有项目先例，需要比较少量真实原型时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design"
+        ],
+        "keywords": [
+          "比较原型",
+          "design space"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-experience-first": {
       "inputs": [
@@ -1028,7 +1792,19 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "产品体验、功能范围与实现便利发生取舍时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design"
+        ],
+        "keywords": [
+          "体验取舍",
+          "UX tradeoff"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-explain-the-number": {
       "inputs": [
@@ -1053,7 +1829,21 @@
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。",
         "性能数字分支必读pstack/skills/benchmark-checklist/SKILL.md并按其运行；评估数字另需确认任务实际执行及跨试验有效性。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "准备相信、汇报或依据性能和评估数字做决定时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "verify",
+          "review"
+        ],
+        "keywords": [
+          "解释数字",
+          "测量有效性",
+          "measurement validity"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-fix-root-causes": {
       "inputs": [
@@ -1077,7 +1867,20 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "调试中需要区分真正出错的起点与下游症状时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "understand",
+          "implement"
+        ],
+        "keywords": [
+          "根因",
+          "root cause"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-foundational-thinking": {
       "inputs": [
@@ -1101,7 +1904,20 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "准备选择核心数据结构、类型和并发共享状态时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design"
+        ],
+        "keywords": [
+          "数据结构",
+          "核心类型",
+          "data structures"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-guard-the-context-window": {
       "inputs": [
@@ -1125,7 +1941,20 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "大输出、长文件或并行探索正在挤占上下文时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "understand",
+          "implement"
+        ],
+        "keywords": [
+          "上下文膨胀",
+          "context window"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-laziness-protocol": {
       "inputs": [
@@ -1149,7 +1978,22 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "重构中考虑新增抽象、层或信号传递，需要检查能否减小改动时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design",
+          "implement",
+          "review"
+        ],
+        "keywords": [
+          "最小改动",
+          "减少抽象",
+          "minimal change"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-make-operations-idempotent": {
       "inputs": [
@@ -1173,7 +2017,20 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "设计会遇到崩溃、重启或重试的命令、生命周期或处理循环时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design",
+          "implement"
+        ],
+        "keywords": [
+          "幂等",
+          "idempotency"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-migrate-callers-then-delete-legacy-apis": {
       "inputs": [
@@ -1198,7 +2055,20 @@
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。",
         "原文仅适用于没有外部用户兼容依赖且可协调破坏性更改的场景；不能删除仍被外部真实消费者依赖的API。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "引入内部新API但旧调用方仍存在，需要同步迁移和删除旧接口时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "implement"
+        ],
+        "keywords": [
+          "迁移调用方",
+          "删除旧API",
+          "migrate callers"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-minimize-reader-load": {
       "inputs": [
@@ -1222,7 +2092,20 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "代码难以追踪，需要检查问答之间的层数与隐含状态时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design",
+          "review"
+        ],
+        "keywords": [
+          "阅读负担",
+          "reader load"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-model-the-domain": {
       "inputs": [
@@ -1246,7 +2129,21 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "有状态逻辑分支过多或跨文件重复假设同一数据形状时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design",
+          "implement"
+        ],
+        "keywords": [
+          "领域建模",
+          "状态表达",
+          "domain model"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-never-block-on-the-human": {
       "inputs": [
@@ -1270,7 +2167,20 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "已获授权的可逆工作可直接推进，却准备再次请求许可时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "implement",
+          "deliver"
+        ],
+        "keywords": [
+          "可逆工作",
+          "reversible work"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-outcome-oriented-execution": {
       "inputs": [
@@ -1294,7 +2204,21 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "已确定目标与阶段边界的迁移或重写，需要避免无用过渡代码时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design",
+          "implement"
+        ],
+        "keywords": [
+          "目标架构",
+          "迁移阶段",
+          "target architecture"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-prove-it-works": {
       "inputs": [
@@ -1318,7 +2242,21 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "准备宣布完成，需要检查真实工件而非代理指标或自报时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "verify",
+          "deliver"
+        ],
+        "keywords": [
+          "真实工件",
+          "完成验证",
+          "prove it works"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-redesign-from-first-principles": {
       "inputs": [
@@ -1342,7 +2280,19 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "把新需求纳入已有设计，需要重新审视原有假设时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design"
+        ],
+        "keywords": [
+          "新需求设计",
+          "first principles"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-separate-before-serializing-shared-state": {
       "inputs": [
@@ -1366,7 +2316,21 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "多个执行者可能同时写同一文件、分支、key或状态对象时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design",
+          "implement"
+        ],
+        "keywords": [
+          "共享写入",
+          "隔离状态",
+          "shared writers"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-sequence-verifiable-units": {
       "inputs": [
@@ -1390,7 +2354,21 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "多步修改、迁移或提交栈需要划成可单独验证和审查的单元时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "implement",
+          "deliver"
+        ],
+        "keywords": [
+          "可验证单元",
+          "逻辑提交",
+          "verifiable units"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-subtract-before-you-add": {
       "inputs": [
@@ -1414,7 +2392,20 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "新增、重构或重写前发现相关死代码、重复验证或残留引用时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "implement"
+        ],
+        "keywords": [
+          "先删后加",
+          "死代码",
+          "subtract first"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-test-behavior-not-implementation": {
       "inputs": [
@@ -1438,7 +2429,20 @@
       "caveats": [
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "新增或修改测试，需要判断断言是否对应可观察行为时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "implement",
+          "verify"
+        ],
+        "keywords": [
+          "行为测试",
+          "behavior tests"
+        ],
+        "related": []
+      }
     },
     "pstack/principle-type-system-discipline": {
       "inputs": [
@@ -1463,7 +2467,22 @@
         "仅在触发条件实际出现时读取并应用；输出必须对应本次具体决策和证据，不只堆原则名。",
         "具体运行实验或破坏变体时增加command_execution，真实并行子代理步骤增加subagents；原则本身不授予修改、发布或扩大范围的权限。",
         "TypeScript具体实现分支读取pstack/skills/typescript-best-practices/SKILL.md及其patterns.md；不要普遍添加没有使用收益的新类型。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "设计类型、审查函数签名或静态类型代码，需要表达合法状态与穷尽分支时。",
+        "notWhen": "这是命中场景时的辅助原则，不单独替代主方法；目标仓库规则和具体任务范围优先。",
+        "phases": [
+          "design",
+          "implement",
+          "review"
+        ],
+        "keywords": [
+          "类型约束",
+          "穷尽检查",
+          "type discipline"
+        ],
+        "related": []
+      }
     },
     "pstack/show-me-your-work": {
       "inputs": [
@@ -1498,7 +2517,28 @@
         "可选helper为pstack/skills/show-me-your-work/scripts/log.sh；不用helper也必须保持转义和公式字符保护规则。",
         "日志默认不提交，只有review确需长期审计才提交。",
         "无法读当前transcript或无其他厂商模型时必须明确缺口，不伪造审计者。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "长时间、多阶段或无人值守运行需要可复查的真实决策、证据和结果轨迹时。",
+        "notWhen": "短小明确任务不必建立审计日志；缺当前transcript或另一厂商评审能力不能冒称完整审计。",
+        "phases": [
+          "implement",
+          "deliver"
+        ],
+        "keywords": [
+          "决策轨迹",
+          "无人值守",
+          "多阶段日志",
+          "decision trail",
+          "unattended work"
+        ],
+        "related": [
+          {
+            "skill": "pstack/figure-it-out",
+            "when": "还需要为没有现成方法的大型任务制定执行方案时。"
+          }
+        ]
+      }
     },
     "pstack/statechart": {
       "inputs": [
@@ -1533,7 +2573,29 @@
         "scripts/statechart.ts的相对import及子进程运行所需脚本必须随完整运行目录保留，不能只下载此单文件。",
         "实际运行需Java、TLC和TS运行时；首次mise安装需网络。",
         "仅图片渲染分支必读pstack/skills/statechart/references/render.md并按其使用Pele，缺工具诚实报未渲染。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "已有或选定TLA+模型，需要运行TLC、查看规则破坏路径、反例和Mermaid状态图时。",
+        "notWhen": "普通概念示意图无需模型检查；尚未选择验证目标和工具时先用create-formal-verification-skill。",
+        "phases": [
+          "verify"
+        ],
+        "keywords": [
+          "TLA+",
+          "TLC",
+          "状态图",
+          "模型检查",
+          "反例路径",
+          "statechart",
+          "model checking"
+        ],
+        "related": [
+          {
+            "skill": "pstack/create-formal-verification-skill",
+            "when": "需要先确定目标性质、代码映射及适合的形式验证工具时。"
+          }
+        ]
+      }
     },
     "pstack/swarm": {
       "inputs": [
@@ -1565,7 +2627,29 @@
         "实际执行或测量需command_execution，git worktree需git_write。",
         "原文cloud是宿主默认，允许因目标在用户机器上而local；可映射当前宿主代理，不要求Cursor SDK。",
         "不能因多个worker自动声称多模型；模型差异仅在真实声明并实际可用时存在。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "工作可以拆成并行切片，需要覆盖多个独立区域并形成统一报告，或已有明确并行探索规则时。",
+        "notWhen": "核心需求是同一交付物的候选竞争、评分和择优移植时优先arena。",
+        "phases": [
+          "understand",
+          "implement",
+          "review"
+        ],
+        "keywords": [
+          "并行切片",
+          "分片覆盖",
+          "并行探索",
+          "parallel coverage",
+          "parallel workers"
+        ],
+        "related": [
+          {
+            "skill": "pstack/arena",
+            "when": "同一brief需要竞争候选、rubric择优和吸收候选强项时。"
+          }
+        ]
+      }
     },
     "pstack/tdd": {
       "inputs": [
@@ -1593,7 +2677,22 @@
       "caveats": [
         "只有用户明确要TDD/失败测试/回归测试，或存在明显便宜本地入口时触发。",
         "不为小改动搭昂贵mock和无关fixture，不把测试改成迎合错误实现。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "用户明确要求TDD、失败测试或回归测试，或当前bug已有明确且便宜的本地测试入口时。",
+        "notWhen": "测试路径不清楚、成本高或主要依赖复杂集成且用户未要求时，使用更近的可执行复现。",
+        "phases": [
+          "implement"
+        ],
+        "keywords": [
+          "TDD",
+          "回归测试",
+          "先红后绿",
+          "failing test",
+          "regression test"
+        ],
+        "related": []
+      }
     },
     "pstack/technical-writing": {
       "inputs": [
@@ -1620,7 +2719,29 @@
       "caveats": [
         "保留为技术交付所需写作依赖，不作为普通聊天润色主任务。",
         "不为套规则拆成多个没有实际读者收益的新文档。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要撰写或审查技术文档、README、RFC、PR描述或提交说明，并核对读者目的及真实引用时。",
+        "notWhen": "普通聊天润色无需进入技术文档流程；只去除文字冗余可用unslop。",
+        "phases": [
+          "review",
+          "deliver"
+        ],
+        "keywords": [
+          "技术文档",
+          "README",
+          "RFC",
+          "PR描述",
+          "提交说明",
+          "technical writing"
+        ],
+        "related": [
+          {
+            "skill": "pstack/unslop",
+            "when": "只需改善既有技术文字表达，不重新组织文档时。"
+          }
+        ]
+      }
     },
     "pstack/typescript-best-practices": {
       "inputs": [
@@ -1649,7 +2770,23 @@
       "caveats": [
         "真正运行检查增加command_execution；实现任务的编辑范围由上层任务授权。",
         "不因上游偏好普遍加brand、接口、校验器或新抽象；项目具体规则优先。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "实际读取、修改或审查.ts/.tsx代码，需要核对类型、状态表达和边界解析时。",
+        "notWhen": "没有TypeScript源码时不适用；不能因偏好引入无收益的brand、接口或校验器。",
+        "phases": [
+          "understand",
+          "implement",
+          "review"
+        ],
+        "keywords": [
+          "TypeScript",
+          "TSX",
+          "TS类型",
+          "typescript best practices"
+        ],
+        "related": []
+      }
     },
     "pstack/unslop": {
       "inputs": [
@@ -1668,7 +2805,32 @@
       "mode": "read_only",
       "caveats": [
         "作为技术交付的配套叶保留，不自动拓展为通用聊天润色服务。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "技术解释、文档、PR说明或日志已有文字，需要去掉空话和AI腔并保留事实语气时。",
+        "notWhen": "清理产品代码用deslop；用户原创表达和任务范围决定可改文字。",
+        "phases": [
+          "review",
+          "deliver"
+        ],
+        "keywords": [
+          "文字润色",
+          "去AI腔",
+          "删空话",
+          "prose cleanup",
+          "unslop"
+        ],
+        "related": [
+          {
+            "skill": "cursor-team-kit/deslop",
+            "when": "要清理的是代码中的生成噪声时。"
+          },
+          {
+            "skill": "pstack/technical-writing",
+            "when": "还需要确定文档类型、读者目的及结构时。"
+          }
+        ]
+      }
     },
     "pstack/why": {
       "inputs": [
@@ -1692,7 +2854,29 @@
         "从记录解释原因，保留作者原话的证据和推断标记。"
       ],
       "mode": "read_only",
-      "caveats": []
+      "caveats": [],
+      "selection": {
+        "useWhen": "需要解释为什么这样设计、历史动机、阈值来源、回归起因或防御逻辑的历史契约时。",
+        "notWhen": "只问当前系统如何运行用how；没有提交或讨论记录应报告缺口，不从源码编造动机。",
+        "phases": [
+          "understand",
+          "review"
+        ],
+        "keywords": [
+          "为什么",
+          "历史动机",
+          "设计原因",
+          "回归历史",
+          "why",
+          "design rationale"
+        ],
+        "related": [
+          {
+            "skill": "pstack/how",
+            "when": "问题是当前源码调用链、组件归属或运行行为时。"
+          }
+        ]
+      }
     },
     "thermos/thermo-nuclear-code-quality-review": {
       "inputs": [
@@ -1718,7 +2902,31 @@
       "caveats": [
         "实际验证方案时增加command_execution；不能因泛化的1k行偏好自动拆文件。",
         "不把上游激进重构偏好置于当前仓库最小改动和任务范围之上。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要严格代码质量审查，重点判断维护性、抽象收益、巨型文件和复杂条件结构时。",
+        "notWhen": "找正确性或安全缺陷用thermo-nuclear-review；需要两种维度都查用thermos。",
+        "phases": [
+          "review"
+        ],
+        "keywords": [
+          "代码质量审查",
+          "维护性审查",
+          "抽象审查",
+          "code quality review",
+          "maintainability"
+        ],
+        "related": [
+          {
+            "skill": "thermos/thermo-nuclear-review",
+            "when": "问题集中于bug、安全或破坏性行为变化时。"
+          },
+          {
+            "skill": "thermos/thermos",
+            "when": "需要两个维度并行审查并汇总时。"
+          }
+        ]
+      }
     },
     "thermos/thermo-nuclear-review": {
       "inputs": [
@@ -1744,7 +2952,31 @@
       "caveats": [
         "运行证明时增加command_execution；PR讨论读取不需要github_write。",
         "不把未修改历史代码问题冒充本PR引入，也不把故意且范围明确的行为变化报成bug。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要审查分支或PR的正确性、安全、破坏性变化和feature gate泄漏时。",
+        "notWhen": "仅检查维护性和抽象质量用thermo-nuclear-code-quality-review；两个维度都需要时用thermos。",
+        "phases": [
+          "review"
+        ],
+        "keywords": [
+          "正确性审查",
+          "安全审查",
+          "分支审计",
+          "correctness review",
+          "security review"
+        ],
+        "related": [
+          {
+            "skill": "thermos/thermo-nuclear-code-quality-review",
+            "when": "问题集中于结构、抽象和维护成本时。"
+          },
+          {
+            "skill": "thermos/thermos",
+            "when": "需要正确性安全与代码质量两类角色并行时。"
+          }
+        ]
+      }
     },
     "thermos/thermos": {
       "inputs": [
@@ -1775,7 +3007,35 @@
       "caveats": [
         "执行复现条件增加command_execution。",
         "两个角色并不等于两个厂商，不基础要求multiple_models。"
-      ]
+      ],
+      "selection": {
+        "useWhen": "需要对同一变更同时做正确性安全与代码质量审查，由两个角色并行后汇总时。",
+        "notWhen": "只需要一个维度时选对应叶技能；两个角色不等于多个厂商或多模型。",
+        "phases": [
+          "review"
+        ],
+        "keywords": [
+          "综合审查",
+          "双重审查",
+          "双角色审查",
+          "combined review",
+          "double thermo"
+        ],
+        "related": [
+          {
+            "skill": "thermos/thermo-nuclear-review",
+            "when": "只需正确性与安全审查时。"
+          },
+          {
+            "skill": "thermos/thermo-nuclear-code-quality-review",
+            "when": "只需维护性与抽象质量审查时。"
+          },
+          {
+            "skill": "pstack/interrogate",
+            "when": "需要多模型对抗并以实际运行淘汰未证实发现时。"
+          }
+        ]
+      }
     }
   },
   "removed": {

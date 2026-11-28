@@ -252,6 +252,100 @@ test("discovery is searchable, paginated, qualified and keeps runtime setup dist
   assert.equal(getSkill({name:"statechart"}).execution.status,"unreported");
 });
 
+test("selection conditions and neighbouring methods are visible before loading originals",()=> {
+  const all=[];
+  for(let offset=0;;) {
+    const page=listSkills({offset,limit:50});all.push(...page.skills);
+    if(!page.hasMore) break;
+    offset=page.nextOffset;
+  }
+  assert.equal(all.filter(s=>s.kind==="skill").length,41);
+  assert.equal(all.filter(s=>s.kind==="principle").length,24);
+  for(const skill of all) {
+    assert.ok(skill.selection.useWhen && skill.selection.notWhen,skill.id);
+    assert.ok(skill.selection.phases.length && skill.selection.keywords.length,skill.id);
+    assert.ok(skill.inputs.length && skill.mode,skill.id);
+    assert.equal(skill.content,undefined,"discovery must not preload the original workflow");
+    const original=getSkill({name:skill.id});
+    assert.deepEqual(skill.selection,original.usage.selection,skill.id);
+    assert.equal(skill.description,original.description,"keep the upstream description independent");
+    for(const neighbour of skill.selection.related) {
+      assert.ok(neighbour.when,skill.id);
+      assert.notEqual(neighbour.skill,skill.id);
+      assert.ok(all.some(candidate=>candidate.id===neighbour.skill),neighbour.skill);
+    }
+  }
+  assert.ok(all.find(s=>s.id==="pstack/how").selection.related.some(s=>s.skill==="pstack/why"));
+  assert.ok(all.find(s=>s.id==="pstack/arena").selection.related.some(s=>s.skill==="pstack/swarm"));
+});
+
+test("situation discovery separates neighbouring methods in Chinese and English",()=> {
+  const cases=[
+    ["为什么","understand","pstack/why"],
+    ["架构","understand","pstack/how"],
+    ["架构设计","design","pstack/architect"],
+    ["design rationale","understand","pstack/why"],
+    ["review","review","pstack/interrogate"],
+    ["代码质量审查","review","thermos/thermo-nuclear-code-quality-review"],
+    ["正确性审查","review","thermos/thermo-nuclear-review"],
+    ["综合审查","review","thermos/thermos"],
+    ["对比多种方案","design","pstack/arena"],
+    ["并行切片","implement","pstack/swarm"],
+    ["核验改动","verify","cursor-team-kit/verify-this"],
+    ["建立验证技能","verify","pstack/create-verification-skill"],
+    ["已有验证","verify","pstack/maintain-verification-skill"],
+    ["建立形式验证","verify","pstack/create-formal-verification-skill"],
+    ["模型漂移","verify","pstack/maintain-formal-verification-skill"],
+    ["CI失败","implement","cursor-team-kit/fix-ci"],
+    ["帮我看看CI失败","implement","cursor-team-kit/fix-ci"],
+    ["CI 失败","implement","cursor-team-kit/fix-ci"],
+    ["等待CI","verify","cursor-team-kit/loop-on-ci"],
+    ["合并冲突","implement","cursor-team-kit/fix-merge-conflicts"],
+    ["类型检查","implement","cursor-team-kit/check-compiler-errors"],
+    ["冒烟测试","verify","cursor-team-kit/run-smoke-tests"],
+    ["整理commits","deliver","cursor-team-kit/make-pr-easy-to-review"],
+    ["开PR","deliver","cursor-team-kit/new-branch-and-pr"],
+    ["审查并交付","deliver","cursor-team-kit/review-and-ship"],
+    ["技术文档","deliver","pstack/technical-writing"],
+    ["去AI腔","deliver","pstack/unslop"],
+    ["清理代码噪声","implement","cursor-team-kit/deslop"],
+    ["cli flags","design","cli-for-agent/cli-for-agents"]
+  ];
+  for(const [query,phase,expected] of cases) {
+    const page=listSkills({query,phase,kind:"skill"});
+    assert.equal(page.skills[0]?.id,expected,`${query} (${phase})`);
+    assert.ok(page.skills[0].match.score>0 && page.skills[0].match.terms.length,query);
+  }
+  for(const id of ["pstack/no-comments","cursor-team-kit/review-and-ship","cursor-team-kit/new-branch-and-pr"])
+    assert.ok(!listSkills({phase:"review",kind:"skill",limit:50}).skills.some(s=>s.id===id),id);
+  assert.equal(listSkills({query:"核验改动",phase:"design"}).total,0,"a known claim does not turn into a design method");
+  assert.equal(listSkills({query:"对比多种方案",phase:"verify"}).total,0,"candidate competition is not verification");
+  const missing=listSkills({query:"unrelated-astronomy-example",kind:"skill"});
+  assert.equal(missing.total,0);
+  assert.match(missing.guidance,/Omit query/);
+  assert.ok(listSkills({kind:"skill"}).total>0,"an empty search is recoverable by browsing");
+});
+
+test("ranked search remains deterministic, paginated and validates phase filters",()=> {
+  const ids=[];
+  for(let offset=0;;) {
+    const page=listSkills({query:"review",limit:3,offset});
+    ids.push(...page.skills.map(s=>s.id));
+    if(!page.hasMore) break;
+    offset=page.nextOffset;
+  }
+  assert.deepEqual(ids,listSkills({query:"review",limit:50}).skills.map(s=>s.id));
+  assert.equal(ids.length,new Set(ids).size);
+  assert.equal(listSkills({query:"review",kind:"skill"}).skills[0].id,"pstack/interrogate","a broad review query must not rank shipping first");
+  assert.equal(listSkills({query:"PSTACK/WHY"}).skills[0].id,"pstack/why");
+  assert.ok(listSkills({query:"verify",kind:"skill"}).skills.some(s=>s.id==="pstack/create-verification-skill"));
+  assert.ok(listSkills({query:"browser_control",kind:"skill"}).skills.some(s=>s.id==="cursor-team-kit/control-ui"));
+  assert.ok(listSkills({query:"　",phase:"design"}).skills.every(s=>s.selection.phases.includes("design")));
+  assert.ok(skillCatalog.every(s=>!Object.hasOwn(s,"match")),"query scores must not mutate the shared catalog");
+  assert.throws(()=>listSkills({phase:"unknown"}));
+  assert.throws(()=>listSkills({phase:["review"]}));
+});
+
 test("relative playbooks, templates, scripts, images and long resources are readable without executing them",()=> {
   const mode=getSkill({name:"pstack/poteto-mode"});
   const book=readResource({path:"playbooks/bug-fix.md",relativeTo:mode.path});
@@ -410,6 +504,13 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
     headers:{authorization:`Bearer ${key}`,"content-type":"application/json"},body:JSON.stringify(data)});
   const rpc=async(method,params)=>(await post("mcp",{jsonrpc:"2.0",id:1,method,params})).json();
   assert.equal((await post("mcp",{},"incorrect")).status,401);
+  const initialization=(await rpc("initialize",{})).result;
+  assert.match(initialization.instructions,/governance_list_skills/);
+  assert.match(initialization.instructions,/selection\.useWhen/);
+  const descriptors=(await rpc("tools/list",{})).result.tools;
+  const discovery=descriptors.find(tool=>tool.name==="governance_list_skills");
+  assert.match(discovery.description,/Use when choosing/);
+  assert.ok(discovery.inputSchema.properties.phase.enum.includes("review"));
   const request={target:"https://github.com/another/project/pull/37",action:"start"};
   const first=await (await post("workflow",request)).json();
   const second=(await rpc("tools/call",{name:"governance_workflow",arguments:request})).result.structuredContent;
@@ -448,6 +549,11 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.ok(ids.includes("pstack/create-verification-skill"));
   assert.ok(ids.includes("cursor-team-kit/control-ui"));
   assert.ok(!ids.includes("orchestrate/orchestrate"));
+  const candidates=await call("governance_list_skills",{query:"代码质量审查",kind:"skill",phase:"review"});
+  assert.equal(candidates.guidance,initialization.instructions);
+  assert.equal(candidates.skills[0].id,"thermos/thermo-nuclear-code-quality-review");
+  assert.ok(candidates.skills[0].selection.notWhen && candidates.skills[0].selection.related.length);
+  assert.equal(candidates.skills[0].content,undefined);
   const router=await call("governance_get_skill",{name:"pstack/poteto-mode"});
   const book=await call("governance_read_resource",{path:"playbooks/bug-fix.md",relativeTo:router.path});
   assert.match(book.content,/Reproduce it yourself/);
