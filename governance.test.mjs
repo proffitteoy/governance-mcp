@@ -7,8 +7,40 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { govern,readContext,getSkill,normalizeTarget } from "./coordinator.mjs";
+import { govern,readContext,getSkill,normalizeTarget,githubClient } from "./coordinator.mjs";
 import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog } from "./skills.mjs";
+
+test("feedback: GitHub failures identify the failed stage without guessing the cause of a 404 or leaking upstream text",async()=> {
+  const client=githubClient("synthetic-secret",async()=>new Response("synthetic-secret upstream body",{status:404,headers:{"x-github-request-id":"ABCD:1234"}}));
+  await assert.rejects(client("repos/example/private/pulls/221"),error=> {
+    assert.equal(error.status,404);
+    assert.equal(error.diagnostics.code,"github_not_found_or_inaccessible");
+    assert.equal(error.diagnostics.stage,"pull_request");
+    assert.equal(error.diagnostics.repository,"example/private");
+    assert.equal(error.diagnostics.authentication,"provided");
+    assert.equal(error.diagnostics.requestId,"ABCD:1234");
+    assert.ok(error.diagnostics.possibleCauses.includes("credential_repository_access"));
+    assert.ok(error.diagnostics.nextActions.some(action=>action.includes("externalContext")));
+    assert.ok(!JSON.stringify(error).includes("synthetic-secret"));
+    return true;
+  });
+});
+
+test("feedback: structured GitHub diagnostics distinguish rejected credentials, access, throttling, timeout and invalid response",async()=> {
+  for(const [status,headers,code] of [[401,{},"github_authentication_failed"],[403,{},"github_access_forbidden"],
+    [403,{"x-ratelimit-remaining":"0"},"github_rate_limited"],[429,{},"github_rate_limited"],[503,{},"github_unavailable"]]) {
+    await assert.rejects(githubClient("synthetic",async()=>new Response(null,{status,headers}))("repos/example/api/contents?ref=main"),error=>{
+      assert.equal(error.diagnostics.code,code);
+      assert.equal(error.diagnostics.stage,"repository_content");
+      return true;
+    });
+  }
+  await assert.rejects(githubClient("synthetic",async()=>{throw new DOMException("secret URL","TimeoutError");})("repos/example/api"),error=>{
+    assert.equal(error.diagnostics.code,"github_timeout");
+    assert.ok(!JSON.stringify(error).includes("secret URL")); return true;
+  });
+  await assert.rejects(githubClient("synthetic",async()=>new Response("not JSON"))("repos/example/api"),error=>error.diagnostics.code==="github_invalid_response");
+});
 
 function fixture(repository="another/project",pullRequest=37) {
   const state={repository,pullRequest,revision:"1".repeat(40),baseRevision:"2".repeat(40),calls:[],projectSkills:{},truncated:false};

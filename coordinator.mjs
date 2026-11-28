@@ -3,18 +3,31 @@ import { fingerprint, projectPlan, executionCoverage, validateExecution, validat
 
 const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 export class GovernanceError extends Error {
-  constructor(message, status = 400) { super(message); this.status = status; }
+  constructor(message, status = 400, diagnostics) {
+    super(message); this.status = status;
+    if(diagnostics) { this.diagnostics=diagnostics; this.upstreamStatus=diagnostics.upstreamStatus; }
+  }
 }
-function requireValue(condition, message, status) {
-  if (!condition) throw new GovernanceError(message, status);
+export const errorDetails = error => error instanceof GovernanceError ?
+  {error:error.message,...(error.diagnostics?{diagnostics:error.diagnostics}:{})} : {error:"Dependency unavailable; retry or inspect the service build."};
+function requireValue(condition, message, status, diagnostics) {
+  if (!condition) throw new GovernanceError(message, status, diagnostics);
 }
 const same = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]);
 
-async function bounded(response, limit) {
+async function bounded(response, limit, request = {}) {
   if (!response.ok) {
-    const error = new GovernanceError(`GitHub returned HTTP ${response.status}; check repository access or retry later.`,response.status===404 ? 404 : 502);
-    error.upstreamStatus = response.status;
-    throw error;
+    const status=response.status,rateLimited=status===429 || status===403 && response.headers.get("x-ratelimit-remaining")==="0";
+    const requestId=response.headers.get("x-github-request-id");
+    throw new GovernanceError(`GitHub returned HTTP ${status}.`,status===404?404:502,{
+      ...request,code:rateLimited?"github_rate_limited":status===404?"github_not_found_or_inaccessible":status===401?"github_authentication_failed":
+        status===403?"github_access_forbidden":status>=500?"github_unavailable":"github_request_failed",upstreamStatus:status,
+      ...(requestId && /^[\w:-]{1,100}$/.test(requestId)?{requestId}:{}),retryable:rateLimited || status>=500,
+      possibleCauses:status===404?["repository_or_pull_request_missing","credential_repository_access","ref_or_path_missing"]:
+        status===401?["credential_invalid_or_expired"]:rateLimited?["upstream_rate_limit"]:status===403?["credential_repository_access","organization_policy"]:["upstream_failure"],
+      nextActions:["Check the selected repository, PR, ref and the access of the credential used by this MCP request.",
+        "Use externalContext with fixed revisions and evidence from an authorized local checkout to continue without GitHub context."],
+    });
   }
   const chunks = [];
   let size = 0;
@@ -36,10 +49,18 @@ export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetche
     requireValue(path === "user" || (typeof path === "string" && /^repos\/[\w.-]+\/[\w.-]+(?:\/|$)/.test(path) && !path.includes("..")), "Invalid GitHub path.");
     const headers = {accept:"application/vnd.github+json", "x-github-api-version":"2022-11-28"};
     if (token) headers.authorization = `Bearer ${token}`;
-    const response = await fetcher(`https://api.github.com/${path}`, {
-      method:"GET", headers,
-      redirect:"manual", signal:AbortSignal.timeout(15000),
-    });
+    const parts=path.split(/[/?]/),request={stage:path==="user"?"identity":parts[3]==="pulls"?"pull_request":parts[3]==="commits"?"commit":
+      parts[3]==="contents"?"repository_content":parts[3]==="git"?"repository_tree":parts[3]==="actions"?"actions":parts[3]?"repository_context":"repository",
+      ...(parts[0]==="repos"?{repository:`${parts[1]}/${parts[2]}`} : {}),authentication:token?"provided":"not_provided"};
+    let response;
+    try {
+      response = await fetcher(`https://api.github.com/${path}`, {
+        method:"GET", headers,redirect:"manual", signal:AbortSignal.timeout(15000),
+      });
+    } catch(error) {
+      throw new GovernanceError("GitHub request could not complete.",502,{...request,
+        code:["TimeoutError","AbortError"].includes(error.name)?"github_timeout":"github_network_error",retryable:true});
+    }
     if (path.endsWith("/zip")) {
       requireValue(response.status === 302, "Artifact download unavailable; rerun verification.", 502);
       const url = new URL(response.headers.get("location"));
@@ -48,8 +69,15 @@ export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetche
       return bounded(await fetcher(url, {redirect:"error", signal:AbortSignal.timeout(15000)}), 65536);
     }
     if (response.status === 204) return null;
-    const raw = await bounded(response, 2_000_000);
-    return JSON.parse(raw.toString("utf8"));
+    let raw;
+    try { raw=await bounded(response, 2_000_000,request); }
+    catch(error) {
+      if(error instanceof GovernanceError) throw error;
+      throw new GovernanceError("GitHub response could not be read.",502,{...request,
+        code:["TimeoutError","AbortError"].includes(error.name)?"github_timeout":"github_network_error",retryable:true});
+    }
+    try { return JSON.parse(raw.toString("utf8")); }
+    catch { throw new GovernanceError("GitHub returned invalid JSON.",502,{...request,code:"github_invalid_response",retryable:true}); }
   };
 }
 
@@ -170,16 +198,19 @@ async function targetSnapshot(selection, get) {
   if (selection.pullRequest !== undefined) {
     pr = await get(`${prefix}/pulls/${selection.pullRequest}`);
     requireValue(pr.number === selection.pullRequest && pr.base?.repo?.full_name?.toLowerCase() === selection.repository.toLowerCase() &&
-      sha(pr.head?.sha) && sha(pr.base?.sha),"GitHub returned an inconsistent PR identity.",502);
+      sha(pr.head?.sha) && sha(pr.base?.sha),"GitHub returned an inconsistent PR identity.",502,
+      {code:"github_invalid_identity",stage:"pull_request",repository:selection.repository,retryable:false});
     repository = pr.base.repo;
     revision = pr.head.sha;
     baseRevision = pr.base.sha;
   } else {
     repository = await get(prefix);
     requireValue(repository.full_name?.toLowerCase() === selection.repository.toLowerCase() &&
-      typeof repository.default_branch === "string","GitHub returned an inconsistent repository identity.",502);
+      typeof repository.default_branch === "string","GitHub returned an inconsistent repository identity.",502,
+      {code:"github_invalid_identity",stage:"repository",repository:selection.repository,retryable:false});
     revision = (await get(`${prefix}/commits/${encodeURIComponent(selection.ref ?? repository.default_branch)}`)).sha;
-    requireValue(sha(revision),"GitHub did not return a commit for this repository.",502);
+    requireValue(sha(revision),"GitHub did not return a commit for this repository.",502,
+      {code:"github_invalid_identity",stage:"commit",repository:selection.repository,retryable:false});
   }
   const target = {repository:repository.full_name,...(pr ? {pullRequest:pr.number,baseRevision} :
     {ref:selection.ref ?? repository.default_branch}),revision};

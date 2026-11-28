@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, listResources, readMcpResource, skillDiscoveryInstructions } from "./skills.mjs";
-import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, skillInputSchema, contextInputSchema } from "./coordinator.mjs";
+import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, skillInputSchema, contextInputSchema, errorDetails } from "./coordinator.mjs";
 import { deployment } from "./deployment.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
 import { authenticateGithub, oauthChallenge } from "./oauth.mjs";
@@ -66,7 +66,8 @@ async function rpc(body, options) {
     }
     catch (error) {
       if (error instanceof GovernanceError && error.status !== 400) {
-        result = {isError:true,content:[{type:"text",text:error.message}]};
+        const data=errorDetails(error);
+        result = {isError:true,content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
       } else if(error instanceof TypeError || error instanceof GovernanceError) return fail(-32602,error.message);
       else result={isError:true,content:[{type:"text",text:"Dependency unavailable or bundled resource failed integrity checks; inspect the service build and retry."}]};
     }
@@ -136,7 +137,7 @@ export function endpoint(mcp) {
       return send(200,await rpc(body,options));
     } catch (error) {
       return send(error instanceof GovernanceError ? error.status : 400,
-        {error:error instanceof GovernanceError ? error.message : "invalid request or dependency unavailable"});
+        error instanceof GovernanceError ? errorDetails(error) : {error:"invalid request or dependency unavailable"});
     }
   };
 }
