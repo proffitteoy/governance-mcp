@@ -42,9 +42,63 @@ PR files接口本身跟随实时PR。服务读取前后比较head/base，发生�
 
 文本上下文上限、缺失patch和内容截断会明确标识；需要完整材料时使用调用方已有仓库工具。CI同时读取Actions、check runs、外部statuses，scope均为ci_only。
 
+## 上下文失败与外部续接
+
+GitHub 错误在 REST JSON 和 MCP `structuredContent` 中提供相同的 `error`、`diagnostics`。后者包含 `code`、`stage`、`repository`（适用时）、`authentication`（provided/not_provided）、`upstreamStatus`（已有响应时）、`requestId`（可用时）、`retryable`、可能原因和下一步。阶段区分仓库、PR、提交、内容、目录树及 Actions；错误码区分认证拒绝、权限拒绝、限流、404、超时、网络及响应格式错误。不会返回原始上游正文、请求头或凭据。
+
+404 不能单独证明目标不存在或凭据缺少权限；`possibleCauses` 保留两种可能。`authentication=provided` 也不证明凭据有效。先核对 MCP 本次使用的凭据和目标，再决定重试或用调用方已有的授权渠道获取资料。
+
+外部续接是显式请求，不自动切换身份或读取渠道。例如：
+
+```json
+{
+  "repository": "owner/private",
+  "pullRequest": 123,
+  "action": "start",
+  "task": "review",
+  "externalContext": {
+    "revision": "1111111111111111111111111111111111111111",
+    "baseRevision": "2222222222222222222222222222222222222222",
+    "evidence": ["audit/pr-123-metadata.json", "audit/fixed-diff.patch"],
+    "files": [{"path": "README.md", "content": "完整的固定版本 README 原文"}]
+  }
+}
+```
+
+`revision` 和 PR 的 `baseRevision` 必须是完整提交；仓库目标只传 revision。fork PR 可传 `sourceRepository`。`files` 最多 20 项，每项含相对 path 和完整 content（最多 20000 字符），可以只提供任务相关资料；证据引用为 1–4 项。资料应来自这些固定提交，由调用方读取真实规范、源码和 diff。服务在此模式下不请求 GitHub，也不读取客户端文件系统；`instructions.readWith` 指向调用方读取动作。
+
+返回 `context.source=caller_reported`、`repositoryVerified=false`，checkpoint.context 绑定目标、来源、文件内容、证据引用及 companion 提交的摘要。**每次 resume/status/record 都重新提交 externalContext**；保存 checkpoint 本身不构成新的上下文声明。head/base、文件、来源或 companion 变化以及改回 GitHub 模式，都使旧产物失效。来源标签与 `independentlyVerified=false` 始终保留。
+
+已知项目验收索引应以完整原文放入 `files` 的 `governance.json`，并用 `externalContext.components` 提供全部 companion 的固定 SHA，例如 `{"web":"3333333333333333333333333333333333333333"}`。companions 的仓库仍以索引为准；features、components ref 和 inputVersions 继续遵循项目验收协议。索引存在时照常建立 project identity 和执行报告闭环；verify/maintain 可按该索引选择维护方法。没有提供索引时，projectDiscovery 和项目验收显示 unavailable，不能推断项目没有验证。缺少可用材料的验证技能发现仍返回 context_required。外部模式不会免除计划内的方法、能力或产物要求。
+
+## 批量目标与覆盖范围
+
+`targets` 一次接受 1–8 个不同目标；与顶层 target/repository 互斥。action、task、capabilities、additionalSkills 和 verificationPath 在顶层共享，各条目保存自己的目标参数、externalContext、checkpoint、report、features、components 和 inputVersions：
+
+```json
+{"action":"start","task":"review","targets":[{"repository":"owner/api","pullRequest":221},{"repository":"owner/web","pullRequest":234}]}
+```
+
+`results` 保持输入顺序，逐项返回完整计划和 checkpoint。每个 PR 绑定自己的 head/base，适用于堆叠 PR；这些独立读取不构成跨仓原子快照。单项失败保留安全诊断和其它结果，顶层为 partial。record 时在各条目放回原 checkpoint 及 report；续接重新解析版本，变化的条目清除覆盖，其它条目继续保留。顶层不接受一份共享报告或 checkpoint。请求总量仍受 32KiB 限制，较大的报告可按目标分批 record。
+
+`summary` 分开统计 sourceReviewed、methodsComplete、projectVerificationComplete、contextUnavailable、environmentBlocked，并按证据类别统计 passed/failed/blocked/not_run/unreported。审查了全部目标不能据此推导验收全部通过。
+
+单目标和批量条目的 `report.coverage` 使用相同格式：
+
+```json
+[
+  {"category":"source","status":"passed","summary":"固定 head 相对各自 base 的源码已审","evidence":["audit/source-review.md"]},
+  {"category":"synthetic","status":"passed","summary":"57 个合成 provider/router 测试通过","evidence":["audit/mail.log"]},
+  {"category":"database","status":"blocked","summary":"本机没有所需测试数据库","evidence":[]},
+  {"category":"browser","status":"not_run","summary":"未执行浏览器流程","evidence":[]}
+]
+```
+
+六个固定类别为 source、synthetic、database、http、browser、ci；source 的 passed 只表示源码已审。passed/failed 必须提供证据，blocked/not_run 可以没有工件。省略的类别在响应 `coverage.categories` 中为 unreported。分类账与 reportValidation、verificationValidation 分开返回；没有项目索引或只提供 CI 元数据不会获得其它类别的通过记录。这些记录仍是调用方声明，服务不认证证据内容。
+
 ## 报告与续接
 
-checkpoint绑定target、task、计划内全部skillVersions和libraryVersion，可带additionalSkills、capabilities、verificationPath、summary、findings、steps。任一目标、计划或资源版本变化，返回context_changed、previousCheckpoint、previousCoverage:unverified，不转移旧产物。
+checkpoint绑定target、task、计划内全部skillVersions、libraryVersion和context，可带additionalSkills、capabilities、verificationPath、summary、findings、steps及分类coverage。任一目标、计划、上下文来源或资源版本变化，返回context_changed、previousCheckpoint、previousCoverage:unverified，不转移旧产物。
 
 record必须带checkpoint和report；其它action附report也必须带checkpoint。每个步骤记录skill、sha256、status和outputs，每个output包含name、summary和evidence。步骤不全、blocked、摘要不符或缺少具名产物时返回report_incomplete，并列出reportValidation.missing。完整自报返回caller_reported；reportValidation.executionVerified和顶层independentlyVerified仍为false。next指向首个未完成声明的技能，完整时为null。
 

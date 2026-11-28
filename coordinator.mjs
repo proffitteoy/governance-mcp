@@ -1,20 +1,34 @@
 import { readGovernanceSkill, capabilityNames, executionRequirements, libraryVersion, librarySummary, skillByName, skillUsage, taskWorkflows, playbookContracts } from "./skills.mjs";
+import { createHash } from "node:crypto";
 import { fingerprint, projectPlan, executionCoverage, validateExecution, validateSelection, executionSchema, projectFeaturesSchema, projectComponentsSchema, inputVersionsSchema } from "./project-verification.mjs";
 
 const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 export class GovernanceError extends Error {
-  constructor(message, status = 400) { super(message); this.status = status; }
+  constructor(message, status = 400, diagnostics) {
+    super(message); this.status = status;
+    if(diagnostics) { this.diagnostics=diagnostics; this.upstreamStatus=diagnostics.upstreamStatus; }
+  }
 }
-function requireValue(condition, message, status) {
-  if (!condition) throw new GovernanceError(message, status);
+export const errorDetails = error => error instanceof GovernanceError ?
+  {error:error.message,...(error.diagnostics?{diagnostics:error.diagnostics}:{})} : {error:"Dependency unavailable; retry or inspect the service build."};
+function requireValue(condition, message, status, diagnostics) {
+  if (!condition) throw new GovernanceError(message, status, diagnostics);
 }
 const same = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]);
 
-async function bounded(response, limit) {
+async function bounded(response, limit, request = {}) {
   if (!response.ok) {
-    const error = new GovernanceError(`GitHub returned HTTP ${response.status}; check repository access or retry later.`,response.status===404 ? 404 : 502);
-    error.upstreamStatus = response.status;
-    throw error;
+    const status=response.status,rateLimited=status===429 || status===403 && response.headers.get("x-ratelimit-remaining")==="0";
+    const requestId=response.headers.get("x-github-request-id");
+    throw new GovernanceError(`GitHub returned HTTP ${status}.`,status===404?404:502,{
+      ...request,code:rateLimited?"github_rate_limited":status===404?"github_not_found_or_inaccessible":status===401?"github_authentication_failed":
+        status===403?"github_access_forbidden":status>=500?"github_unavailable":"github_request_failed",upstreamStatus:status,
+      ...(requestId && /^[\w:-]{1,100}$/.test(requestId)?{requestId}:{}),retryable:rateLimited || status>=500,
+      possibleCauses:status===404?["repository_or_pull_request_missing","credential_repository_access","ref_or_path_missing"]:
+        status===401?["credential_invalid_or_expired"]:rateLimited?["upstream_rate_limit"]:status===403?["credential_repository_access","organization_policy"]:["upstream_failure"],
+      nextActions:["Check the selected repository, PR, ref and the access of the credential used by this MCP request.",
+        "Use externalContext with fixed revisions and evidence from an authorized local checkout to continue without GitHub context."],
+    });
   }
   const chunks = [];
   let size = 0;
@@ -36,10 +50,18 @@ export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetche
     requireValue(path === "user" || (typeof path === "string" && /^repos\/[\w.-]+\/[\w.-]+(?:\/|$)/.test(path) && !path.includes("..")), "Invalid GitHub path.");
     const headers = {accept:"application/vnd.github+json", "x-github-api-version":"2022-11-28"};
     if (token) headers.authorization = `Bearer ${token}`;
-    const response = await fetcher(`https://api.github.com/${path}`, {
-      method:"GET", headers,
-      redirect:"manual", signal:AbortSignal.timeout(15000),
-    });
+    const parts=path.split(/[/?]/),request={stage:path==="user"?"identity":parts[3]==="pulls"?"pull_request":parts[3]==="commits"?"commit":
+      parts[3]==="contents"?"repository_content":parts[3]==="git"?"repository_tree":parts[3]==="actions"?"actions":parts[3]?"repository_context":"repository",
+      ...(parts[0]==="repos"?{repository:`${parts[1]}/${parts[2]}`} : {}),authentication:token?"provided":"not_provided"};
+    let response;
+    try {
+      response = await fetcher(`https://api.github.com/${path}`, {
+        method:"GET", headers,redirect:"manual", signal:AbortSignal.timeout(15000),
+      });
+    } catch(error) {
+      throw new GovernanceError("GitHub request could not complete.",502,{...request,
+        code:["TimeoutError","AbortError"].includes(error.name)?"github_timeout":"github_network_error",retryable:true});
+    }
     if (path.endsWith("/zip")) {
       requireValue(response.status === 302, "Artifact download unavailable; rerun verification.", 502);
       const url = new URL(response.headers.get("location"));
@@ -48,8 +70,15 @@ export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetche
       return bounded(await fetcher(url, {redirect:"error", signal:AbortSignal.timeout(15000)}), 65536);
     }
     if (response.status === 204) return null;
-    const raw = await bounded(response, 2_000_000);
-    return JSON.parse(raw.toString("utf8"));
+    let raw;
+    try { raw=await bounded(response, 2_000_000,request); }
+    catch(error) {
+      if(error instanceof GovernanceError) throw error;
+      throw new GovernanceError("GitHub response could not be read.",502,{...request,
+        code:["TimeoutError","AbortError"].includes(error.name)?"github_timeout":"github_network_error",retryable:true});
+    }
+    try { return JSON.parse(raw.toString("utf8")); }
+    catch { throw new GovernanceError("GitHub returned invalid JSON.",502,{...request,code:"github_invalid_response",retryable:true}); }
   };
 }
 
@@ -74,6 +103,21 @@ const stepsSchema={type:"array",maxItems:16,items:{type:"object",additionalPrope
 const projectCheckpointSchema={type:"object",additionalProperties:false,required:["identity","features","components","inputVersions"],properties:{
   identity:{type:"string",pattern:"^[a-f0-9]{64}$"},features:projectFeaturesSchema,components:projectComponentsSchema,inputVersions:inputVersionsSchema,
 }};
+const evidenceSchema={type:"array",maxItems:4,items:{type:"string",minLength:1,maxLength:500}};
+const coverageCategories=["source","synthetic","database","http","browser","ci"];
+const coverageSchema={type:"array",maxItems:6,items:{type:"object",additionalProperties:false,required:["category","status","summary","evidence"],properties:{
+  category:{enum:coverageCategories},status:{enum:["passed","failed","blocked","not_run"]},summary:{type:"string",minLength:1,maxLength:1000},evidence:evidenceSchema,
+}}};
+const contextSchema={type:"object",additionalProperties:false,required:["source"],properties:{source:{enum:["github","caller_reported"]},identity:{type:"string",pattern:"^[a-f0-9]{64}$"}}};
+const externalContextSchema={type:"object",additionalProperties:false,required:["revision","evidence","files"],properties:{
+  revision:{type:"string",pattern:"^[a-f0-9]{40}$"},baseRevision:{type:"string",pattern:"^[a-f0-9]{40}$"},
+  sourceRepository:{type:"string",pattern:repositoryPattern.source},evidence:{...evidenceSchema,minItems:1},
+  files:{type:"array",maxItems:20,items:{type:"object",additionalProperties:false,required:["path","content"],properties:{
+    path:{type:"string",maxLength:500},content:{type:"string",maxLength:20000},
+  }}},components:{type:"object",maxProperties:6,additionalProperties:{type:"string",pattern:"^[a-f0-9]{40}$"}},
+}};
+const reportSchema={type:"object",additionalProperties:false,required:["summary"],properties:{
+  summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},steps:stepsSchema,execution:executionSchema,coverage:coverageSchema}};
 const checkpointSchema = {type:"object",additionalProperties:false,required:["target","skillVersions"],properties:{
   target:{type:"object",additionalProperties:false,required:["repository","revision"],properties:{
     repository:{type:"string"},pullRequest:{type:"integer",minimum:1},revision:{type:"string",pattern:"^[a-f0-9]{40}$"},
@@ -82,14 +126,15 @@ const checkpointSchema = {type:"object",additionalProperties:false,required:["ta
   libraryVersion:{type:"string",pattern:"^[a-f0-9]{64}$"},task:{enum:tasks},
   capabilities:capabilitiesSchema,
   additionalSkills:additionalSkillsSchema,steps:stepsSchema,
-  project:projectCheckpointSchema,execution:executionSchema,
+  project:projectCheckpointSchema,execution:executionSchema,context:contextSchema,coverage:coverageSchema,
   verificationPath:{type:"string",maxLength:500},
   summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},
 }};
 export const governanceInputSchema = {type:"object",additionalProperties:false,
-  anyOf:[{required:["target"]},{required:["repository"]}],
+  oneOf:[{anyOf:[{required:["target"]},{required:["repository"]}],not:{required:["targets"]}},{required:["targets"],not:{anyOf:[{required:["target"]},{required:["repository"]}]}}],
   allOf:[
-    {if:{required:["action"],properties:{action:{const:"record"}}},then:{required:["checkpoint","report"]}},
+    {if:{required:["action"],properties:{action:{const:"record"}},not:{required:["targets"]}},then:{required:["checkpoint","report"]}},
+    {if:{required:["targets","action"],properties:{action:{const:"record"}}},then:{properties:{targets:{items:{required:["checkpoint","report"]}}}}},
     {if:{required:["report"]},then:{required:["checkpoint"]}},
   ],properties:{...targetProperties,
     action:{enum:["inspect","start","resume","status","record"],default:"inspect"},
@@ -100,9 +145,11 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
     features:{...projectFeaturesSchema,description:"Select feature ids from repository governance.json; omitted means all features. Assess new obligations as well."},
     components:{...projectComponentsSchema,description:"Override the refs of repository-declared companion components. Every call resolves their actual commits."},
     inputVersions:{...inputVersionsSchema,description:"Non-secret environment, migration and fixture identities required by the project manifest."},
-    checkpoint:checkpointSchema,
-    report:{type:"object",additionalProperties:false,required:["summary"],properties:{
-      summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},steps:stepsSchema,execution:executionSchema}},
+    checkpoint:checkpointSchema,report:reportSchema,
+    externalContext:{...externalContextSchema,description:"Explicit caller-reported fixed context when GitHub access is unavailable. Resupply on every call; never treated as server-verified source."},
+    targets:{type:"array",minItems:1,maxItems:8,description:"Batch with independent head/base, checkpoint and report per target. Shared task/action/capabilities apply to every item.",
+      items:{type:"object",additionalProperties:false,anyOf:[{required:["target"]},{required:["repository"]}],properties:{...targetProperties,
+        externalContext:externalContextSchema,checkpoint:checkpointSchema,report:reportSchema,features:projectFeaturesSchema,components:projectComponentsSchema,inputVersions:inputVersionsSchema}}},
     runId:{type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER,
       description:"Optional legacy #231 evidence lookup only. Omit for normal PR/repository governance."},
   }};
@@ -164,22 +211,54 @@ export function normalizeTarget(input) {
 }
 const positiveRequest = value => Number.isSafeInteger(value) && value > 0;
 
+function externalSnapshot(selection, context) {
+  fields(context,["revision","baseRevision","sourceRepository","evidence","files","components"]);
+  requireValue(sha(context.revision) && (selection.pullRequest ? sha(context.baseRevision) : context.baseRevision===undefined),
+    "External PR context requires full revision and baseRevision; repository context uses revision only.");
+  requireValue(!sha(selection.ref) || selection.ref===context.revision,"External context must match the requested fixed ref.");
+  const sourceRepository=context.sourceRepository??selection.repository;
+  requireValue(repositoryPattern.test(sourceRepository) && !sourceRepository.includes("..") && Array.isArray(context.evidence) &&
+    context.evidence.length>0 && context.evidence.length<=4 && context.evidence.every(item=>typeof item==="string" && item.trim() && item.length<=500),
+    "External context needs a source repository and one to four evidence references, without credentials.");
+  requireValue(Array.isArray(context.files) && context.files.length<=20,"Supply up to twenty external context files.");
+  const paths=new Set();
+  for(const file of context.files) {
+    fields(file,["path","content"]);
+    requireValue(typeof file.path==="string" && file.path.length<=500 && file.path.length>0 && !file.path.startsWith("/") &&
+      !file.path.includes("\\") && !file.path.includes(":") && !file.path.split("/").some(part=>["..",".",".git",""].includes(part)) &&
+      !paths.has(file.path) && typeof file.content==="string" && file.content.length<=20000,"Invalid or duplicate external context file.");
+    paths.add(file.path);
+  }
+  requireValue(context.components===undefined || context.components && typeof context.components==="object" && !Array.isArray(context.components) &&
+    Object.keys(context.components).length<=6 && Object.entries(context.components).every(([name,revision])=>/^[a-z][a-z0-9_.-]{0,99}$/.test(name) && name!=="target" && sha(revision)),
+    "External companions require named fixed revisions.");
+  const target={repository:selection.repository,...(selection.pullRequest?{pullRequest:selection.pullRequest,baseRevision:context.baseRevision}:
+    {ref:selection.ref??context.revision}),revision:context.revision};
+  const identity=fingerprint({target,sourceRepository,evidence:context.evidence,files:[...context.files].sort((a,b)=>a.path.localeCompare(b.path,"en")),
+    components:Object.fromEntries(Object.entries(context.components??{}).sort(([a],[b])=>a.localeCompare(b,"en")))});
+  return {target,sourceRepository,external:context,context:{source:"caller_reported",identity},
+    overview:{kind:selection.pullRequest?"pull_request":"repository",url:`https://github.com/${selection.repository}${selection.pullRequest?`/pull/${selection.pullRequest}`:""}`}};
+}
+
 async function targetSnapshot(selection, get) {
   const prefix = `repos/${selection.repository}`;
   let repository, pr, revision, baseRevision;
   if (selection.pullRequest !== undefined) {
     pr = await get(`${prefix}/pulls/${selection.pullRequest}`);
     requireValue(pr.number === selection.pullRequest && pr.base?.repo?.full_name?.toLowerCase() === selection.repository.toLowerCase() &&
-      sha(pr.head?.sha) && sha(pr.base?.sha),"GitHub returned an inconsistent PR identity.",502);
+      sha(pr.head?.sha) && sha(pr.base?.sha),"GitHub returned an inconsistent PR identity.",502,
+      {code:"github_invalid_identity",stage:"pull_request",repository:selection.repository,retryable:false});
     repository = pr.base.repo;
     revision = pr.head.sha;
     baseRevision = pr.base.sha;
   } else {
     repository = await get(prefix);
     requireValue(repository.full_name?.toLowerCase() === selection.repository.toLowerCase() &&
-      typeof repository.default_branch === "string","GitHub returned an inconsistent repository identity.",502);
+      typeof repository.default_branch === "string","GitHub returned an inconsistent repository identity.",502,
+      {code:"github_invalid_identity",stage:"repository",repository:selection.repository,retryable:false});
     revision = (await get(`${prefix}/commits/${encodeURIComponent(selection.ref ?? repository.default_branch)}`)).sha;
-    requireValue(sha(revision),"GitHub did not return a commit for this repository.",502);
+    requireValue(sha(revision),"GitHub did not return a commit for this repository.",502,
+      {code:"github_invalid_identity",stage:"commit",repository:selection.repository,retryable:false});
   }
   const target = {repository:repository.full_name,...(pr ? {pullRequest:pr.number,baseRevision} :
     {ref:selection.ref ?? repository.default_branch}),revision};
@@ -202,11 +281,13 @@ function pageRequest(input) {
 async function instructionFiles(snapshot,get,provided) {
   const files = provided ?? await get(`repos/${snapshot.sourceRepository}/contents?ref=${snapshot.target.revision}`);
   requireValue(Array.isArray(files),"Repository root is unavailable.",502);
-  return files.filter(file=>/^(AGENTS?\.md|README(?:\.[\w-]+)?|docs|governance\.json)$/i.test(file.name)).map(file=>({
+  return files.filter(file=>/^(AGENTS?\.md|README(?:\.[\w-]+)?|docs|governance\.json)$/i.test(file.name) ||
+    snapshot.external && /^docs\//i.test(file.path)).map(file=>({
     path:file.path,type:file.type,sha:file.sha,
+    ...(snapshot.external?{source:"caller_reported",readWith:{action:"read_local_fixed_context",path:file.path,revision:snapshot.target.revision}}:{
     readWith:{tool:"governance_read_context",arguments:{repository:snapshot.target.repository,
       ...(snapshot.target.pullRequest ? {pullRequest:snapshot.target.pullRequest,expectedBaseRevision:snapshot.target.baseRevision} : {ref:snapshot.target.revision}),
-      expectedRevision:snapshot.target.revision,path:file.path}},
+      expectedRevision:snapshot.target.revision,path:file.path}}}),
   }));
 }
 
@@ -233,9 +314,15 @@ async function projectVerification(input,snap,get,files) {
     const targets={target:{repository:snap.target.repository,revision:snap.target.revision,
       ...(snap.target.baseRevision?{baseRevision:snap.target.baseRevision}:{})}};
     await Promise.all(Object.entries(components).map(async([name,selection])=>{
-      const component=await targetSnapshot(normalizeTarget(selection),get);
-      targets[name]={repository:component.target.repository,revision:component.target.revision};
+      if(snap.external) {
+        requireValue(sha(snap.external.components?.[name]),`External context requires the fixed revision of companion ${name}.`);
+        targets[name]={repository:selection.repository,revision:snap.external.components[name]};
+      } else {
+        const component=await targetSnapshot(normalizeTarget(selection),get);
+        targets[name]={repository:component.target.repository,revision:component.target.revision};
+      }
     }));
+    if(snap.external) requireValue(Object.keys(snap.external.components??{}).every(name=>Object.hasOwn(components,name)),"Unknown external companion.");
     const plan=projectPlan(manifest,fingerprint(raw),targets,features,inputVersions);
     return {plan,checkpoint:{identity:plan.identity,features:plan.features.map(feature=>feature.id).sort(),components,inputVersions}};
   } catch(error) {
@@ -393,7 +480,8 @@ async function selectWorkflow(input,snap,get,task) {
   let name=definition.primary,reason="user_task",verification;
   if(["verify","maintain","formal_verify","formal_maintain"].includes(task)) {
     const formal=task.startsWith("formal_");
-    verification=await verificationContext(snap,get,formal?"formal":"behavioral",input.verificationPath??input.checkpoint?.verificationPath);
+    verification=snap.external?{status:"incomplete",kind:formal?"formal":"behavioral",reason:"external_verification_discovery_unavailable",candidates:[]}:
+      await verificationContext(snap,get,formal?"formal":"behavioral",input.verificationPath??input.checkpoint?.verificationPath);
     name="pstack/"+(verification.status==="incomplete" ? "how" : verification.candidates.length ?
       formal?"maintain-formal-verification-skill":"maintain-verification-skill" :
       formal?"create-formal-verification-skill":"create-verification-skill");
@@ -471,8 +559,51 @@ function reportCoverage(plan,steps=[]) {
   return {status:missing.length?"incomplete":"complete",missing,source:"caller_reported",executionVerified:false};
 }
 
+function validateCoverage(coverage) {
+  if(coverage===undefined) return;
+  requireValue(Array.isArray(coverage) && coverage.length<=6,"Use up to six evidence categories.");
+  const seen=new Set();
+  for(const item of coverage) {
+    fields(item,["category","status","summary","evidence"]);
+    requireValue(coverageCategories.includes(item.category) && !seen.has(item.category) && ["passed","failed","blocked","not_run"].includes(item.status) &&
+      typeof item.summary==="string" && item.summary.trim() && item.summary.length<=1000 && Array.isArray(item.evidence) && item.evidence.length<=4 &&
+      item.evidence.every(ref=>typeof ref==="string" && ref.trim() && ref.length<=500) &&
+      (!["passed","failed"].includes(item.status) || item.evidence.length>0),"Observed coverage requires evidence; categories must be distinct.");
+    seen.add(item.category);
+  }
+}
+
+async function governBatch(input,options) {
+  fields(input,["targets","action","task","capabilities","additionalSkills","verificationPath"]);
+  requireValue(Array.isArray(input.targets) && input.targets.length>0 && input.targets.length<=8,"Use one to eight distinct batch targets.");
+  requireValue(input.action===undefined || ["inspect","start","resume","status","record"].includes(input.action),"Choose inspect, start, resume, status or record.");
+  requireValue(input.task===undefined || tasks.includes(input.task),"Choose a task from the tool schema.");
+  executionRequirements([],input.capabilities);
+  const seen=new Set();
+  for(const item of input.targets) {
+    fields(item,[...Object.keys(targetProperties),"externalContext","checkpoint","report","features","components","inputVersions"]);
+    const target=normalizeTarget(item),key=JSON.stringify({...target,repository:target.repository.toLowerCase()});
+    requireValue(!seen.has(key),"Use distinct batch targets."); seen.add(key);
+  }
+  const {targets,...shared}=input;
+  const settled=await Promise.allSettled(targets.map(item=>govern({...shared,...item},options)));
+  const results=settled.map((item,index)=>item.status==="fulfilled"?item.value:
+    {target:normalizeTarget(targets[index]),status:item.reason instanceof GovernanceError && item.reason.status===400?"invalid_request":"context_unavailable",...errorDetails(item.reason)});
+  return {status:results.some(item=>item.error)?"partial":"batch",executor:"calling_ai",independentlyVerified:false,
+    checkpointStorage:"caller_per_target",results,summary:{total:results.length,errors:results.filter(item=>item.error).length,contextUnavailable:results.filter(item=>item.status==="context_unavailable").length,
+      sourceReviewed:results.filter(item=>item.coverage?.categories.source.status==="passed").length,
+      methodsComplete:results.filter(item=>item.reportValidation?.status==="complete").length,
+      projectVerificationComplete:results.filter(item=>item.verificationValidation?.status==="complete").length,
+      categories:Object.fromEntries(coverageCategories.map(category=>[category,Object.fromEntries(["passed","failed","blocked","not_run","unreported"].map(status=>
+        [status,results.filter(item=>(item.coverage?.categories[category].status??"unreported")===status).length]))])),
+      environmentBlocked:results.filter(item=>Object.values(item.coverage?.categories??{}).some(category=>category.status==="blocked") ||
+        item.verificationValidation?.missing.some(missing=>missing.reason==="environment_failure")).length},
+    instructions:"Save each result.checkpoint separately and return it in that target's batch entry. Refs are frozen independently, not as an atomic multi-repository snapshot. Source coverage, method completion and project execution are separate counts."};
+}
+
 export async function govern(input,options={}) {
-  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","additionalSkills","verificationPath","checkpoint","report","runId","features","components","inputVersions"]);
+  if(input && Object.hasOwn(input,"targets")) return governBatch(input,options);
+  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","additionalSkills","verificationPath","checkpoint","report","runId","features","components","inputVersions","externalContext"]);
   const selection=normalizeTarget(input),action=input.action ?? "inspect";
   requireValue(["inspect","start","resume","status","record"].includes(action),"Choose inspect, start, resume, status or record.");
   if(action==="record" || input.report!==undefined)
@@ -487,11 +618,18 @@ export async function govern(input,options={}) {
     const {verifyPilot}=await import("./legacy.mjs");
     return verifyPilot({...selection,action,runId:input.runId},options);
   }
-  const snap=await targetSnapshot(selection,options.github ?? githubClient());
+  const snap=input.externalContext!==undefined?externalSnapshot(selection,input.externalContext):await targetSnapshot(selection,options.github ?? githubClient());
+  const context=snap.context??{source:"github"};
   const previous=input.checkpoint;
   if (previous !== undefined) {
-    fields(previous,["target","skillVersions","libraryVersion","task","capabilities","additionalSkills","verificationPath","summary","findings","steps","project","execution"]);
+    fields(previous,["target","skillVersions","libraryVersion","task","capabilities","additionalSkills","verificationPath","summary","findings","steps","project","execution","context","coverage"]);
     validateSteps(previous.steps);
+    validateCoverage(previous.coverage);
+    if(previous.context!==undefined) {
+      fields(previous.context,["source","identity"]);
+      requireValue(["github","caller_reported"].includes(previous.context.source) &&
+        (previous.context.source==="github"?previous.context.identity===undefined:/^[a-f0-9]{64}$/.test(previous.context.identity)),"Invalid checkpoint context identity.");
+    }
     try {
       validateExecution(previous.execution);
       if(previous.project!==undefined) {
@@ -520,17 +658,23 @@ export async function govern(input,options={}) {
   }
   const task=input.task??previous?.task??"govern";
   requireValue(tasks.includes(task),"Choose a task from the tool schema.");
-  const selected=await selectWorkflow(input,snap,options.github??githubClient(),task);
-  const additional=input.additionalSkills!==undefined ? input.additionalSkills : previous?.additionalSkills===undefined ? [] : previous.additionalSkills;
-  const get=options.github??githubClient();
-  const files=await get(`repos/${snap.sourceRepository}/contents?ref=${snap.target.revision}`);
+  const files=snap.external?snap.external.files.map(file=>({name:file.path,path:file.path,type:"file",sha:createHash("sha1").update(`blob ${Buffer.byteLength(file.content)}\0${file.content}`).digest("hex")})):
+    await (options.github??githubClient())(`repos/${snap.sourceRepository}/contents?ref=${snap.target.revision}`);
   requireValue(Array.isArray(files),"Repository root is unavailable.",502);
+  const get=snap.external?async path=>{
+    const match=path.match(/\/contents\/([^?]+)\?ref=([a-f0-9]{40})$/),name=match?.[1].split("/").map(decodeURIComponent).join("/");
+    const file=snap.external.files.find(file=>file.path===name),entry=files.find(file=>file.path===name);
+    requireValue(file && match[2]===snap.target.revision,"External context file unavailable.");
+    return {...entry,encoding:"base64",size:Buffer.byteLength(file.content),content:Buffer.from(file.content).toString("base64")};
+  }:options.github??githubClient();
+  const selected=await selectWorkflow(input,snap,get,task);
+  const additional=input.additionalSkills!==undefined ? input.additionalSkills : previous?.additionalSkills===undefined ? [] : previous.additionalSkills;
   const project=await projectVerification(input,snap,get,files);
   if(project) project.plan.required=!["govern","explain","investigate","rationale"].includes(task);
-  if(project && ["verify","maintain"].includes(task) && selected.reason==="no_project_verification_in_searched_locations") {
+  if(project && ["verify","maintain"].includes(task) && (selected.reason==="no_project_verification_in_searched_locations" || snap.external)) {
     selected.skill=skillByName("pstack/maintain-verification-skill");
     selected.reason="project_verification_index_found";
-    selected.verification={...selected.verification,projectIndex:"governance.json"};
+    selected.verification={...selected.verification,...(snap.external?{status:"complete",basis:"caller_supplied_project_index",reason:"project_verification_index_provided"}:{}),projectIndex:"governance.json"};
   }
   const plan=taskPlan(task,selected,additional);
   if(project) plan.verification=project.plan;
@@ -538,18 +682,19 @@ export async function govern(input,options={}) {
   const verificationPath=input.verificationPath??previous?.verificationPath;
   const changed=Boolean(previous && (!same(previous.target,snap.target) || !same(previous.skillVersions,versions) ||
     previous.libraryVersion!==libraryVersion || (previous.task??"govern")!==task || previous.verificationPath!==verificationPath ||
-    previous.project?.identity!==project?.checkpoint.identity));
+    previous.project?.identity!==project?.checkpoint.identity || !same(previous.context??{source:"github"},context)));
   const report=input.report;
   if (report !== undefined) {
-    fields(report,["summary","findings","steps","execution"]);
+    fields(report,["summary","findings","steps","execution","coverage"]);
     validateSteps(report.steps);
+    validateCoverage(report.coverage);
     try { validateExecution(report.execution); } catch(error) { throw new GovernanceError(error.message); }
     requireValue(typeof report.summary === "string" && report.summary.trim().length>0 && report.summary.length<=2000 &&
       (report.findings===undefined || (Array.isArray(report.findings) && report.findings.length<=20 &&
         report.findings.every(item=>typeof item === "string" && item.length<=500))),"Use a short summary and up to 20 textual findings.");
   }
   requireValue(action !== "record" || report,"record requires the caller's report.");
-  const checkpoint={target:snap.target,skillVersions:versions,libraryVersion,task};
+  const checkpoint={target:snap.target,skillVersions:versions,libraryVersion,task,context};
   if(project) checkpoint.project=project.checkpoint;
   if(additional.length) checkpoint.additionalSkills=[...additional];
   const capabilities=input.capabilities??previous?.capabilities;
@@ -560,6 +705,7 @@ export async function govern(input,options={}) {
   if (retained?.findings !== undefined) checkpoint.findings=retained.findings;
   if (retained?.steps !== undefined) checkpoint.steps=retained.steps;
   if (retained?.execution !== undefined) checkpoint.execution=retained.execution;
+  if (retained?.coverage !== undefined) checkpoint.coverage=retained.coverage;
   const coverage=reportCoverage(plan,checkpoint.steps);
   let verificationValidation;
   try { verificationValidation=executionCoverage(project?.plan,checkpoint.execution); }
@@ -577,6 +723,10 @@ export async function govern(input,options={}) {
       (action === "record" && coverage.status==="incomplete" || (action === "record" || retained?.summary!==undefined) && verificationValidation?.status==="incomplete") ? "report_incomplete" :
       action === "record" ? "caller_reported" : action === "inspect" || action === "status" ? "ready" : "in_progress",
     executor:"calling_ai",independentlyVerified:false,checkpoint,checkpointStorage:"caller",
+    context:{...context,repositoryVerified:!snap.external,...(snap.external?{evidence:snap.external.evidence,projectDiscovery:project?"provided":"unavailable"}:{})},
+    coverage:{source:"caller_reported",categories:Object.fromEntries(coverageCategories.map(category=>[category,
+      checkpoint.coverage?.find(item=>item.category===category)??{category,status:"unreported",evidence:[]}])),
+      methods:coverage.status,projectVerification:verificationValidation?.status??(snap.external?"unavailable":"not_configured")},
     ...(changed ? {previousCheckpoint:previous,previousCoverage:"unverified"} : {}),
     ...(report ? {reportSource:"caller_reported"} : {}),reportValidation:coverage,...(verificationValidation?{verificationValidation}:{}),plan,
     instructions:await instructionFiles(snap,get,files),library:librarySummary,skills:plan.steps.map(step=>skillByName(step.skill)),task,execution,
@@ -587,7 +737,8 @@ export async function govern(input,options={}) {
       {tool:"governance_get_skill",arguments:{name:coverage.missing[0]?.skill??plan.steps[0].skill,repository:snap.target.repository,
       ...(input.capabilities!==undefined?{capabilities:input.capabilities}:{}),
       ...(snap.target.pullRequest ? {pullRequest:snap.target.pullRequest} : {ref:snap.target.revision})}},
-    workflow:["Read repository instructions and relevant source with governance_read_context.",
+    workflow:[snap.external?"Read instructions, source and the fixed head/base diff with the caller's authorized local tools; preserve external provenance.":
+      "Read repository instructions and relevant source with governance_read_context.",
       "Load the appropriate complete Skill with governance_get_skill; the calling AI performs the analysis and authorized work.",
       "Verify concrete observations with the caller's tools. Distinguish observed checks from plans and reports.",
       "Return a checkpoint with findings and evidence references; preserve it in the caller's workspace or repository for future governance."]};

@@ -99,8 +99,9 @@ try {
     }
     const call=async(name,args)=> {
       const rpc=await post(mcpUrl,{jsonrpc:"2.0",id:3,method:"tools/call",params:{name,arguments:args}});
-      assert.ok(!rpc.error && !rpc.result?.isError,`MCP ${name} failed: ${JSON.stringify(rpc.error??rpc.result?.content)}`);
-      return rpc.result.structuredContent;
+      const data=rpc.result?.structuredContent??JSON.parse(rpc.result?.content?.find(block=>block.type==="text")?.text??"null");
+      assert.ok(!rpc.error && !rpc.result?.isError,`MCP ${name} failed: ${JSON.stringify(rpc.error??data)}`);
+      return data;
     };
     const results=[];
     const catalog=[];

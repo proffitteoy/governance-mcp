@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, listResources, readMcpResource, skillDiscoveryInstructions } from "./skills.mjs";
-import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, skillInputSchema, contextInputSchema } from "./coordinator.mjs";
+import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, skillInputSchema, contextInputSchema, errorDetails } from "./coordinator.mjs";
 import { deployment } from "./deployment.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
 import { authenticateGithub, oauthChallenge } from "./oauth.mjs";
@@ -9,7 +9,7 @@ import { verifyLean, leanInputSchema } from "./lean.mjs";
 const protocol = "2025-06-18";
 const governanceTool = {
   name:"governance_workflow",
-  description:"Start or resume a PR/repository task. Returns actual revisions, mandatory skill read/start order, per-method prerequisites and named research/verification outputs. Combine all playbook capabilities. Record step reports with version hashes and evidence; missing outputs return report_incomplete. The calling AI executes and saves the checkpoint.",
+  description:"Start or resume a PR/repository task, or up to eight targets with separate checkpoints and coverage counts. Use externalContext to continue with caller-reported fixed revisions when GitHub access fails. Returns mandatory methods and outputs. Record versioned reports with distinct source, synthetic, DB, HTTP, browser and CI evidence. The calling AI executes and saves checkpoints; method completion is not project verification.",
   inputSchema:governanceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
 };
@@ -66,7 +66,8 @@ async function rpc(body, options) {
     }
     catch (error) {
       if (error instanceof GovernanceError && error.status !== 400) {
-        result = {isError:true,content:[{type:"text",text:error.message}]};
+        const data=errorDetails(error);
+        result = {isError:true,content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
       } else if(error instanceof TypeError || error instanceof GovernanceError) return fail(-32602,error.message);
       else result={isError:true,content:[{type:"text",text:"Dependency unavailable or bundled resource failed integrity checks; inspect the service build and retry."}]};
     }
@@ -130,13 +131,13 @@ export function endpoint(mcp) {
         (identity.kind === "github" ? identity.githubToken : process.env.GOVERNANCE_GITHUB_TOKEN);
       if (token !== undefined && (typeof token !== "string" || !/^[^\s]{16,1024}$/.test(token))) return send(400);
       const options = {github:githubClient(token),identity,vercelOidcToken:req.headers["x-vercel-oidc-token"]};
-      if (!mcp) return send(200,body && (Object.hasOwn(body,"action") || typeof body.target === "string" || body.repository !== undefined) ? await govern(body,options) :
+      if (!mcp) return send(200,body && (Object.hasOwn(body,"action") || typeof body.target === "string" || body.repository !== undefined || body.targets!==undefined) ? await govern(body,options) :
         (await import("./legacy.mjs")).legacyRest(body));
       if (body?.jsonrpc === "2.0" && body.id === undefined && typeof body.method === "string") return send(202);
       return send(200,await rpc(body,options));
     } catch (error) {
       return send(error instanceof GovernanceError ? error.status : 400,
-        {error:error instanceof GovernanceError ? error.message : "invalid request or dependency unavailable"});
+        error instanceof GovernanceError ? errorDetails(error) : {error:"invalid request or dependency unavailable"});
     }
   };
 }
