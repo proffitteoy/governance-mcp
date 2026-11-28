@@ -12,6 +12,8 @@
 
 当前选取4个来源的65项技能（含24原则），567份上游文件保持原始字节和许可证。skill-library.json 管文件来源身份，skill-contracts.json 管当前服务的输入、步骤、能力、配套资料、产物和任务计划；后者及独立适配说明都参与 libraryVersion。
 
+自有说明通过 `governance` 资源目录和标准 resources/list 提供，与 README、调用合约、来源清单及共享执行器一起纳入 libraryVersion。客户端链接可用 governance_read_resource 的 relativeTo 跟随，目录及正文均支持分页，resources/read 返回完整文件。自有说明修改也会使旧 checkpoint 的库身份失效；本机忽略目录中的历史研究工件仍不属于分发资源。
+
 移除32项专用运行时、个人会话、教学或重复入口，同时移除独占资源。完整清单和逐项调用方式见 [skill-usage.md](skill-usage.md)。保留原文中的旧工具或模型引用不构成支持承诺，适配规则见 [skill-client.md](skill-client.md)。
 
 ## 任务的最低流程

@@ -45,6 +45,8 @@ GitHub 登录默认允许所有 GitHub 用户，可配置允许列表。登录�
 
 标准 resources/list 支持 cursor 分页，resources/read 返回完整文本或 blob；URI 模板为 `governance://library/{+path}`。保留技能的旧唯一名称 URI 继续可读。
 
+自有文档也参与资源分发与 libraryVersion：`governance` 目录提供客户端约定、治理流程、项目验收、技能调用及调研说明；README、skill-contracts.json、skill-library.json 和 verify-project.mjs 可通过同名资源读取。按返回 path 作为 relativeTo 跟随相对链接，文本按 nextOffset 读完；这份明确白名单不包含本机研究缓存或任意仓库文件。
+
 ## 一次任务
 
 方法不确定时，先查询 `governance_list_skills`（例如 `{"query":"代码质量审查","kind":"skill","phase":"review"}`），根据 `selection.useWhen`、`notWhen` 和 `related` 判断，再加载完整原文。搜索分数仅定位候选，不自动选用或执行。任务进入新阶段或遇到新症状时重新判断辅助方法；已有最低计划继续适用。[场景选择和相邻方法说明](docs/skill-usage.md#什么情况选择哪项技能)列出具体分界。

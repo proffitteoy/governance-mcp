@@ -18,6 +18,8 @@ phase值为understand（理解）、design（设计）、implement（实现）�
 
 原文中的相对路径用governance_read_resource，传原样path及正文文件relativeTo；文本和目录按nextOffset读完。把运行脚本下载到客户端时保持完整相对依赖目录、可执行模式，并核对摘要。服务只分发文件，程序由客户端实际环境运行。
 
+本文及自有治理说明也通过相同接口分发：先读取 `governance` 目录，或用 `{"path":"governance-workflow.md#上下文失败与外部续接","relativeTo":"governance/client.md"}` 跟随本文链接。返回的 path/uri 是后续读取与相对引用的依据；分页、SHA-256 及 libraryVersion 同样适用。自有文本按 LF 换行归一化后分发和计算摘要，Windows 与 Linux 读取相同提交得到相同身份；上游固定资源仍保留原始字节。resources/list 同时列出这些自有说明、README、调用合约、来源清单及共享执行器。仅分发明确列出的文件；研究说明中标注为本机忽略目录的工件需由其持有者提供，不会发布到服务。
+
 how要求实际源码调用链和一个只读子代理；没有子代理时标明降级，不能宣称完整执行上游方法。why要求提交/PR原始记录，不能从源码编造动机。interrogate只报告实际运行证明的问题，不应用修复。创建或维护验证技能必须按真实项目方法实跑；未运行的生成物只称draft。
 
 ## 精简范围与宿主映射
