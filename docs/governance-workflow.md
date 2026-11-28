@@ -6,7 +6,7 @@
 
 通用入口是 coordinator.mjs 和 skills.mjs；协议由 http.mjs 处理。legacy.mjs 按需提供旧两个业务工具和固定 #231 回执查询。deployment.mjs 的服务身份与 policy.json 的历史目标分离；鉴权不再依赖旧业务模块。服务 GitHub 客户端只发 GET，拒绝写请求。旧沙箱仍由手动历史 Actions 执行。
 
-普通用户通过 GitHub OAuth 登录，客户端自动管理最长一小时的服务令牌；部署方只需配置一次 OAuth App。登录默认仅申请公开身份及公开仓库权限。每次请求复核 GitHub 授权及当前用户列表；服务令牌绑定具体 MCP/REST resource。OAuth 请求只能使用该用户的 GitHub 授权或显式提供的读取凭据，不能借用部署方 GitHub token。服务密钥仅为受信任维护自动化兼容，Actions OIDC 仍只读；配置及路由见 [README](../README.md#构建和验证)。OAuth 使用加密状态和 Cookie，不持有目标任务或登录会话数据库，授权码的一次性兑换由 GitHub 保证。
+普通用户通过 GitHub OAuth 登录，客户端自动管理最长 7 天的服务令牌，且不超过 GitHub 返回的有效期；部署方只需配置一次 OAuth App。已签发令牌保留原到期时间，重新登录后才取得新有效期。登录默认仅申请公开身份及公开仓库权限。每次请求复核 GitHub 授权及当前用户列表；服务令牌绑定具体 MCP/REST resource。OAuth 请求只能使用该用户的 GitHub 授权或显式提供的读取凭据，不能借用部署方 GitHub token。服务密钥仅为受信任维护自动化兼容，Actions OIDC 仍只读；配置及路由见 [README](../README.md#构建和验证)。OAuth 使用加密状态和 Cookie，不持有目标任务或登录会话数据库，授权码的一次性兑换由 GitHub 保证。
 
 ## 方法及资源的版本
 

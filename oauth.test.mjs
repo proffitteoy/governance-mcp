@@ -16,6 +16,8 @@ const cookieHeader = response => response.headers.getSetCookie().filter(value =>
 
 test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permission isolation",async t => {
   const originalEnv = {...process.env}, nativeFetch = globalThis.fetch, originalNow = Date.now;
+  const issuedAt = originalNow();
+  Date.now = () => issuedAt;
   process.env.GOVERNANCE_PUBLIC_URL = issuer;
   process.env.GOVERNANCE_GITHUB_CLIENT_ID = "synthetic-client";
   process.env.GOVERNANCE_GITHUB_CLIENT_SECRET = "synthetic-secret";
@@ -30,7 +32,7 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
     Object.assign(process.env,originalEnv);
   });
   const upstreamCalls = [], contextCalls = [], usedCodes = new Set();
-  let revoked = false, unavailable = false, upstreamError;
+  let revoked = false, unavailable = false, upstreamError, upstreamExpiresIn;
   globalThis.fetch = async (url,options) => {
     if (String(url) === "https://github.com/login/oauth/access_token") {
       const input = Object.fromEntries(options.body);
@@ -42,7 +44,7 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
       if (upstreamError) return Response.json({error:upstreamError,error_description:"synthetic upstream credential: never echo"});
       if (usedCodes.has(input.code)) return Response.json({error:"bad_verification_code"});
       usedCodes.add(input.code);
-      return Response.json({access_token:githubToken,token_type:"bearer",scope:""});
+      return Response.json({access_token:githubToken,token_type:"bearer",scope:"",expires_in:upstreamExpiresIn});
     }
     if (String(url) === "https://api.github.com/user") {
       assert.equal(options.headers.authorization,`Bearer ${githubToken}`);
@@ -185,7 +187,7 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
   assert.equal(returnedToken.status,200);
   const access = await returnedToken.json();
   assert.equal(access.token_type,"Bearer");
-  assert.equal(access.expires_in,3600);
+  assert.equal(access.expires_in,604800);
   assert.equal(access.refresh_token,undefined);
   assert.ok(!JSON.stringify(access).includes(githubToken));
   assert.equal((await form("/oauth/token",tokenInput)).status,400,"GitHub consumes the code once");
@@ -223,10 +225,29 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
   unavailable = true;
   assert.equal((await rpc(access.access_token)).status,503,"Upstream outages must not restart the login flow");
   unavailable = false;
-  Date.now = () => originalNow()+3601000;
+  Date.now = () => issuedAt+3601000;
+  assert.equal((await rpc(access.access_token)).status,200,"Service tokens remain valid after one hour");
+  Date.now = () => issuedAt+604799000;
+  assert.equal((await rpc(access.access_token)).status,200,"Service tokens remain valid until seven days");
+  Date.now = () => issuedAt+604800000;
   assert.equal((await rpc(access.access_token)).status,401,"Expired service tokens are rejected");
   assert.equal((await form("/oauth/token",tokenInput)).status,400);
-  Date.now = originalNow;
+  Date.now = () => issuedAt;
+  for (const [upstreamLifetime,expectedLifetime] of [[1200,1200],[1209600,604800]]) {
+    upstreamExpiresIn = upstreamLifetime;
+    const freshCallback = await finish(state,callbackCookies,"lifetime-"+upstreamLifetime);
+    const freshCode = new URL(freshCallback.headers.get("location")).searchParams.get("code");
+    const exchange = await form("/oauth/token",{...tokenInput,code:freshCode});
+    assert.equal(exchange.status,200);
+    const limitedAccess = await exchange.json();
+    assert.equal(limitedAccess.expires_in,expectedLifetime);
+    Date.now = () => issuedAt+(expectedLifetime-1)*1000;
+    assert.equal((await rpc(limitedAccess.access_token)).status,200);
+    Date.now = () => issuedAt+expectedLifetime*1000;
+    assert.equal((await rpc(limitedAccess.access_token)).status,401,"Service lifetime respects both GitHub expiry and the seven-day cap");
+    Date.now = () => issuedAt;
+  }
+  upstreamExpiresIn = undefined;
   process.env.GOVERNANCE_PUBLIC_URL = "https://another-service.example";
   assert.equal((await rpc(access.access_token)).status,401,"Issuer changes invalidate encrypted credentials");
   process.env.GOVERNANCE_PUBLIC_URL = issuer;
