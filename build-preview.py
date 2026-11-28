@@ -11,10 +11,27 @@ SHARED = (
     "http.mjs", "workflow.mjs", "legacy.mjs", "deployment.mjs",
     "coordinator.mjs", "project-verification.mjs", "skills.mjs", "actions-auth.mjs", "oauth.mjs", "policy.json",
     "skill-library.json", "skill-contracts.json", "docs/skill-client.md",
+    "lean.mjs", "pilot/lean-check.py",
 )
 
 
 def build(output):
+    # Bundle CJS -> ESM edges: Lambda disables Node's experimental require(ESM).
+    sdk_bundle = subprocess.check_output([
+        "node", str(ROOT / "node_modules/esbuild/bin/esbuild"), "--bundle", "--format=esm",
+        "--platform=node", "--target=node24", "--log-level=error",
+        "--banner:js=import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+    ], input=b"export { Sandbox } from '@vercel/sandbox';\n", cwd=ROOT)
+    snapshot_id = os.environ.get("GOVERNANCE_LEAN_SNAPSHOT_ID") or None
+    if os.environ.get("GOVERNANCE_PREPARE_LEAN") == "1" and not snapshot_id:
+        prepared = json.loads(subprocess.check_output(
+            ["node", "lean.mjs", "--prepare"], cwd=ROOT, text=True))
+        snapshot_id = prepared["snapshotId"]
+        print(f"Prepared Lean snapshot {snapshot_id}; reuse it with GOVERNANCE_LEAN_SNAPSHOT_ID")
+    if snapshot_id is not None and (not isinstance(snapshot_id, str) or
+            not 1 <= len(snapshot_id) <= 200 or
+            any(not (char.isascii() and (char.isalnum() or char in "_-")) for char in snapshot_id)):
+        raise RuntimeError("Invalid Lean snapshot identity")
     library = json.loads((ROOT / "skill-library.json").read_text(encoding="utf-8"))
     bundled_skills = []
     for name, record in library["files"].items():
@@ -62,6 +79,12 @@ def build(output):
                   "handler": entry, "shouldAddHelpers": True, "maxDuration": 60}
         emit(prefix + ".vc-config.json", (json.dumps(config) + "\n").encode())
         emit(prefix + "deployment.json", (json.dumps(release) + "\n").encode())
+        emit(prefix + "lean-runtime.json", (json.dumps({"snapshotId": snapshot_id}) + "\n").encode())
+        emit(prefix + "lean-sandbox-sdk.mjs", sdk_bundle)
+        if route == "mcp":
+            sdk_uri = (output / (prefix + "lean-sandbox-sdk.mjs")).resolve().as_uri()
+            subprocess.run(["node", "--no-experimental-require-module", "--input-type=module", "-e",
+                f"import({json.dumps(sdk_uri)}).then(m=>{{if(typeof m.Sandbox.create!=='function')process.exit(1)}})"], check=True)
         dependency = ROOT / "node_modules/fflate"
         if not (dependency / "package.json").is_file():
             raise RuntimeError("Run npm ci before building")
