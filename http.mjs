@@ -4,6 +4,7 @@ import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill,
 import { deployment } from "./deployment.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
 import { authenticateGithub, oauthChallenge } from "./oauth.mjs";
+import { verifyLean, leanInputSchema } from "./lean.mjs";
 
 const protocol = "2025-06-18";
 const governanceTool = {
@@ -20,9 +21,12 @@ const resourceTool = {name:"governance_read_resource",description:"Read a bundle
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
 const contextTool = {name:"governance_read_context",description:"Read GitHub instructions, source, patches, discussions, history and all CI metadata. Pass checkpoint expectedRevision and expectedBaseRevision. PR patch reads recheck refs and reject drift; paginate using returned next to preserve both commits. CI metadata is not behavior proof.",inputSchema:contextInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
+const leanTool = {name:"governance_verify_lean",description:"Check a small Lean 4.36 source file and named declarations in an isolated Vercel Sandbox. action=status checks server configuration without starting compute. Requires the maintenance key or an explicitly allowed GitHub user. No Mathlib. Returns compiler diagnostics and standard-axiom audit, not independent proof certification. Each check consumes the deployment's Sandbox quota.",inputSchema:leanInputSchema,
+  annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}};
 const tools = new Map([[governanceTool.name,[governanceTool,govern]],
   [catalogTool.name,[catalogTool,listSkills]],[skillTool.name,[skillTool,getSkill]],
-  [resourceTool.name,[resourceTool,readResource]],[contextTool.name,[contextTool,readContext]]]);
+  [resourceTool.name,[resourceTool,readResource]],[contextTool.name,[contextTool,readContext]],
+  [leanTool.name,[leanTool,verifyLean]]]);
 const legacyNames = ["registration_workflow","application_draft_clear_workflow"];
 async function authenticated(header, path) {
   const expected = process.env.GOVERNANCE_KEY_SHA256;
@@ -125,7 +129,7 @@ export function endpoint(mcp) {
       const token = req.headers["x-governance-github-token"] ??
         (identity.kind === "github" ? identity.githubToken : process.env.GOVERNANCE_GITHUB_TOKEN);
       if (token !== undefined && (typeof token !== "string" || !/^[^\s]{16,1024}$/.test(token))) return send(400);
-      const options = {github:githubClient(token)};
+      const options = {github:githubClient(token),identity,vercelOidcToken:req.headers["x-vercel-oidc-token"]};
       if (!mcp) return send(200,body && (Object.hasOwn(body,"action") || typeof body.target === "string" || body.repository !== undefined) ? await govern(body,options) :
         (await import("./legacy.mjs")).legacyRest(body));
       if (body?.jsonrpc === "2.0" && body.id === undefined && typeof body.method === "string") return send(202);
