@@ -34,7 +34,7 @@ MCP：`https://governance-mcp.vercel.app/api/mcp`。协议 `2025-06-18`，Stream
 
 | 工具 | 用途 |
 |---|---|
-| governance_workflow | 返回有序方法计划、最低产物、实际版本、能力缺项和 checkpoint；校验调用方报告 |
+| governance_workflow | 返回有序方法计划、最低产物、实际版本、能力缺项和 checkpoint；支持外部固定上下文、最多 8 个独立目标及分类覆盖报告 |
 | governance_list_skills | 按可选 phase、plugin、kind 浏览，或用中英文 query 排序检索；返回适用条件、相邻方法、输入、修改模式、能力和最低产物名称 |
 | governance_get_skill | 返回完整原文、来源摘要和独立 usage 调用合约 |
 | governance_read_resource | 读取原版配套资料，支持相对引用、目录和文本分页、图片 |
@@ -94,6 +94,10 @@ checkpoint 绑定目标提交、任务、计划内全部技能原文摘要、整
 record 必须携带原 checkpoint 和 report。报告中的 `steps` 逐项记录 skill、原文 sha256、completed/blocked，以及命名 outputs 的摘要和证据引用。缺步骤、缺产物或版本不符返回 **report_incomplete**；版本变化返回 context_changed，旧报告放入 previousCheckpoint，覆盖标为 unverified。报告声明完整时返回 caller_reported、next 为 null。
 
 服务只能检查报告结构与版本，不能证明客户端真的调用了方法、运行了命令或证据存在。声明完整、CI 成功、没有发现，都不等于行为验证通过。报告示例、每任务产物和每技能调用方式见[调用指南](docs/skill-usage.md)。
+
+GitHub 获取失败时，REST 和 MCP 均返回 `diagnostics`，区分失败阶段、是否提供读取凭据、上游状态、可重试性及可用的请求 ID。404 保留“目标不存在或凭据无权访问”的不确定性。调用方可显式提交 `externalContext`，用本地已授权渠道获得的 head/base、资料及证据引用继续创建/续接 checkpoint；外部资料始终为 caller_reported，每次调用须重新提交。批量 `targets` 分别保存各 PR 的 checkpoint，汇总源码覆盖、方法产物、验收结果及未执行项。完整参数见[失败续接与批量审查](docs/governance-workflow.md#上下文失败与外部续接)。
+
+`report.coverage` 分别记录 source、synthetic、database、http、browser、ci 的 passed/failed/blocked/not_run；未提供的类别返回 unreported。source 的 passed 仅表示源码已审，CI 类别仅表示该类证据。项目执行器在执行前核对 Node 约束和计划测试文件；可选消费者覆盖声明要求额外的导入链或变异证据，退出码 0 不自动完成这些义务，见[项目验收](docs/project-verification.md)。
 
 0.5.0 的目录精简和报告要求是接口行为变化：旧 checkpoint 会要求复查；仅提交 summary 的客户端应读取 plan 并提交步骤产物。
 

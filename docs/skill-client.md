@@ -42,3 +42,23 @@ requirements是所需能力，不是权限授予；capabilities只是自报。�
 每个report.steps条目包含skill、原文sha256、completed/blocked和outputs；每个output包含name、非空summary及证据引用。record须携带任务开始时的checkpoint。缺项返回report_incomplete，版本变化返回context_changed并保留previousCheckpoint；只提交summary不足以完成任务最低流程。
 
 调用方保存checkpoint和实际工件。完整报告仍是caller_reported，reportValidation.executionVerified及independentlyVerified为false；服务只校验计划、结构和版本，不确认引用真实存在或客户端确已执行。VERIFIED、NOT VERIFIED、INCONCLUSIVE、源码阅读和CI元数据有不同覆盖范围，不能相互替代。
+
+GitHub 获取失败时读取结构化 diagnostics；404 的存在性/权限原因可能无法区分。调用方可用已授权 CLI 和固定 checkout 获取 head/base，显式通过 externalContext 续接，每次调用重新提供原文/证据和版本；不要把外部自报当服务验证过的源码。批量 targets 保存逐 PR checkpoint，按各自 base 审查堆叠变更。参数和来源限制见 [治理流程](governance-workflow.md#上下文失败与外部续接)。
+
+用 report.coverage 分别记录源码、合成实验、真实 DB、HTTP、浏览器和 CI 的状态；工具链不匹配、测试文件缺失和未执行不能记为 passed。项目计划带消费者 coverage 声明时，还需实际追踪到所声明的目标，或运行破坏目标的变异实验并提交证据，不能只引用一个 exit 0 日志。
+
+## 避免重复正文
+
+MCP 为兼容客户端，同时返回 structuredContent 和一份等价的文本 content。优先选择 structuredContent；只在缺失时解析单份文本，不拼接或重复打印两者：
+
+```js
+const result = response.result;
+const data = result.structuredContent ?? JSON.parse(result.content.find(block => block.type === "text").text);
+if (result.isError) {
+  // 展示这份 data 的安全错误和诊断，保留失败状态。
+} else {
+  // 按需展示 data 的摘要，原文和分页按需要展开。
+}
+```
+
+先处理 JSON-RPC 的 response.error，再使用上述工具结果。isError 不能因 HTTP 200 或可解析正文而忽略。仓库的 pilot/verify-service.mjs 使用相同的单份选择方式。

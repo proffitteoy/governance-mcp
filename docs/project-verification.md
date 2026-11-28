@@ -4,7 +4,7 @@
 
 ## 从功能找到验证
 
-索引 `version` 为 1，包含 `features`、`checks`，以及可选 `components`、`inputs`、`outputDirectory`。每个 feature 有稳定 `id`、业务 `description`、现有文档路径 `documentation` 和必跑检查 `checks`。每个检查有 `id`、`kind`（command/browser）、命令参数数组 `command`、性质标识 `properties`、必要环境变量名 `requires` 和 `timeoutSeconds`。索引引用现有代码与检查，不复制模块清单或安全策略。
+索引 `version` 为 1，包含 `features`、`checks`，以及可选 `components`、`inputs`、`outputDirectory`、`toolchain`。每个 feature 有稳定 `id`、业务 `description`、现有文档路径 `documentation` 和必跑检查 `checks`。每个检查有 `id`、`kind`（command/browser）、命令参数数组 `command`、性质标识 `properties`、必要环境变量名 `requires` 和 `timeoutSeconds`；可选 testFiles、coverage 和 category 加强执行记录。索引引用现有代码与检查，不复制模块清单或安全策略。
 
 ```json
 {
@@ -33,9 +33,37 @@ node scripts/verify-feature.mjs clubs.publish --component web=/absolute/web --in
 
 先按项目文档安装冻结依赖、准备合成环境和构建。companion checkout 必须具有正确 GitHub origin、准确 HEAD 与干净工作树。执行器把每个命令的 stdout/stderr 写入项目忽略目录，生成 `execution.json`；`--output` 可指定工件目录。运行前后检查所有 workspace，源码/版本变化使结果为 incomplete。未提交版本可运行检查，但不会获得固定远端版本的完成覆盖。
 
+执行前读取目标和各 companion 的 `.nvmrc`、`.node-version`、`package.json/engines.node`，与可选 `toolchain.node` 一起比较实际 `process.version`。所有要求均须满足；支持数字固定/部分版本、x/* 通配、比较符、^、~、空格连接及 `||`，例如 `22.23.5` 或 `>=24 <25`。`lts/*` 等未支持别名或范围保持 incomplete，要求项目先解析为明确版本。Node 约束冲突同样阻止执行，日志记录要求来源、实际版本和可执行文件；直接 Node 检查及其 PATH 子命令使用该可执行文件所在目录。
+
+`checks[].testFiles` 可声明测试文件或仓库相对 glob；直接 `node --test` 的文件参数也会自动纳入检查。每个模式须至少匹配一个文件；任何显式计划文件缺失都在子进程启动前阻止该检查，exitCode=null，failureType=environment。Node 测试参数中的 glob 展开为固定文件列表后再执行。`--plan` 和 `execution.json` 的 plan.preflight 保留实际 Node、要求来源、解析出的文件清单和实际命令；日志保留相同信息。封装脚本应显式声明 testFiles。文件清单证明执行器选择了哪些输入，测试是否真正加载了声明的消费者还需要下述覆盖证据。
+
+可选 category 为 synthetic、database、http、browser，按检查的真实环境选择。执行器按声明类别生成 report.coverage；没有声明的类别保持未报告，不自动把任意命令解释为真实 DB 或浏览器验收。
+
 缺少环境、检查的 `platforms` 与当前系统不符、超时、进程不可用和专用退出码 78（环境不可用）保持 incomplete；其他非零退出码标为 failed。标准 Node/Python/Rust 汇总中的跳过、零测试和待办也不算通过。执行器无法理解任意程序的自然语言或证明它包含充分断言；项目应使用已有测试框架并审查每条性质与测试的对应关系。成功退出的脚本本身不能建立数学证明或性能优势。
 
 各命令拥有启动、fixture 和清理责任；平台现有 HTTP harness 自动创建/删除合成本机数据库和服务，浏览器脚本始终关闭浏览器并通知 harness 清理。强行终止进程或操作系统崩溃仍可能需人工清理已命名的本机测试资源。不得向测试传入生产数据库或真实用户数据。
+
+## 性质与消费者的覆盖证据
+
+性质可选声明目标路径/符号与对应测试，例如官方名单消费者：
+
+```json
+{
+  "id": "official_awards",
+  "kind": "command",
+  "command": ["node", "--import", "tsx", "--test", "tests/official-awards.test.ts"],
+  "properties": ["official_awards.consumer_contract"],
+  "requires": [],
+  "timeoutSeconds": 60,
+  "coverage": [{"property":"official_awards.consumer_contract","targets":["lib/official-awards.ts#loadAwards"],"tests":["tests/official-awards.test.ts"]}]
+}
+```
+
+路径/符号以真实项目为准；targets 可用 `path#symbol`，tests 为相对文件或模式，property 必须属于该检查。执行器先核对目标文件及测试存在。成功退出的检查仍会为有 coverage 声明的性质留下 incomplete，要求调用方核对测试确实消费该目标。
+
+调用方实际追踪完整导入/调用链，或运行针对该目标的变异实验后，在对应 assertion 增加 `coverage: {"method":"import_trace","evidence":["audit/official-awards-trace.md"]}`；变异实验用 method=mutation，记录基线、破坏内容和失败结果。确认原检查及所有性质通过后，再将对应 assertion 和检查标为 passed，并移除 not_run。原命令、退出码、环境及日志须保留。缺少这些具名覆盖证据时，record 列出 consumer_coverage_not_reported，退出码 0 不能抵消缺项。
+
+覆盖声明和证据仍是 caller_reported；服务校验结构与版本，不自动解析完整 JS/TS 导入语义或认证变异日志。没有 coverage 声明的旧索引保持兼容，维护者须根据真实消费者补齐，不能据此声称已自动证明每条性质都有充分测试。
 
 ## record 与结果判断
 
