@@ -28,7 +28,7 @@
 
 MCP：`https://governance-mcp.vercel.app/api/mcp`。协议 `2025-06-18`，Streamable HTTP JSON。启用下述 GitHub OAuth 配置后，在支持 MCP OAuth 的客户端中添加地址，确认客户端及回调地址，再登录 GitHub；用户无需申请或填写服务密钥。客户端自动发现授权服务、注册自身并通过 PKCE 取得短期服务令牌，每次请求携带 `Authorization: Bearer <access-token>`，先 initialize，再 tools/list。尚未配置 OAuth 的部署只支持已有自动化凭据。
 
-服务令牌最长有效一小时，过期后重新发起登录，不提供 refresh token。GitHub 原始令牌不会交给客户端，也不能直接用作本服务的 Bearer。每次调用复核 GitHub 授权及用户范围，撤销 GitHub 授权即可停止后续访问。现有自动化可继续使用可选服务密钥；生产验收 Actions 继续使用短期 OIDC。
+服务令牌最长有效 7 天；如果 GitHub 返回更短的有效期，则以 GitHub 的期限为准。过期后重新发起登录，不提供 refresh token。已签发令牌保留原到期时间，重新登录后才取得新有效期。GitHub 原始令牌不会交给客户端，也不能直接用作本服务的 Bearer。每次调用复核 GitHub 授权及用户范围，撤销 GitHub 授权即可停止后续访问。现有自动化可继续使用可选服务密钥；生产验收 Actions 继续使用短期 OIDC。
 
 兼容 Codex 在客户端注册时同时申请 `authorization_code` 和 `refresh_token`；注册结果只保留实际支持的 `authorization_code`，不签发刷新令牌。MCP 工具调用通过 HTTP 完成，浏览器仅用于 GitHub 登录确认。
 

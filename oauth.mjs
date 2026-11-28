@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEq
 import { serviceIdentity } from "./deployment.mjs";
 
 const scope = "governance";
+const accessTokenLifetime = 7*24*60*60;
 const csrfCookie = "__Host-governance-csrf";
 const stateCookie = "__Host-governance-oauth";
 const hash = value => createHash("sha256").update(value).digest("base64url");
@@ -294,7 +295,7 @@ export default async function oauth(req,res) {
       requireValue(!upstream.error && typeof upstream.access_token === "string" && /^[^\s]{16,1024}$/.test(upstream.access_token) &&
         upstream.token_type?.toLowerCase() === "bearer","invalid_grant");
       const user = await githubUser(config,upstream.access_token);
-      const lifetime = upstream.expires_in === undefined ? 3600 : Math.min(3600,upstream.expires_in);
+      const lifetime = upstream.expires_in === undefined ? accessTokenLifetime : Math.min(accessTokenLifetime,upstream.expires_in);
       requireValue(Number.isSafeInteger(lifetime) && lifetime > 0,"invalid_grant");
       return send(200,{access_token:seal(config,"access",{resource:code.resource,clientId:code.clientId,
         userId:user.id,githubToken:upstream.access_token},lifetime),token_type:"Bearer",expires_in:lifetime,scope});
