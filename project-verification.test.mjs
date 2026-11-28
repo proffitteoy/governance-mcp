@@ -34,6 +34,105 @@ function steps(result) {
   return result.plan.steps.map(step => ({skill:step.skill,sha256:step.sha256,status:"completed",outputs:Object.keys(step.outputs).map(name => ({name,summary:"Observed execution",evidence:["logs/method.log"]}))}));
 }
 
+test("feedback: exit zero alone cannot discharge a declared consumer coverage obligation",()=> {
+  const bound=structuredClone(manifest);
+  bound.checks[0].coverage=[{property:"clubs.preserves_input",targets:["src/clubs.mjs#save"],tests:["tests/clubs.test.mjs"]}];
+  const plan=projectPlan(bound,fingerprint(JSON.stringify(bound)),{target:{repository:"example/api",revision}},undefined,{fixture:"v1"});
+  const proof=execution(plan);
+  assert.equal(executionCoverage(plan,proof).status,"incomplete");
+  proof.checks[0].assertions[0].coverage={method:"import_trace",evidence:["audit/import-trace.md"]};
+  assert.equal(executionCoverage(plan,proof).status,"complete");
+});
+
+test("feedback: external project indexes bind companion revisions and retain the project execution/report loop",async()=> {
+  const context={revision,baseRevision:"3".repeat(40),evidence:["audit/cli-snapshot.json"],
+    files:[{path:"governance.json",content:JSON.stringify(manifest)}],components:{web:companion}};
+  const input={repository:"example/api",pullRequest:221,task:"review",externalContext:context,inputVersions:{fixture:"v1"}};
+  const options={github:async()=>{throw Error("No GitHub access in external mode");}};
+  const start=await govern({...input,action:"start"},options);
+  assert.equal(start.plan.verification.targets.web.revision,companion);
+  const saved=await govern({...input,action:"record",checkpoint:start.checkpoint,
+    report:{summary:"Caller execution",steps:steps(start),execution:execution(start.plan.verification)}},options);
+  assert.equal(saved.verificationValidation.status,"complete");
+  assert.equal(saved.status,"caller_reported");
+  assert.equal(saved.context.repositoryVerified,false);
+  assert.equal(saved.independentlyVerified,false);
+  const changed=await govern({...input,action:"resume",checkpoint:saved.checkpoint,externalContext:{...context,components:{web:"4".repeat(40)}}},options);
+  assert.equal(changed.status,"context_changed");
+  assert.equal(changed.checkpoint.execution,undefined);
+  await assert.rejects(govern({...input,externalContext:{...context,components:{}}},options),/fixed revision/);
+  const maintenance=await govern({...input,task:"maintain"},options);
+  assert.equal(maintenance.routing.primarySkill,"pstack/maintain-verification-skill");
+  assert.equal(maintenance.verification.basis,"caller_supplied_project_index");
+});
+
+test("feedback: runner blocks version mismatches and missing planned test files before executing anything",async()=> {
+  const root=await mkdtemp(join(tmpdir(),"governance-preflight-"));
+  const git=args=>execFileSync("git",args,{cwd:root,stdio:["pipe","pipe","pipe"],env:{...process.env,GIT_AUTHOR_NAME:"Synthetic test",GIT_AUTHOR_EMAIL:"synthetic@example.invalid",GIT_COMMITTER_NAME:"Synthetic test",GIT_COMMITTER_EMAIL:"synthetic@example.invalid"}});
+  git(["init"]);git(["remote","add","origin","https://github.com/example/api.git"]);
+  const local={...manifest,components:{},inputs:[],checks:[{...manifest.checks[0],command:["node","--test","present.test.mjs","missing.test.mjs"]}]};
+  await writeFile(join(root,"governance.json"),JSON.stringify(local));
+  await writeFile(join(root,".gitignore"),".verification/\n");
+  await writeFile(join(root,"present.test.mjs"),"import {writeFileSync} from 'node:fs'; writeFileSync('ran.txt','executed');\n");
+  git(["add","."]);git(["commit","-m","synthetic preflight"]);
+  const missing=await verifyProject([],root);
+  assert.equal(missing.status,"incomplete");
+  assert.equal(missing.report.execution.checks[0].exitCode,null);
+  await assert.rejects(readFile(join(root,"ran.txt")),{code:"ENOENT"});
+  assert.match(await readFile(join(root,".verification/feature/conflicts.log"),"utf8"),/missing.test.mjs/);
+  local.checks[0].command=["node","present.test.mjs"];
+  await writeFile(join(root,"governance.json"),JSON.stringify(local));
+  await writeFile(join(root,".nvmrc"),"22.23.5\n");
+  git(["add","."]);git(["commit","-m","synthetic toolchain"]);
+  const mismatch=await verifyProject([],root);
+  assert.equal(mismatch.status,"incomplete");
+  assert.equal(mismatch.report.execution.checks[0].exitCode,null);
+  await assert.rejects(readFile(join(root,"ran.txt")),{code:"ENOENT"});
+  assert.match(await readFile(join(root,".verification/feature/conflicts.log"),"utf8"),/22.23.5/);
+});
+
+test("feedback: preflight accepts the declared runtime, freezes matching test files and blocks conflicting requirements",async()=> {
+  const root=await mkdtemp(join(tmpdir(),"governance-runtime-"));
+  const git=args=>execFileSync("git",args,{cwd:root,stdio:["pipe","pipe","pipe"],env:{...process.env,GIT_AUTHOR_NAME:"Synthetic test",GIT_AUTHOR_EMAIL:"synthetic@example.invalid",GIT_COMMITTER_NAME:"Synthetic test",GIT_COMMITTER_EMAIL:"synthetic@example.invalid"}});
+  git(["init"]);git(["remote","add","origin","https://github.com/example/api.git"]);
+  const major=Number(process.versions.node.split(".")[0]);
+  const local={...manifest,components:{},inputs:[],toolchain:{node:`^${process.versions.node}`},
+    checks:[{...manifest.checks[0],command:["node","--test","tests/*.test.mjs"],category:"synthetic"}]};
+  await mkdir(join(root,"tests"));
+  for(const name of ["a","b"]) await writeFile(join(root,`tests/${name}.test.mjs`),"import test from 'node:test'; import assert from 'node:assert/strict'; test('actual behavior',()=>assert.equal(1+1,2));\n");
+  await writeFile(join(root,"governance.json"),JSON.stringify(local));
+  await writeFile(join(root,".gitignore"),".verification/\n");
+  await writeFile(join(root,".nvmrc"),process.versions.node);
+  await writeFile(join(root,".node-version"),process.versions.node);
+  await writeFile(join(root,"package.json"),JSON.stringify({engines:{node:`>=${major}.0.0 <${major+1}.0.0`}}));
+  git(["add","."]);git(["commit","-m","synthetic matching runtime"]);
+  const matched=await verifyProject([],root);
+  assert.equal(matched.status,"passed");
+  assert.deepEqual(matched.plan.preflight.checks[0].command,["node","--test","tests/a.test.mjs","tests/b.test.mjs"]);
+  assert.equal(matched.plan.preflight.requirements.length,4);
+  assert.equal(matched.report.coverage[0].category,"synthetic");
+  await writeFile(join(root,".node-version"),`${major+1}.0.0`);
+  git(["add","."]);git(["commit","-m","synthetic conflicting runtime"]);
+  const conflict=await verifyProject([],root);
+  assert.equal(conflict.report.execution.checks[0].exitCode,null);
+  assert.ok(conflict.plan.issues.some(issue=>issue.includes(".node-version")));
+  await writeFile(join(root,".node-version"),process.versions.node);
+  await writeFile(join(root,".nvmrc"),"lts/*");
+  git(["add","."]);git(["commit","-m","synthetic unsupported alias"]);
+  assert.equal((await verifyProject([],root)).status,"incomplete");
+  await writeFile(join(root,".nvmrc"),process.versions.node);
+  await mkdir(join(root,"src"));
+  await writeFile(join(root,"src/clubs.mjs"),"export const save = () => 7;\n");
+  local.checks[0].coverage=[{property:"clubs.preserves_input",targets:["src/clubs.mjs#save"],tests:["tests/a.test.mjs"]}];
+  await writeFile(join(root,"governance.json"),JSON.stringify(local));
+  git(["add","."]);git(["commit","-m","synthetic unrelated consumer test"]);
+  const unproven=await verifyProject([],root);
+  assert.equal(unproven.report.execution.checks[0].exitCode,0,"unrelated tests really passed");
+  assert.equal(unproven.status,"incomplete","successful unrelated tests cannot establish declared consumer coverage");
+  assert.equal(unproven.report.execution.checks[0].assertions[0].status,"incomplete");
+  assert.equal(unproven.report.execution.checks[0].failureType,"not_run");
+});
+
 test("repository project plans bind features, all companions, exact rules and non-secret inputs",async()=>{
   const state=fixture(), start=await govern({repository:"example/api",task:"review",action:"start",inputVersions:{fixture:"v1"}},{github:state.get});
   assert.equal(start.plan.verification.targets.web.revision,companion);
