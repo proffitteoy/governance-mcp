@@ -30,6 +30,8 @@ MCP：`https://governance-mcp.vercel.app/api/mcp`。协议 `2025-06-18`，Stream
 
 服务令牌最长有效一小时，过期后重新发起登录，不提供 refresh token。GitHub 原始令牌不会交给客户端，也不能直接用作本服务的 Bearer。每次调用复核 GitHub 授权及用户范围，撤销 GitHub 授权即可停止后续访问。现有自动化可继续使用可选服务密钥；生产验收 Actions 继续使用短期 OIDC。
 
+兼容 Codex 在客户端注册时同时申请 `authorization_code` 和 `refresh_token`；注册结果只保留实际支持的 `authorization_code`，不签发刷新令牌。MCP 工具调用通过 HTTP 完成，浏览器仅用于 GitHub 登录确认。
+
 | 工具 | 用途 |
 |---|---|
 | governance_workflow | 返回有序方法计划、最低产物、实际版本、能力缺项和 checkpoint；校验调用方报告 |

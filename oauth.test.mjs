@@ -113,6 +113,16 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
     assert.equal((await register({redirect_uris:[uri]})).status,400,uri);
   }
   assert.equal((await register({redirect_uris:[callback],token_endpoint_auth_method:"client_secret_post"})).status,400);
+  for (const grants of [[],["refresh_token"],["authorization_code","password"],["authorization_code","authorization_code"]]) {
+    assert.equal((await register({redirect_uris:[callback],grant_types:grants})).status,400);
+  }
+  // Codex requests both grants even when discovery advertises authorization_code only.
+  const codexRegistration = await register({client_name:"Codex",redirect_uris:[callback],
+    grant_types:["authorization_code","refresh_token"],token_endpoint_auth_method:"none",
+    response_types:["code"],scope:"governance",application_type:"native"});
+  assert.equal(codexRegistration.status,201);
+  assert.deepEqual((await codexRegistration.json()).grant_types,["authorization_code"]);
+  assert.equal((await form("/oauth/token",{grant_type:"refresh_token",refresh_token:"not-issued"})).status,400);
   const registration = await register({client_name:"Test <client>",redirect_uris:[callback]});
   assert.equal(registration.status,201);
   const client = await registration.json();

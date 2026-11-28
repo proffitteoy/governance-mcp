@@ -200,10 +200,12 @@ export default async function oauth(req,res) {
       const uris = [...new Set(input.redirect_uris.map(redirectUri))];
       const grants = input.grant_types ?? ["authorization_code"], responses = input.response_types ?? ["code"];
       requireValue((input.token_endpoint_auth_method ?? "none") === "none" &&
-        Array.isArray(grants) && grants.length === 1 && grants[0] === "authorization_code" &&
+        Array.isArray(grants) && grants.includes("authorization_code") && new Set(grants).size === grants.length &&
+        grants.every(grant => grant === "authorization_code" || grant === "refresh_token") &&
         Array.isArray(responses) && responses.length === 1 && responses[0] === "code","invalid_client_metadata");
       requireValue(input.client_name === undefined || typeof input.client_name === "string" && input.client_name.length > 0 &&
         input.client_name.length <= 128 && !/[\x00-\x1f\x7f]/.test(input.client_name),"invalid_client_metadata");
+      // Negotiate Codex's optional refresh_token request down to the supported grant.
       const metadata = {redirect_uris:uris,client_name:input.client_name ?? "MCP client",token_endpoint_auth_method:"none",
         grant_types:["authorization_code"],response_types:["code"]};
       return send(201,{...metadata,client_id:seal(config,"client",metadata),client_id_issued_at:now()});
