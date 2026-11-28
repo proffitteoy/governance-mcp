@@ -9,7 +9,7 @@ import { verifyLean, leanInputSchema } from "./lean.mjs";
 const protocol = "2025-06-18";
 const governanceTool = {
   name:"governance_workflow",
-  description:"Start or resume a PR/repository task, or up to eight targets with separate checkpoints and coverage counts. Use externalContext to continue with caller-reported fixed revisions when GitHub access fails. Returns mandatory methods and outputs. Record versioned reports with distinct source, synthetic, DB, HTTP, browser and CI evidence. The calling AI executes and saves checkpoints; method completion is not project verification.",
+  description:"Start or resume a PR/repository task, or up to eight targets with separate checkpoints and coverage counts. Use externalContext to continue with caller-reported fixed revisions when GitHub access fails. Returns mandatory methods and outputs. Record versioned reports with per-check runtime/test-file preflight and distinct source, synthetic, DB, HTTP, browser and CI evidence. Read the current shared runner through plan.verification.runner.readWith, or report equivalent caller-owned preflight. The calling AI executes and saves checkpoints; method completion is not project verification.",
   inputSchema:governanceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
 };

@@ -18,18 +18,22 @@
 
 `governance_workflow` 返回 `plan.verification`：选中的功能及理由、每个必跑检查的功能来源、命令和性质、输入版本要求、完整目标/companion 提交、索引 SHA-256 及组合 `identity`。省略 `features` 时保守选择全部功能；显式子集是调用方的范围声明，不代表服务已证明影响面完整。调用方必须结合真实调用链、项目影响分析（例如 API 的 module-ci）判断新增验收义务。新增 scope、状态转换或性能声明要先补对应性质和失败场景。
 
+计划还返回 `runner.sha256` 和 `runner.readWith`：可通过 MCP 资源读取当前共享执行器，核对 LF 文本的 SHA-256 后在本地使用。组合 identity 绑定这一执行合约版本，更新执行器使旧组合失效。调用方仍可使用自己的工具或 CI 适配，不要求 MCP 执行命令；只有实际使用共享执行器时才在 execution 声明 runnerSha256。
+
 companion 必须与项目声明的仓库一致，且不能省略；请求 `components` 只能改它们的 ref。每次调用都解析实际 SHA。分支/tag 移动、目标 head/base、索引内容、功能选择或 `inputVersions` 改变都会使旧证据失效。固定提交 ref 继续绑定该提交，不代表自动验证最新 main。`inputVersions` 是非秘密环境、迁移和 fixture 身份，由调用方报告，服务不认证其真实性。
 
 `plan.verification.required` 区分任务义务：explain/investigate/rationale 和默认 govern 路由只提供项目计划作为上下文，不强制运行检查；开发、修复、评审、性能与验证/维护任务要求执行。只读解释的未执行结果为 not_required，不能据此声称产品验收通过。
 
 ## 调用方执行
 
-[verify-project.mjs](../verify-project.mjs) 是无第三方依赖的调用方 Node 执行器；项目将相同文件保存在 `scripts/verify-feature.mjs`（Cocycle 为 `tools/verify-feature.mjs`）。修改共享执行器时同步各项目副本并重验。Node 是可选治理工具依赖，不进入 Python/Rust 产品运行时。
+[verify-project.mjs](../verify-project.mjs) 是无第三方依赖的调用方 Node 执行器，可从 MCP 资源读取到客户端临时目录，以目标检出目录为 cwd 执行，无需修改目标仓库。部分项目自有 `scripts/verify-feature.mjs`（Cocycle 为 `tools/verify-feature.mjs`）副本，副本升级由其维护者在相应仓库单独安排，MCP 不自动跨仓同步。Node 是可选治理工具依赖，不进入 Python/Rust 产品运行时。
 
 ```sh
 node scripts/verify-feature.mjs clubs.publish --plan
 node scripts/verify-feature.mjs clubs.publish --component web=/absolute/web --input database_schema=reviewed-schema --input fixture=synthetic-v1
 ```
+
+上面命令使用项目已维护的副本；使用 MCP 当前资源时可将脚本路径换为客户端临时目录中的绝对路径，保持 cwd 和功能参数不变。报告缺少当前预检字段时按资源入口更新客户端调用方式，不能把旧副本的 passed 继续当作完成证据。
 
 先按项目文档安装冻结依赖、准备合成环境和构建。companion checkout 必须具有正确 GitHub origin、准确 HEAD 与干净工作树。执行器把每个命令的 stdout/stderr 写入项目忽略目录，生成 `execution.json`；`--output` 可指定工件目录。运行前后检查所有 workspace，源码/版本变化使结果为 incomplete。未提交版本可运行检查，但不会获得固定远端版本的完成覆盖。
 
@@ -67,7 +71,11 @@ node scripts/verify-feature.mjs clubs.publish --component web=/absolute/web --in
 
 ## record 与结果判断
 
-在原 checkpoint 上提交 `report.steps` 及 `report.execution`。执行器产物中的 `report.execution` 可以直接复用；方法步骤仍需由调用方完成并报告。执行报告包含组合 `identity` 和逐检查的 `check`、`status`、`source`、`command`、`environment`、`exitCode`、`assertions`、`artifacts`，失败另记 `failureType`。断言逐条包含 `property`、结果及 1–4 个证据引用。
+在原 checkpoint 上提交 `report.steps` 及 `report.execution`。当前执行器产物中的 `report.execution` 可以直接复用；方法步骤仍需由调用方完成并报告。执行报告包含组合 `identity`、使用共享执行器时的 `runnerSha256` 和逐检查的 `check`、`status`、`source`、`command`、`environment`、`exitCode`、`assertions`、`artifacts`、`preflight`，失败另记 `failureType`。断言逐条包含 `property`、结果及 1–4 个证据引用。
+
+每项 preflight 包含实际 `node` 版本、`requirements: [{source, required}]`、`testFiles: [{pattern, files}]`、展开后的实际 `command` 及 `issues`。自有工具没有 Node 环节且计划与已报约束均不要求 Node 时，node 可为 null。服务端重新比较所报告的 Node 约束和索引 toolchain.node，核对每个计划测试模式均有非空文件清单、没有额外模式、实际命令与展开结果一致，且 issues 为空。缺失预检、版本不符、缺失文件或不一致命令均不能获得完成覆盖；仅提交旧执行器的 passed/exit 0 也返回 report_incomplete。若声明的共享 runnerSha256 过时，返回 runner_version_changed 和当前资源读取入口。手工执行和 CI 适配可直接提供相同预检字段，不应抄写未实际使用的执行器摘要。
+
+这些是对调用方声明的一致性检查；服务无法认证文件确实存在、约束清单完整或客户端确已执行，independentlyVerified 仍为 false。预检文件清单也计入 32KiB 请求上限；大任务先明确功能范围，再按目标提交，不能以截断清单或漏报必跑项获得完成状态。
 
 结果为 passed/failed/incomplete/not_applicable；必跑检查的 not_applicable、缺失断言、缺工件、空退出码和跳过均为 incomplete。命令与计划不符、报告未计划的检查/性质属于格式错误。产品失败返回 verification_failed；环境失败或缺项返回 report_incomplete。方法报告完整而项目验证尚未完成时，next 指向 execute_project_verification，不再返回 null。`verificationValidation` 分开列出 missing 与 failed。
 

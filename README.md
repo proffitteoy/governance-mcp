@@ -45,6 +45,8 @@ GitHub 登录默认允许所有 GitHub 用户，可配置允许列表。登录�
 
 标准 resources/list 支持 cursor 分页，resources/read 返回完整文本或 blob；URI 模板为 `governance://library/{+path}`。保留技能的旧唯一名称 URI 继续可读。
 
+自有文档也参与资源分发与 libraryVersion：`governance` 目录提供客户端约定、治理流程、项目验收、技能调用及调研说明；README、skill-contracts.json、skill-library.json 和 verify-project.mjs 可通过同名资源读取。按返回 path 作为 relativeTo 跟随相对链接，文本按 nextOffset 读完；这份明确白名单不包含本机研究缓存或任意仓库文件。
+
 ## 一次任务
 
 方法不确定时，先查询 `governance_list_skills`（例如 `{"query":"代码质量审查","kind":"skill","phase":"review"}`），根据 `selection.useWhen`、`notWhen` 和 `related` 判断，再加载完整原文。搜索分数仅定位候选，不自动选用或执行。任务进入新阶段或遇到新症状时重新判断辅助方法；已有最低计划继续适用。[场景选择和相邻方法说明](docs/skill-usage.md#什么情况选择哪项技能)列出具体分界。
@@ -98,6 +100,8 @@ record 必须携带原 checkpoint 和 report。报告中的 `steps` 逐项记录
 GitHub 获取失败时，REST 和 MCP 均返回 `diagnostics`，区分失败阶段、是否提供读取凭据、上游状态、可重试性及可用的请求 ID。404 保留“目标不存在或凭据无权访问”的不确定性。调用方可显式提交 `externalContext`，用本地已授权渠道获得的 head/base、资料及证据引用继续创建/续接 checkpoint；外部资料始终为 caller_reported，每次调用须重新提交。批量 `targets` 分别保存各 PR 的 checkpoint，汇总源码覆盖、方法产物、验收结果及未执行项。完整参数见[失败续接与批量审查](docs/governance-workflow.md#上下文失败与外部续接)。
 
 `report.coverage` 分别记录 source、synthetic、database、http、browser、ci 的 passed/failed/blocked/not_run；未提供的类别返回 unreported。source 的 passed 仅表示源码已审，CI 类别仅表示该类证据。项目执行器在执行前核对 Node 约束和计划测试文件；可选消费者覆盖声明要求额外的导入链或变异证据，退出码 0 不自动完成这些义务，见[项目验收](docs/project-verification.md)。
+
+MCP 还会在 record 时核对逐项 preflight：缺失预检、Node 约束不符、测试清单缺项和展开命令不符均返回未完成；声明了旧共享执行器摘要时提供当前资源读取入口。调用方可用自己的工具提供这些证据；获取当前共享执行器不需要修改目标仓库。
 
 0.5.0 的目录精简和报告要求是接口行为变化：旧 checkpoint 会要求复查；仅提交 summary 的客户端应读取 plan 并提交步骤产物。
 

@@ -18,6 +18,8 @@ phase值为understand（理解）、design（设计）、implement（实现）�
 
 原文中的相对路径用governance_read_resource，传原样path及正文文件relativeTo；文本和目录按nextOffset读完。把运行脚本下载到客户端时保持完整相对依赖目录、可执行模式，并核对摘要。服务只分发文件，程序由客户端实际环境运行。
 
+本文及自有治理说明也通过相同接口分发：先读取 `governance` 目录，或用 `{"path":"governance-workflow.md#上下文失败与外部续接","relativeTo":"governance/client.md"}` 跟随本文链接。返回的 path/uri 是后续读取与相对引用的依据；分页、SHA-256 及 libraryVersion 同样适用。自有文本按 LF 换行归一化后分发和计算摘要，Windows 与 Linux 读取相同提交得到相同身份；上游固定资源仍保留原始字节。resources/list 同时列出这些自有说明、README、调用合约、来源清单及共享执行器。仅分发明确列出的文件；研究说明中标注为本机忽略目录的工件需由其持有者提供，不会发布到服务。
+
 how要求实际源码调用链和一个只读子代理；没有子代理时标明降级，不能宣称完整执行上游方法。why要求提交/PR原始记录，不能从源码编造动机。interrogate只报告实际运行证明的问题，不应用修复。创建或维护验证技能必须按真实项目方法实跑；未运行的生成物只称draft。
 
 ## 精简范围与宿主映射
@@ -46,6 +48,8 @@ requirements是所需能力，不是权限授予；capabilities只是自报。�
 GitHub 获取失败时读取结构化 diagnostics；404 的存在性/权限原因可能无法区分。调用方可用已授权 CLI 和固定 checkout 获取 head/base，显式通过 externalContext 续接，每次调用重新提供原文/证据和版本；不要把外部自报当服务验证过的源码。批量 targets 保存逐 PR checkpoint，按各自 base 审查堆叠变更。参数和来源限制见 [治理流程](governance-workflow.md#上下文失败与外部续接)。
 
 用 report.coverage 分别记录源码、合成实验、真实 DB、HTTP、浏览器和 CI 的状态；工具链不匹配、测试文件缺失和未执行不能记为 passed。项目计划带消费者 coverage 声明时，还需实际追踪到所声明的目标，或运行破坏目标的变异实验并提交证据，不能只引用一个 exit 0 日志。
+
+项目执行结果逐项提供 preflight，包含实际 Node、约束来源、解析后的测试清单、命令和阻断问题；MCP 会核对这些声明与计划的一致性，旧格式的 passed 不能代替预检。需要共享执行器时按 plan.verification.runner.readWith 从 MCP 读取并核对摘要；自有工具和 CI 也可提供同样证据。完整字段见 [项目验收协议](project-verification.md#record-与结果判断)。
 
 ## 避免重复正文
 

@@ -9,7 +9,21 @@ export const taskWorkflows = contracts.tasks;
 export const playbookContracts = contracts.playbooks;
 export const skillPhases = ["understand","design","implement","verify","review","deliver"];
 export const skillDiscoveryInstructions = "When choosing a method for code explanations, design, fixes, reviews, verification, CI or PR delivery, browse governance_list_skills with kind=skill and the current phase. Compare selection.useWhen, notWhen and related before loading the chosen original with governance_get_skill. Use how for current code flow, why for historical rationale, verify-this for a known claim, arena for competing candidates, and swarm for parallel slices. Recheck helpers when the situation or phase changes; use additionalSkills to add applicable methods to a workflow. Short Chinese/English queries help locate candidates; scores are lexical matches, not a selection or authorization. Omit query if no candidate fits. Principles supplement matching methods, not every task.";
-const adapterBytes = readFileSync(new URL("./docs/skill-client.md",import.meta.url));
+const ownedPaths={
+  "governance/client.md":"docs/skill-client.md",
+  "governance/governance-workflow.md":"docs/governance-workflow.md",
+  "governance/skill-usage.md":"docs/skill-usage.md",
+  "governance/project-verification.md":"docs/project-verification.md",
+  "governance/formal-verification-feasibility.md":"docs/formal-verification-feasibility.md",
+  "governance/poteto-research.md":"docs/poteto-research.md",
+  "README.md":"README.md","skill-library.json":"skill-library.json",
+  "skill-contracts.json":"skill-contracts.json","verify-project.mjs":"verify-project.mjs",
+};
+const ownedResources=Object.fromEntries(Object.entries(ownedPaths).map(([path,file])=>{
+  const content=Buffer.from(readFileSync(new URL(`./${file}`,import.meta.url),"utf8").replaceAll("\r\n","\n"));
+  return [path,{sha256:digest(content),bytes:content.length,mode:"100644",content}];
+}));
+const adapterBytes = ownedResources["governance/client.md"].content;
 export const clientAdapter = {path:"governance/client.md",uri:"governance://library/governance/client.md",
   mimeType:"text/markdown",sha256:digest(adapterBytes),content:adapterBytes.toString("utf8")};
 export const capabilityNames = ["repository_read","history_read","command_execution","git_write","github_write",
@@ -31,6 +45,7 @@ function metadata(content,key) {
 }
 
 function fileBytes(path) {
+  if(Object.hasOwn(ownedResources,path)) return ownedResources[path].content;
   const record=Object.hasOwn(manifest.files,path) ? manifest.files[path] : null;
   if(!record) throw new TypeError("Resource not found. Use governance_read_resource on a listed directory.");
   const plugin=path.split("/")[0],source=manifest.sources[plugin];
@@ -73,10 +88,11 @@ export const skillCatalog = Object.keys(manifest.files).flatMap(path=>{
     mode:contract.mode,inputs:contract.inputs,selection,
     executionMode:"calling_ai",requirements:contract.requirements,requiredOutputs:Object.keys(contract.outputs),source:sourceFor(path)}];
 }).sort((a,b)=>a.id.localeCompare(b.id,"en"));
-export const libraryVersion = digest(JSON.stringify({manifest,contracts,adapter:clientAdapter.sha256,catalog:skillCatalog}));
+export const libraryVersion = digest(JSON.stringify({manifest,contracts,adapter:clientAdapter.sha256,catalog:skillCatalog,
+  ownedResources:Object.fromEntries(Object.entries(ownedResources).map(([path,file])=>[path,file.sha256]))}));
 export const librarySummary = {version:libraryVersion,plugins:Object.keys(manifest.sources),
   skills:skillCatalog.filter(s=>s.kind!=="automation").length,automations:skillCatalog.filter(s=>s.kind==="automation").length,
-  resources:Object.keys(manifest.files).length+1,catalog:{tool:"governance_list_skills",arguments:{}},adapter:clientAdapter.uri};
+  resources:Object.keys(manifest.files).length+Object.keys(ownedResources).length,catalog:{tool:"governance_list_skills",arguments:{}},adapter:clientAdapter.uri};
 
 export function skillByName(name) {
   const matches=skillCatalog.filter(s=>s.id===name || s.name===name);
@@ -155,31 +171,36 @@ export const resourceInputSchema={type:"object",additionalProperties:false,requi
   limit:{type:"integer",minimum:1,maximum:30000,description:"Characters for text (default 20000), items for a directory (default 30, maximum 50)."}}};
 function resourcePath(path,relativeTo) {
   if(typeof path!=="string" || path.length>1000 || !path || path.includes("\\") || path.includes("\0") || path.startsWith("/") || /^[a-z]+:/i.test(path)) throw new TypeError("Use a listed library path, not a URL or filesystem path.");
-  if(relativeTo!==undefined && !Object.hasOwn(manifest.files,relativeTo) && relativeTo!==clientAdapter.path) throw new TypeError("relativeTo must name a bundled file.");
-  const resolved=posix.normalize(relativeTo ? posix.join(posix.dirname(relativeTo),path.split("#")[0]) : path);
+  if(relativeTo!==undefined && !Object.hasOwn(manifest.files,relativeTo) && !Object.hasOwn(ownedResources,relativeTo)) throw new TypeError("relativeTo must name a bundled file.");
+  const reference=path.split("#")[0];
+  let resolved=posix.normalize(relativeTo ? reference?posix.join(posix.dirname(relativeTo),reference):relativeTo : reference);
   if(resolved.startsWith("../") || resolved==="..") throw new TypeError("Resource is outside the bundled library.");
+  if(resolved==="governance/skill-client.md") resolved=clientAdapter.path;
+  resolved=Object.entries(ownedPaths).find(([,file])=>file===resolved)?.[0]??resolved;
+  if(resolved.startsWith("plugins/") && Object.hasOwn(manifest.files,resolved.slice("plugins/".length))) resolved=resolved.slice("plugins/".length);
   return resolved.replace(/\/$/,"");
 }
 export function readResource(input) {
   if(!input || typeof input!=="object" || Array.isArray(input) || Object.keys(input).some(k=>!Object.hasOwn(resourceInputSchema.properties,k))) throw new TypeError("Use path, relativeTo, offset and limit.");
   const path=resourcePath(input.path,input.relativeTo),offset=input.offset??0;
   if(!Number.isSafeInteger(offset)||offset<0) throw new TypeError("offset must be a nonnegative integer.");
-  const record=path===clientAdapter.path ? {sha256:clientAdapter.sha256,bytes:adapterBytes.length,mode:"100644"} :
+  const record=Object.hasOwn(ownedResources,path) ? ownedResources[path] :
     Object.hasOwn(manifest.files,path) ? manifest.files[path] : null;
   if(!record) {
-    const paths=[...Object.keys(manifest.files),clientAdapter.path].filter(p=>p.startsWith(path+"/"));
+    const paths=[...Object.keys(manifest.files),...Object.keys(ownedResources)].filter(p=>p.startsWith(path+"/"));
     if(!paths.length) throw new TypeError("Resource not found. Read a listed plugin or skill directory first.");
     const limit=input.limit??30;
     if(!Number.isSafeInteger(limit)||limit<1||limit>50) throw new TypeError("Directory limit must be between 1 and 50.");
-    const entries=[...new Set(paths.map(p=>path+"/"+p.slice(path.length+1).split("/")[0]))].sort().map(p=>({path:p,
-      type:Object.hasOwn(manifest.files,p)||p===clientAdapter.path ? "file" : "directory",uri:uriFor(p),
-      ...(Object.hasOwn(manifest.files,p) ? {sha256:manifest.files[p].sha256,bytes:manifest.files[p].bytes,mimeType:mimeFor(p)} : {})}));
+    const entries=[...new Set(paths.map(p=>path+"/"+p.slice(path.length+1).split("/")[0]))].sort().map(p=>{
+      const file=Object.hasOwn(ownedResources,p)?ownedResources[p]:Object.hasOwn(manifest.files,p)?manifest.files[p]:null;
+      return {path:p,type:file?"file":"directory",uri:uriFor(p),...(file?{sha256:file.sha256,bytes:file.bytes,mimeType:mimeFor(p)}:{})};
+    });
     return {path,type:"directory",libraryVersion,entries:entries.slice(offset,offset+limit),total:entries.length,offset,limit,
       hasMore:offset+limit<entries.length,nextOffset:offset+limit<entries.length ? offset+limit : null};
   }
-  const bytes=path===clientAdapter.path ? adapterBytes : fileBytes(path),mimeType=mimeFor(path);
+  const bytes=fileBytes(path),mimeType=mimeFor(path);
   const result={path,type:"file",uri:uriFor(path),mimeType,sha256:record.sha256,bytes:record.bytes,mode:record.mode,libraryVersion,
-    ...(path===clientAdapter.path ? {source:"governance-mcp"} : {source:sourceFor(path)})};
+    ...(Object.hasOwn(ownedResources,path) ? {source:"governance-mcp"} : {source:sourceFor(path)})};
   if(mimeType.startsWith("image/") && mimeType!=="image/svg+xml") {
     if(offset!==0 || input.limit!==undefined) throw new TypeError("Binary resources are returned whole; omit offset and limit.");
     return {...result,encoding:"base64",content:bytes.toString("base64"),complete:true};
@@ -198,7 +219,8 @@ export function listResources(cursor) {
     if(!parsed || parsed.version!==libraryVersion || !Number.isSafeInteger(parsed.offset) || parsed.offset<0) throw new TypeError("Stale or invalid resource cursor; restart resources/list.");
     offset=parsed.offset;
   }
-  const resources=[{uri:clientAdapter.uri,name:"governance/client",description:"Read before following upstream skills in this MCP client.",mimeType:"text/markdown"},
+  const resources=[...Object.keys(ownedResources).map(path=>({uri:uriFor(path),name:path===clientAdapter.path?"governance/client":path,
+      description:path===clientAdapter.path?"Read before following upstream skills in this MCP client.":`Service-owned reference: ${path}`,mimeType:mimeFor(path)})),
     ...skillCatalog.map(s=>({uri:s.uri,name:s.id,description:s.selection.useWhen,mimeType:"text/markdown"}))];
   return {resources:resources.slice(offset,offset+30),...(offset+30<resources.length ?
     {nextCursor:Buffer.from(JSON.stringify({version:libraryVersion,offset:offset+30})).toString("base64url")} : {})};
@@ -214,5 +236,5 @@ export function readMcpResource(uri) {
   const resource=readResource({path});
   if(resource.type!=="file") throw new TypeError("Use governance_read_resource to list directories.");
   return {contents:[{uri,mimeType:resource.mimeType,...(resource.encoding==="base64" ? {blob:resource.content} :
-    {text:(path===clientAdapter.path ? adapterBytes : fileBytes(path)).toString("utf8")})}]};
+    {text:fileBytes(resource.path).toString("utf8")})}]};
 }
