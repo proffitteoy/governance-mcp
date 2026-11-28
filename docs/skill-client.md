@@ -2,7 +2,17 @@
 
 技能正文及配套文件来自固定上游版本，保留原始字节。usage、任务计划及本文是本服务的独立适配合约，不能替代完整原文。用户指令、当前宿主约束和目标仓库规范始终决定授权范围。
 
-## 先读计划，再调用方法
+## 先判断场景，再加载方法
+
+选择方法时，先用governance_list_skills浏览kind=skill；可按当前phase缩小范围，或用中英文短场景查询。目录中的selection.useWhen说明何时使用，notWhen说明容易误选的边界，related给出相邻技能及切换条件；inputs、mode及requirements也在加载正文前可见。搜索返回match分数和命中词，仅帮助定位候选，不替调用方决定；无匹配时去掉query浏览，不推断没有可用方法。阶段也不代表权限。
+
+how用于当前源码机制，why用于历史动机；verify-this核验明确主张，审查方法寻找未知缺陷；arena比较同题候选，swarm侧重独立切片覆盖；已有验证材料才选择maintain，否则先发现再决定create。仅需代码质量或正确性审查时选对应thermos叶方法，两者都需要才选thermos；需要多模型对抗及运行淘汰未证实发现时选interrogate。CI单次修复用fix-ci，持续监控并在授权范围内处理后续失败用loop-on-ci，后者纯watch分支不要求推送。
+
+任务计划给出粗流程的最低组合，不能代替全部技能的选择表。已有明确具体方法时可直接加载；进入workflow时仍遵守该task的最低计划，并用additionalSkills加入确实适用的辅助方法。任务进入新阶段或出现新症状时重新检查候选，例如冲突、CI失败、性能测量、文档或PR交付；不要为调用数量叠加技能。kind=principle是命中场景时的辅助原则，不是每次必跑的方法。
+
+phase值为understand（理解）、design（设计）、implement（实现）、verify（验证）、review（审查）、deliver（交付）。阶段不确定时省略，按完整适用条件选择。命中后必须用governance_get_skill读取原文和前置资料，不能把目录描述或搜索结果当成执行步骤。
+
+## 读取计划及完整方法
 
 提交明确task后，按plan.steps读取/启动每个readWith，完整读取readBefore；每个方法需要哪些输入、如何执行、必须形成哪些产物，以governance_get_skill返回的usage为准。routing.primarySkill是主方法。辅助TDD、测量、模型检查及表面控制嵌入主playbook的相应阶段，不先将辅助技能完整执行完才开始主流程。
 

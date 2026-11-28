@@ -14,7 +14,7 @@
 
 ## 精选技能与原始来源
 
-当前提供 **65 项：41 个操作技能、24 条原则，来自 4 个插件，含 567 份选取的上游资源**。每个保留技能都有实际输入、必读资料、调用步骤、能力要求、具名产物和限制。
+当前提供 **65 项：41 个操作技能、24 条原则，来自 4 个插件，含 567 份选取的上游资源**。每个保留技能都有适用及不适用场景、阶段、相邻方法分界，以及实际输入、必读资料、调用步骤、能力要求、具名产物和限制。原则只在对应场景中辅助。
 
 - pstack 固定于 cursor/plugins 的 `b1fbf4b60ac6813b4583ccc356850dafcf492665`，版本 0.15.48。
 - cursor-team-kit、thermos、cli-for-agent 固定于 poteto/plugins 的 `74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12`。
@@ -35,7 +35,7 @@ MCP：`https://governance-mcp.vercel.app/api/mcp`。协议 `2025-06-18`，Stream
 | 工具 | 用途 |
 |---|---|
 | governance_workflow | 返回有序方法计划、最低产物、实际版本、能力缺项和 checkpoint；校验调用方报告 |
-| governance_list_skills | 按 query、plugin、kind 搜索和分页，返回完整 id、能力和最低产物名称 |
+| governance_list_skills | 按可选 phase、plugin、kind 浏览，或用中英文 query 排序检索；返回适用条件、相邻方法、输入、修改模式、能力和最低产物名称 |
 | governance_get_skill | 返回完整原文、来源摘要和独立 usage 调用合约 |
 | governance_read_resource | 读取原版配套资料，支持相对引用、目录和文本分页、图片 |
 | governance_read_context | 读取规范、源码、PR patch、讨论、历史及各类 CI 元数据 |
@@ -45,6 +45,8 @@ GitHub 登录默认允许所有 GitHub 用户，可配置允许列表。登录�
 标准 resources/list 支持 cursor 分页，resources/read 返回完整文本或 blob；URI 模板为 `governance://library/{+path}`。保留技能的旧唯一名称 URI 继续可读。
 
 ## 一次任务
+
+方法不确定时，先查询 `governance_list_skills`（例如 `{"query":"代码质量审查","kind":"skill","phase":"review"}`），根据 `selection.useWhen`、`notWhen` 和 `related` 判断，再加载完整原文。搜索分数仅定位候选，不自动选用或执行。任务进入新阶段或遇到新症状时重新判断辅助方法；已有最低计划继续适用。[场景选择和相邻方法说明](docs/skill-usage.md#什么情况选择哪项技能)列出具体分界。
 
 ```json
 {"name":"governance_workflow","arguments":{"target":"https://github.com/owner/repo/pull/123","task":"fix","action":"start","capabilities":["command_execution","subagents"]}}

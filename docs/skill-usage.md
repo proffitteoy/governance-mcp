@@ -2,7 +2,40 @@
 
 本次逐项核对固定版本的97项原文，保留65项（41个操作技能、24条原则），删除32项及其独占资源。当前资源包是按治理用途选取的567份上游文件，保留文件的原始字节与许可证；不是上游完整插件安装。
 
-唯一的可执行配置是 [skill-contracts.json](../skill-contracts.json)：每项输入、必读资源、步骤、能力、具名产物、限制及任务最小顺序都由它提供。本文是对该配置和原文审计的说明，不能替代完整SKILL.md。原文身份见 [skill-library.json](../skill-library.json)。
+唯一的可执行配置是 [skill-contracts.json](../skill-contracts.json)：每项适用条件、输入、必读资源、步骤、能力、具名产物、限制及任务最小顺序都由它提供。本文是对该配置和原文审计的说明，不能替代完整SKILL.md。原文身份见 [skill-library.json](../skill-library.json)。
+
+## 什么情况选择哪项技能
+
+全部65项均有独立selection说明；41项操作技能用于选择方法，24条原则只在对应场景中辅助。原版description和正文保持原样，服务的适用说明独立维护。MCP初始化instructions及目录工具description会指引调用方先发现方法；目录直接返回selection、inputs和mode，不要求先加载正文才能知道适用边界。resources/list也展示适用描述。
+
+| 当前情况 | 方法 | 相邻分界 |
+|---|---|---|
+| 当前源码如何运行、组件归属 | pstack/how | 历史设计原因用why |
+| 为什么这样设计、回归及约束来源 | pstack/why | 当前运行机制用how |
+| 实现前确定类型、签名和边界 | pstack/architect | 同题竞争候选和择优用arena |
+| 对比同题方案、按rubric择优 | pstack/arena | 并行切片覆盖和汇总优先swarm |
+| 划分独立区域并行探索或实施 | pstack/swarm | 同题候选择优和移植强项优先arena |
+| 对抗审查并实际证明未知缺陷 | pstack/interrogate | 已明确主张的核验用verify-this |
+| 仅维护性 / 仅正确性安全 / 两者都要 | thermos/thermo-nuclear-code-quality-review / thermo-nuclear-review / thermos | 按审查目标选择，不把两个角色称为多模型 |
+| 本次改动是否有效 | cursor-team-kit/verify-this | 建立长期项目验证用create，核对已有验证用maintain |
+| 没有项目验证技能 / 已有技能需同步 | pstack/create-verification-skill / maintain-verification-skill | 先发现目标材料；形式验证另选对应formal方法 |
+| 当前CI失败 / 持续等检查终态 | cursor-team-kit/fix-ci / loop-on-ci | loop可循环修复；纯watch不推导推送授权 |
+| Git已产生合并冲突 | cursor-team-kit/fix-merge-conflicts | 根据双方意图修复并验证，不自动push |
+| 编译或类型检查失败 / 已有冒烟套件 | cursor-team-kit/check-compiler-errors / run-smoke-tests | 使用项目真实命令；不假设示例脚本存在 |
+| 技术文档结构及事实 / 已有文字去冗余 | pstack/technical-writing / unslop | 清理产品代码噪声用deslop |
+| 整理已有PR / 新建PR / 检查修复后交付 | cursor-team-kit/make-pr-easy-to-review / new-branch-and-pr / review-and-ship | 已有PR、修改需求及用户授权决定分支 |
+
+选择接口示例：
+
+```json
+{"query":"代码质量审查","kind":"skill","phase":"review","limit":5}
+```
+
+phase可选understand、design、implement、verify、review、deliver，不确定时省略。query支持中英文短场景和同义关键词，按字段权重及场景别名排序，返回match.score和match.terms；它是词法检索，不理解否定、隐含意图或所有自然语言问法，也不自动执行。由调用方比较useWhen、notWhen、related、输入和能力，再加载选中的完整原文。无匹配时去掉query浏览；有分页时用nextOffset继续。notWhen和related中的替代技能名不参与搜索打分，避免仅因排除说明就把它当成首选。
+
+task表保留粗任务的最低组合；具体技能可独立发现和加载，不能把“未在task表列出”当成“不适用”。使用workflow时按既有计划执行，并按新阶段和实际症状选择additionalSkills。明确目标的小任务不额外叠加原则、竞赛或审计流程。
+
+选择说明采用[Agent Skills的渐进披露](https://agentskills.io/client-implementation/adding-skills-support)、[Superpowers的触发描述经验](https://github.com/obra/superpowers/blob/22f0b463e7a5e579904dd6211a520321035526f7/skills/writing-skills/references/discovery.md)及[Context7的场景与工具分工](https://github.com/upstash/context7#add-a-rule)。本地场景回归检查目录、候选排序和相邻分界，不等于真实模型的隐式触发评估；后者应参考[OpenAI的显式、隐式、上下文及反例评估方法](https://developers.openai.com/blog/eval-skills)。
 
 ## 每个任务至少做什么
 
