@@ -11,6 +11,8 @@ SHARED = (
     "http.mjs", "workflow.mjs", "legacy.mjs", "deployment.mjs",
     "coordinator.mjs", "project-verification.mjs", "skills.mjs", "actions-auth.mjs", "oauth.mjs", "policy.json",
     "skill-library.json", "skill-contracts.json", "docs/skill-client.md",
+    "README.md", "verify-project.mjs", "docs/governance-workflow.md", "docs/skill-usage.md",
+    "docs/project-verification.md", "docs/formal-verification-feasibility.md", "docs/poteto-research.md",
     "lean.mjs", "pilot/lean-check.py",
 )
 

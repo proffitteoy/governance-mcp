@@ -473,11 +473,34 @@ test("relative playbooks, templates, scripts, images and long resources are read
   assert.equal(readResource({path:"pstack/skills/poteto-mode/scripts/watch-pr/watch-pr"}).mode,"100755");
 });
 
+test("client documentation links resolve through the same paginated and hashed resource API",()=> {
+  const client=readResource({path:"governance/client.md"});
+  const links=[...client.content.matchAll(/\]\(([^)]+)\)/g)].map(match=>match[1]).filter(path=>!/^https?:/.test(path));
+  assert.ok(links.includes("governance-workflow.md#上下文失败与外部续接"));
+  for(const path of [...links,"project-verification.md"]) {
+    let offset=0,resource; const chunks=[];
+    do {
+      resource=readResource({path,relativeTo:client.path,offset,limit:997}); chunks.push(resource.content); offset=resource.nextOffset;
+    } while(resource.hasMore);
+    const content=chunks.join("");
+    assert.equal(createHash("sha256").update(content).digest("hex"),resource.sha256);
+    assert.equal(resource.source,"governance-mcp");
+    assert.equal(readMcpResource(resource.uri).contents[0].text,content);
+  }
+  const workflow=readResource({path:"governance-workflow.md",relativeTo:client.path});
+  assert.equal(readResource({path:"skill-client.md",relativeTo:workflow.path}).sha256,client.sha256);
+  const first=readResource({path:"governance",limit:1});
+  assert.equal(first.entries[0].type,"file");
+  assert.match(first.entries[0].sha256,/^[a-f0-9]{64}$/);
+  assert.ok(first.entries[0].bytes>0);
+  assert.ok(readResource({path:"governance",offset:first.nextOffset,limit:50}).entries.some(entry=>entry.path.endsWith("project-verification.md")));
+});
+
 test("standard resources paginate completely, preserve legacy URIs and refuse invalid paths and cursors",()=> {
   const seen=[];let cursor;
   do {const page=listResources(cursor);seen.push(...page.resources.map(r=>r.uri));cursor=page.nextCursor;} while(cursor);
-  assert.equal(seen.length,66);
-  assert.equal(new Set(seen).size,66);
+  assert.equal(seen.length,75);
+  assert.equal(new Set(seen).size,75);
   assert.equal(readMcpResource("governance://skills/correct").contents[0].text,getSkill({name:"correct"}).content);
   assert.throws(()=>listResources(Buffer.from(JSON.stringify({version:"0".repeat(64),offset:30})).toString("base64url")),/Stale/);
   assert.throws(()=>listResources(Buffer.from("null").toString("base64url")),/invalid resource cursor/);
@@ -548,9 +571,9 @@ test("changing a referenced resource invalidates coverage while the selected Ski
   const scratch=mkdtempSync(resolve(tmpdir(),"governance-library-release-"));
   assert.ok(scratch.startsWith(resolve(tmpdir(),"governance-library-release-")));
   t.after(()=>rmSync(scratch,{recursive:true,force:true}));
-  for(const file of ["skills.mjs","skill-library.json","skill-contracts.json"]) cpSync(file,resolve(scratch,file));
+  for(const file of ["skills.mjs","skill-library.json","skill-contracts.json","README.md","verify-project.mjs"]) cpSync(file,resolve(scratch,file));
   for(const dir of ["pstack","plugins"]) cpSync(dir,resolve(scratch,dir),{recursive:true});
-  mkdirSync(resolve(scratch,"docs"));cpSync("docs/skill-client.md",resolve(scratch,"docs/skill-client.md"));
+  cpSync("docs",resolve(scratch,"docs"),{recursive:true});
   const dependency="pstack/skills/create-verification-skill/references/feature-map-example/search.md";
   const updated=Buffer.concat([readFileSync(resolve(scratch,dependency)),Buffer.from("\nFixture release changes this example.\n")]);
   writeFileSync(resolve(scratch,dependency),updated);
@@ -563,6 +586,18 @@ test("changing a referenced resource invalidates coverage while the selected Ski
   const release=JSON.parse(child.stdout);
   assert.notEqual(release.version,libraryVersion);
   assert.equal(release.sha,getSkill({name:"poteto-mode"}).sha256);
+  const documentPath=resolve(scratch,"docs/governance-workflow.md");
+  const documentText=readFileSync(documentPath,"utf8");
+  writeFileSync(documentPath,documentText.replace(/\r?\n/g,"\r\n"));
+  const windowsChild=spawnSync(process.execPath,["--input-type=module","-e",`import{libraryVersion}from${JSON.stringify(pathToFileURL(resolve(scratch,"skills.mjs")).href)};console.log(libraryVersion);`],{encoding:"utf8"});
+  assert.equal(windowsChild.status,0,windowsChild.stderr);
+  assert.equal(windowsChild.stdout.trim(),release.version,"line endings alone must not change the owned-resource identity");
+  writeFileSync(documentPath,readFileSync(documentPath,"utf8")+"\nFixture changes only the service-owned workflow documentation.\n");
+  const documentChild=spawnSync(process.execPath,["--input-type=module","-e",`import{libraryVersion,readGovernanceSkill}from${JSON.stringify(pathToFileURL(resolve(scratch,"skills.mjs")).href)};console.log(JSON.stringify({version:libraryVersion,sha:readGovernanceSkill("poteto-mode").sha256}));`],{encoding:"utf8"});
+  assert.equal(documentChild.status,0,documentChild.stderr);
+  const documentRelease=JSON.parse(documentChild.stdout);
+  assert.notEqual(documentRelease.version,release.version,"changing only owned documentation must invalidate the library identity");
+  assert.equal(documentRelease.sha,release.sha);
   const state=fixture(),input={target:state.repository,action:"start"},options={github:state.get};
   const first=await govern(input,options);
   const previous={...first.checkpoint,libraryVersion:release.version,summary:"Prior coverage"};
@@ -664,7 +699,13 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.equal((await rpc("resources/read",{uri:image.uri})).result.contents[0].blob,image.content);
   const allResources=[];let cursor;
   do {const page=(await rpc("resources/list",cursor?{cursor}:{})).result;allResources.push(...page.resources);cursor=page.nextCursor;} while(cursor);
-  assert.equal(allResources.length,66);
+  assert.equal(allResources.length,75);
+  for(const uri of ["governance://library/governance/client.md","governance://library/governance/governance-workflow.md","governance://library/governance/project-verification.md"])
+    assert.ok(allResources.some(resource=>resource.uri===uri),uri);
+  const owned=await call("governance_read_resource",{path:"governance-workflow.md#上下文失败与外部续接",relativeTo:"governance/client.md",limit:997});
+  assert.equal(owned.source,"governance-mcp");
+  assert.equal(owned.hasMore,true);
+  assert.ok((await rpc("resources/read",{uri:owned.uri})).result.contents[0].text.startsWith(owned.content));
   assert.equal((await rpc("resources/templates/list",{})).result.resourceTemplates[0].uriTemplate,"governance://library/{+path}");
   const removed=await rpc("tools/call",{name:"governance_get_skill",arguments:{name:"pr-review-canvas/pr-review-canvas"}});
   assert.equal(removed.error.code,-32602);
