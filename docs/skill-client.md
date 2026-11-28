@@ -49,6 +49,8 @@ GitHub 获取失败时读取结构化 diagnostics；404 的存在性/权限原�
 
 用 report.coverage 分别记录源码、合成实验、真实 DB、HTTP、浏览器和 CI 的状态；工具链不匹配、测试文件缺失和未执行不能记为 passed。项目计划带消费者 coverage 声明时，还需实际追踪到所声明的目标，或运行破坏目标的变异实验并提交证据，不能只引用一个 exit 0 日志。
 
+项目执行结果逐项提供 preflight，包含实际 Node、约束来源、解析后的测试清单、命令和阻断问题；MCP 会核对这些声明与计划的一致性，旧格式的 passed 不能代替预检。需要共享执行器时按 plan.verification.runner.readWith 从 MCP 读取并核对摘要；自有工具和 CI 也可提供同样证据。完整字段见 [项目验收协议](project-verification.md#record-与结果判断)。
+
 ## 避免重复正文
 
 MCP 为兼容客户端，同时返回 structuredContent 和一份等价的文本 content。优先选择 structuredContent；只在缺失时解析单份文本，不拼接或重复打印两者：

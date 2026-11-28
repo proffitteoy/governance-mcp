@@ -101,6 +101,8 @@ GitHub 获取失败时，REST 和 MCP 均返回 `diagnostics`，区分失败阶�
 
 `report.coverage` 分别记录 source、synthetic、database、http、browser、ci 的 passed/failed/blocked/not_run；未提供的类别返回 unreported。source 的 passed 仅表示源码已审，CI 类别仅表示该类证据。项目执行器在执行前核对 Node 约束和计划测试文件；可选消费者覆盖声明要求额外的导入链或变异证据，退出码 0 不自动完成这些义务，见[项目验收](docs/project-verification.md)。
 
+MCP 还会在 record 时核对逐项 preflight：缺失预检、Node 约束不符、测试清单缺项和展开命令不符均返回未完成；声明了旧共享执行器摘要时提供当前资源读取入口。调用方可用自己的工具提供这些证据；获取当前共享执行器不需要修改目标仓库。
+
 0.5.0 的目录精简和报告要求是接口行为变化：旧 checkpoint 会要求复查；仅提交 summary 的客户端应读取 plan 并提交步骤产物。
 
 ## 构建和验证
