@@ -29,6 +29,7 @@ const tools = new Map([[governanceTool.name,[governanceTool,govern]],
   [leanTool.name,[leanTool,verifyLean]]]);
 const legacyNames = ["registration_workflow","application_draft_clear_workflow"];
 async function authenticated(header, path) {
+  if (header === undefined) return {kind:"anonymous"};
   const expected = process.env.GOVERNANCE_KEY_SHA256;
   if (typeof header !== "string" || !/^Bearer [^\s]{16,16384}$/.test(header)) return null;
   if (/^[a-f0-9]{64}$/.test(expected ?? "") && header.length <= 519 &&
@@ -85,7 +86,7 @@ export function endpoint(mcp) {
     if (!mcp && req.method === "GET" && req.url === "/api/workflow?health=1") {
       return send(200,{status:"ready",deployment});
     }
-    if (req.headers.origin && req.headers.origin !== process.env.GOVERNANCE_ALLOWED_ORIGIN) return send(403);
+    if (req.headers.origin && process.env.GOVERNANCE_ALLOWED_ORIGIN && req.headers.origin !== process.env.GOVERNANCE_ALLOWED_ORIGIN) return send(403);
     if (req.headers.origin) {
       res.setHeader("Access-Control-Allow-Origin",req.headers.origin);
       res.setHeader("Vary","Origin");
@@ -128,9 +129,11 @@ export function endpoint(mcp) {
         if (!metadata && !read) return send(403,{error:"Actions identity is read-only"});
       }
       const token = req.headers["x-governance-github-token"] ??
-        (identity.kind === "github" ? identity.githubToken : process.env.GOVERNANCE_GITHUB_TOKEN);
+        (identity.kind === "github" ? identity.githubToken :
+          ["key","actions"].includes(identity.kind) ? process.env.GOVERNANCE_GITHUB_TOKEN : undefined);
       if (token !== undefined && (typeof token !== "string" || !/^[^\s]{16,1024}$/.test(token))) return send(400);
-      const options = {github:githubClient(token),identity,vercelOidcToken:req.headers["x-vercel-oidc-token"]};
+      // Explicit null prevents githubClient's maintenance default from leaking to public callers.
+      const options = {github:githubClient(token ?? null),identity,vercelOidcToken:req.headers["x-vercel-oidc-token"]};
       if (!mcp) return send(200,body && (Object.hasOwn(body,"action") || typeof body.target === "string" || body.repository !== undefined || body.targets!==undefined) ? await govern(body,options) :
         (await import("./legacy.mjs")).legacyRest(body));
       if (body?.jsonrpc === "2.0" && body.id === undefined && typeof body.method === "string") return send(202);

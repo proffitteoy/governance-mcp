@@ -42,7 +42,7 @@ test("HTTP API and MCP share the plan, evidence and iteration", async t => {
   assert.equal((await post("workflow",request,"wrong")).status,401);
   assert.equal((await post("mcp",{},"wrong")).status,401);
   for (const path of ["workflow","mcp"]) {
-    assert.equal((await fetch(base + "/api/" + path,{method:"POST"})).status,401);
+    assert.equal((await fetch(base + "/api/" + path,{method:"POST"})).status,415);
   }
   const both = async (input,expected) => {
     const first = await (await post("workflow",input)).json();
@@ -117,4 +117,92 @@ test("HTTP API and MCP share the plan, evidence and iteration", async t => {
   }
   assert.equal((await call("tools/call",{name,arguments:draft})).error.code,-32602);
   assert.equal((await call("tools/call",{name:draftName,arguments:request})).error.code,-32602);
+});
+
+test("public MCP needs no login and never inherits deployment credentials or compute permissions",async t => {
+  const originalEnv = {...process.env}, nativeFetch = globalThis.fetch, upstream = [];
+  for (const name of ["GOVERNANCE_GITHUB_CLIENT_ID","GOVERNANCE_GITHUB_CLIENT_SECRET","GOVERNANCE_OAUTH_SECRET","GOVERNANCE_ALLOWED_ORIGIN"]) delete process.env[name];
+  process.env.GOVERNANCE_GITHUB_TOKEN = "deployment-private-credential";
+  const key = randomBytes(32).toString("hex");
+  process.env.GOVERNANCE_KEY_SHA256 = createHash("sha256").update(key).digest("hex");
+  globalThis.fetch = async (url,options) => {
+    if (!String(url).startsWith("https://api.github.com/")) return nativeFetch(url,options);
+    upstream.push({url:String(url),authorization:options.headers.authorization});
+    if (String(url).includes("/private/") && options.headers.authorization!=="Bearer caller-private-credential") {
+      return Response.json({message:"Not Found"},{status:404});
+    }
+    if (/\/repos\/[^/]+\/[^/]+$/.test(String(url))) {
+      return Response.json({full_name:new URL(url).pathname.slice(7),default_branch:"main"});
+    }
+    if (String(url).endsWith("/commits/main")) return Response.json({sha:"a".repeat(40)});
+    if (String(url).includes("/contents/README.md")) return Response.json({type:"file",path:"README.md",sha:"b".repeat(40),
+      encoding:"base64",content:Buffer.from("Fixed README").toString("base64")});
+    return Response.json({message:"Not Found"},{status:404});
+  };
+  t.after(() => {
+    globalThis.fetch = nativeFetch;
+    for (const name of Object.keys(process.env)) if (!(name in originalEnv)) delete process.env[name];
+    Object.assign(process.env,originalEnv);
+  });
+  const [api,mcp] = await Promise.all(["workflow","mcp"].map(handler));
+  const server = createServer((req,res) => (req.url==="/api/mcp" ? mcp : api)(req,res));
+  await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (route,body,headers = {}) => nativeFetch(`${base}/api/${route}`,{method:"POST",
+    headers:{"content-type":"application/json",...headers},body:JSON.stringify(body)});
+  const rpc = async (method,params,headers) => {
+    const response = await post("mcp",{jsonrpc:"2.0",id:1,method,params},headers);
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get("www-authenticate"),null);
+    return (await response.json()).result;
+  };
+  assert.equal((await rpc("initialize")).protocolVersion,"2025-06-18");
+  assert.ok((await rpc("tools/list")).tools.some(tool => tool.name==="governance_list_skills"));
+  assert.ok((await rpc("tools/call",{name:"governance_list_skills",arguments:{kind:"skill"}})).structuredContent);
+  const skill = (await rpc("tools/call",{name:"governance_get_skill",arguments:{name:"pstack/how"}})).structuredContent;
+  assert.match(skill.content,/# How/);
+  assert.equal((await rpc("resources/read",{uri:skill.uri})).contents[0].text,skill.content);
+  assert.ok((await rpc("resources/list")).resources.length);
+  const resource = await rpc("tools/call",{name:"governance_read_resource",arguments:{path:"pstack/skills/how/SKILL.md"}});
+  assert.ok(!resource.isError && resource.structuredContent,JSON.stringify(resource));
+  assert.equal(upstream.length,0,"Bundled methods require no GitHub requests");
+  const context = await rpc("tools/call",{name:"governance_read_context",arguments:{target:"public/project",path:"README.md"}});
+  assert.ok(!context.isError,JSON.stringify(context));
+  assert.ok(upstream.length>0);
+  assert.ok(upstream.every(call => call.authorization===undefined));
+  assert.equal((await post("workflow",{repository:"private/project",action:"start"})).status,404);
+  const supplied = await rpc("tools/call",{name:"governance_read_context",arguments:{target:"private/project",path:"README.md"}},
+    {"x-governance-github-token":"caller-private-credential"});
+  assert.ok(!supplied.isError,JSON.stringify(supplied));
+  assert.equal(upstream.at(-1).authorization,"Bearer caller-private-credential");
+  assert.ok(upstream.every(call => call.authorization!=="Bearer deployment-private-credential"));
+  const before = upstream.length;
+  const input = {repository:"private/project",task:"explain",externalContext:{revision:"a".repeat(40),
+    evidence:["local/fixed-checkout.json"],files:[{path:"README.md",content:"Caller-authorized private context"}]}};
+  const start = await (await post("workflow",{...input,action:"start"})).json();
+  assert.equal(start.context.source,"caller_reported");
+  const recorded = (await rpc("tools/call",{name:"governance_workflow",arguments:{...input,action:"record",checkpoint:start.checkpoint,
+    report:{summary:"Private source reviewed",steps:start.plan.steps.map(step => ({skill:step.skill,sha256:step.sha256,status:"completed",
+      outputs:Object.keys(step.outputs).map(name => ({name,summary:"Fixed source traced",evidence:["local/review.md"]}))}))}}})).structuredContent;
+  assert.equal(recorded.status,"caller_reported");
+  assert.equal(recorded.independentlyVerified,false);
+  assert.equal((await (await post("workflow",{...input,action:"resume",checkpoint:recorded.checkpoint})).json()).context.source,"caller_reported");
+  const lean = await rpc("tools/call",{name:"governance_verify_lean",arguments:{action:"status"}});
+  assert.equal(lean.isError,true);
+  assert.match(lean.structuredContent.error,/maintenance key/);
+  assert.equal(upstream.length,before,"External context and denied compute must not contact GitHub");
+  assert.equal((await post("mcp",{}, {authorization:"Bearer invalid-credential"})).status,401);
+  process.env.GOVERNANCE_OAUTH_SECRET = "incomplete-optional-config";
+  assert.equal((await rpc("initialize")).protocolVersion,"2025-06-18","Optional OAuth configuration cannot block public access");
+  const browser = await post("mcp",{jsonrpc:"2.0",id:1,method:"initialize"},{origin:"https://client.example"});
+  assert.equal(browser.status,200);
+  assert.equal(browser.headers.get("access-control-allow-origin"),"https://client.example");
+  const preflight = await nativeFetch(`${base}/api/mcp`,{method:"OPTIONS",headers:{origin:"https://client.example"}});
+  assert.equal(preflight.status,204);
+  assert.equal((await post("mcp",{jsonrpc:"2.0",id:1,method:"initialize"},{authorization:`Bearer ${key}`})).status,200);
+  const maintenance = await rpc("tools/call",{name:"governance_read_context",arguments:{target:"public/project",path:"README.md"}},
+    {authorization:`Bearer ${key}`});
+  assert.ok(!maintenance.isError,JSON.stringify(maintenance));
+  assert.equal(upstream.at(-1).authorization,"Bearer deployment-private-credential");
 });
