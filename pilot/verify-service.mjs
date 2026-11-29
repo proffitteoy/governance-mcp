@@ -6,6 +6,89 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { serviceIdentity } from "../deployment.mjs";
 import { authenticateActions } from "../actions-auth.mjs";
+import { execFileSync } from "node:child_process";
+
+// Read-only local/bundled MCP acceptance using an existing client credential.
+// The credential stays in memory and is sent only to loopback and api.github.com.
+if (process.argv[2] === "--private") {
+  const originalEnv = {...process.env};
+  let credential = process.env.GOVERNANCE_TEST_GITHUB_TOKEN;
+  if (credential===undefined) {
+    try {credential=execFileSync("gh",["auth","token"],{encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:10000}).trim();}
+    catch {throw Error("No existing gh credential is available; set GOVERNANCE_TEST_GITHUB_TOKEN in the test process.");}
+  }
+  assert.ok(typeof credential==="string" && /^[^\s]{16,1024}$/.test(credential),"A valid client GitHub credential is required");
+  const github = async path => {
+    const response = await fetch(`https://api.github.com/${path}`,{headers:{authorization:`Bearer ${credential}`,
+      accept:"application/vnd.github+json","x-github-api-version":"2022-11-28"},redirect:"error",signal:AbortSignal.timeout(15000)});
+    assert.equal(response.status,200,`GitHub read probe returned HTTP ${response.status}`);
+    return response.json();
+  };
+  let privateServer;
+  try {
+    const user = await github("user");
+    if (process.env.GOVERNANCE_EXPECTED_LOGIN) assert.equal(user.login,process.env.GOVERNANCE_EXPECTED_LOGIN);
+    let repository = process.argv[3];
+    if (!repository) {
+      const repositories = await github("user/repos?visibility=private&affiliation=owner&per_page=100&sort=updated");
+      repository = repositories.find(repo => repo.private && repo.size>0)?.full_name;
+    }
+    assert.match(repository ?? "",/^[\w.-]+\/[\w.-]+$/,"Provide an accessible private repository");
+    const metadata = await github(`repos/${repository}`);
+    assert.equal(metadata.private,true,"This acceptance requires a real private repository");
+    for (const name of ["GOVERNANCE_GITHUB_CLIENT_ID","GOVERNANCE_GITHUB_CLIENT_SECRET","GOVERNANCE_OAUTH_SECRET","GOVERNANCE_ALLOWED_ORIGIN"]) delete process.env[name];
+    process.env.GOVERNANCE_GITHUB_TOKEN = "deployment-sentinel-must-not-be-used";
+    const route = process.env.PREVIEW_OUTPUT
+      ? resolve(process.env.PREVIEW_OUTPUT,"functions/api/mcp.func/api/mcp.mjs") : resolve("api/mcp.mjs");
+    const handler = (await import(pathToFileURL(route))).default;
+    privateServer = createServer(handler);
+    await new Promise(resolve => privateServer.listen(0,"127.0.0.1",resolve));
+    const url = `http://127.0.0.1:${privateServer.address().port}/api/mcp`;
+    const request = async (method,params,token) => {
+      const response = await fetch(url,{method:"POST",headers:{"content-type":"application/json",
+        ...(token ? {"x-governance-github-token":token} : {})},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(60000)});
+      assert.equal(response.status,200);
+      const rpc = await response.json();
+      assert.ok(!JSON.stringify(rpc).includes(credential),"MCP must never return credentials");
+      assert.ok(!rpc.error,"The MCP request must be valid");
+      return rpc.result;
+    };
+    const call = (name,args,token) => request("tools/call",{name,arguments:args},token);
+    assert.equal((await request("initialize")).protocolVersion,"2025-06-18");
+    assert.ok((await request("tools/list")).tools.some(tool => tool.name==="governance_check_access"));
+    assert.ok(!(await call("governance_get_skill",{name:"pstack/how"})).isError);
+    const configuration = await call("governance_check_access",{},credential);
+    assert.equal(configuration.structuredContent.githubCredentialSource,"caller_header");
+    assert.equal(configuration.structuredContent.accessVerified,false);
+    const access = await call("governance_check_access",{target:repository},credential);
+    assert.ok(!access.isError,JSON.stringify(access.structuredContent));
+    assert.equal(access.structuredContent.accessVerified,true);
+    const context = await call("governance_read_context",access.structuredContent.next.arguments,credential);
+    assert.ok(!context.isError,JSON.stringify(context.structuredContent));
+    const readme = context.structuredContent.instructions.find(file => file.type==="file" && /^README(?:\.|$)/i.test(file.path));
+    assert.ok(readme,"Private repository must contain a README for this read acceptance");
+    const file = await call("governance_read_context",{repository,path:readme.path,
+      ref:access.structuredContent.target.revision,expectedRevision:access.structuredContent.target.revision},credential);
+    assert.ok(!file.isError,JSON.stringify(file.structuredContent));
+    assert.equal(typeof file.structuredContent.content,"string");
+    const anonymous = await call("governance_check_access",{target:repository});
+    assert.equal(anonymous.isError,true);
+    assert.equal(anonymous.structuredContent.diagnostics.code,"github_not_found_or_inaccessible");
+    const invalid = await call("governance_check_access",{target:repository},"invalid-private-token-for-acceptance");
+    assert.equal(invalid.isError,true);
+    assert.equal(invalid.structuredContent.diagnostics.code,"github_authentication_failed");
+    const lean = await call("governance_verify_lean",{action:"status"},credential);
+    assert.equal(lean.isError,true);
+    console.log(JSON.stringify({status:"passed",surface:process.env.PREVIEW_OUTPUT?"local_build_output":"local_source",githubLogin:user.login,
+      privateRepository:repository,revision:access.structuredContent.target.revision,readmeRead:true,
+      anonymousDenied:true,invalidTokenDenied:true,computeDenied:true,credentialReturned:false,githubWrites:0}));
+  } finally {
+    if (privateServer) await new Promise(resolve => privateServer.close(resolve));
+    for (const name of Object.keys(process.env)) if (!(name in originalEnv)) delete process.env[name];
+    Object.assign(process.env,originalEnv);
+  }
+  process.exit(0);
+}
 
 if (process.argv[2] === "--wait-production") {
   const expected = process.env.GITHUB_SHA;
@@ -94,7 +177,7 @@ try {
   assert.equal(init.result.protocolVersion,"2025-06-18");
   if (serviceMode) {
     const tools=await post(mcpUrl,{jsonrpc:"2.0",id:2,method:"tools/list"});
-    for(const name of ["governance_workflow","governance_list_skills","governance_get_skill","governance_read_resource","governance_read_context"]) {
+    for(const name of ["governance_workflow","governance_list_skills","governance_get_skill","governance_read_resource","governance_read_context","governance_check_access"]) {
       assert.ok(tools.result.tools.some(tool=>tool.name===name));
     }
     const call=async(name,args)=> {

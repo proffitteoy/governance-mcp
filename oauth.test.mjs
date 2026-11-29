@@ -94,8 +94,11 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
     body:JSON.stringify(path === "mcp" ? {jsonrpc:"2.0",id:1,method:"initialize"} : {})});
 
   const anonymous = await request("/api/mcp");
-  assert.equal(anonymous.status,401);
-  assert.equal(anonymous.headers.get("www-authenticate"),`Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/api/mcp", scope="governance"`);
+  assert.equal(anonymous.status,405);
+  assert.equal(anonymous.headers.get("www-authenticate"),null);
+  const invalid = await rpc("invalid-credential");
+  assert.equal(invalid.status,401);
+  assert.equal(invalid.headers.get("www-authenticate"),`Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/api/mcp", scope="governance"`);
   for (const [path,target] of [["/.well-known/oauth-protected-resource","mcp"],["/.well-known/oauth-protected-resource/api/mcp","mcp"],
     ["/.well-known/oauth-protected-resource/api/workflow","workflow"]]) {
     const response = await request(path);
@@ -202,7 +205,7 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
   assert.equal(preflight.headers.get("access-control-allow-origin"),process.env.GOVERNANCE_ALLOWED_ORIGIN);
   assert.match(preflight.headers.get("access-control-allow-headers"),/Authorization/);
   const browserAnonymous = await request("/api/mcp",{headers:{origin:process.env.GOVERNANCE_ALLOWED_ORIGIN}});
-  assert.equal(browserAnonymous.status,401);
+  assert.equal(browserAnonymous.status,405);
   assert.equal(browserAnonymous.headers.get("access-control-expose-headers"),"WWW-Authenticate");
   assert.equal((await rpc(access.access_token,"mcp",{origin:"https://attacker.example"})).status,403);
   const context = await request("/api/mcp",{method:"POST",headers:{authorization:`Bearer ${access.access_token}`,"content-type":"application/json"},
@@ -213,6 +216,19 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
   assert.ok(!contextResult.error && !contextResult.result?.isError,JSON.stringify(contextResult));
   assert.ok(contextCalls.some(url => url.includes("/contents/README.md")));
   assert.ok(!JSON.stringify(contextResult).includes("deployment-private-credential"));
+  const checkConnection = async headers => {
+    const response = await request("/api/mcp",{method:"POST",headers:{authorization:`Bearer ${access.access_token}`,"content-type":"application/json",...headers},
+      body:JSON.stringify({jsonrpc:"2.0",id:3,method:"tools/call",params:{name:"governance_check_access",arguments:{}}})});
+    assert.equal(response.status,200);
+    return (await response.json()).result.structuredContent;
+  };
+  const oauthConnection = await checkConnection();
+  assert.equal(oauthConnection.serviceIdentity,"github");
+  assert.equal(oauthConnection.githubCredentialSource,"github_oauth");
+  assert.equal(oauthConnection.accessVerified,false);
+  const overridden = await checkConnection({"x-governance-github-token":"separate-private-read-token"});
+  assert.equal(overridden.githubCredentialSource,"caller_header");
+  assert.equal(overridden.serviceIdentity,"github","A repository credential must not replace the service identity");
   delete process.env.GOVERNANCE_GITHUB_ALLOWED_USERS;
   assert.equal((await rpc(access.access_token)).status,200,"Without an allowlist, every GitHub user may sign in");
   process.env.GOVERNANCE_GITHUB_ALLOWED_USERS = "another-user";
@@ -266,7 +282,7 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
   upstreamError = undefined;
   process.env.GOVERNANCE_OAUTH_SECRET = "invalid";
   assert.equal((await request("/oauth/register",{method:"POST"})).status,503);
-  assert.equal((await request("/api/mcp")).status,503);
+  assert.equal((await request("/api/mcp")).status,405,"Public access is independent of optional OAuth configuration");
   for (const name of ["GOVERNANCE_GITHUB_CLIENT_ID","GOVERNANCE_GITHUB_CLIENT_SECRET","GOVERNANCE_OAUTH_SECRET"]) delete process.env[name];
   assert.equal((await request("/.well-known/oauth-authorization-server")).status,503);
   assert.equal((await rpc(key)).status,200,"Key-only installations still work");

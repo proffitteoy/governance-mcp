@@ -16,17 +16,27 @@ function requireValue(condition, message, status, diagnostics) {
 }
 const same = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]);
 
+const anonymousGithub = new WeakMap();
+function retryAfterSeconds(response) {
+  const retry = response.headers.get("retry-after"), reset = response.headers.get("x-ratelimit-reset");
+  const seconds = retry && /^\d+$/.test(retry) ? Number(retry) : reset && /^\d+$/.test(reset) ? Number(reset)-Date.now()/1000 : 60;
+  return Math.max(1,Math.min(3600,Math.ceil(seconds)));
+}
+
 async function bounded(response, limit, request = {}) {
   if (!response.ok) {
-    const status=response.status,rateLimited=status===429 || status===403 && response.headers.get("x-ratelimit-remaining")==="0";
+    const status=response.status,rateLimited=status===429 || status===403 &&
+      (response.headers.get("x-ratelimit-remaining")==="0" || response.headers.has("retry-after"));
     const requestId=response.headers.get("x-github-request-id");
-    throw new GovernanceError(`GitHub returned HTTP ${status}.`,status===404?404:502,{
+    throw new GovernanceError(`GitHub returned HTTP ${status}.`,rateLimited?429:status===404?404:502,{
       ...request,code:rateLimited?"github_rate_limited":status===404?"github_not_found_or_inaccessible":status===401?"github_authentication_failed":
         status===403?"github_access_forbidden":status>=500?"github_unavailable":"github_request_failed",upstreamStatus:status,
       ...(requestId && /^[\w:-]{1,100}$/.test(requestId)?{requestId}:{}),retryable:rateLimited || status>=500,
+      ...(rateLimited?{retryAfterSeconds:retryAfterSeconds(response)}:{}),
       possibleCauses:status===404?["repository_or_pull_request_missing","credential_repository_access","ref_or_path_missing"]:
         status===401?["credential_invalid_or_expired"]:rateLimited?["upstream_rate_limit"]:status===403?["credential_repository_access","organization_policy"]:["upstream_failure"],
       nextActions:["Check the selected repository, PR, ref and the access of the credential used by this MCP request.",
+        "For private access, configure X-Governance-Github-Token in the MCP client's secret headers and call governance_check_access with the target. Never put credentials in tool arguments or chat.",
         "Use externalContext with fixed revisions and evidence from an authorized local checkout to continue without GitHub context."],
     });
   }
@@ -45,6 +55,14 @@ async function bounded(response, limit, request = {}) {
 
 // Tokens go only to api.github.com. Signed artifact downloads use no credentials.
 export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetcher = fetch) {
+  let shared;
+  if (!token) {
+    shared = anonymousGithub.get(fetcher);
+    if (!shared) {
+      shared = {cache:new Map(),pending:new Map(),bytes:0,blockedUntil:0};
+      anonymousGithub.set(fetcher,shared);
+    }
+  }
   return async (path, body) => {
     requireValue(body===undefined,"The governance GitHub client is read-only.");
     requireValue(path === "user" || (typeof path === "string" && /^repos\/[\w.-]+\/[\w.-]+(?:\/|$)/.test(path) && !path.includes("..")), "Invalid GitHub path.");
@@ -53,32 +71,70 @@ export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetche
     const parts=path.split(/[/?]/),request={stage:path==="user"?"identity":parts[3]==="pulls"?"pull_request":parts[3]==="commits"?"commit":
       parts[3]==="contents"?"repository_content":parts[3]==="git"?"repository_tree":parts[3]==="actions"?"actions":parts[3]?"repository_context":"repository",
       ...(parts[0]==="repos"?{repository:`${parts[1]}/${parts[2]}`} : {}),authentication:token?"provided":"not_provided"};
-    let response;
+    const load = async () => {
+      let response;
+      try {
+        response = await fetcher(`https://api.github.com/${path}`, {
+          method:"GET", headers,redirect:"manual", signal:AbortSignal.timeout(15000),
+        });
+      } catch(error) {
+        throw new GovernanceError("GitHub request could not complete.",502,{...request,
+          code:["TimeoutError","AbortError"].includes(error.name)?"github_timeout":"github_network_error",retryable:true});
+      }
+      if (shared && (response.status===429 || response.status===403 && response.headers.has("retry-after") ||
+          response.headers.get("x-ratelimit-remaining")==="0")) {
+        shared.blockedUntil = Math.max(shared.blockedUntil,Date.now()+retryAfterSeconds(response)*1000);
+      }
+      if (path.endsWith("/zip")) {
+        requireValue(response.status === 302, "Artifact download unavailable; rerun verification.", 502);
+        const url = new URL(response.headers.get("location"));
+        requireValue(url.protocol === "https:" && !url.username && !url.password &&
+          /(?:\.blob\.core\.windows\.net|\.actions\.githubusercontent\.com)$/.test(url.hostname), "Unexpected artifact host.", 502);
+        return bounded(await fetcher(url, {redirect:"error", signal:AbortSignal.timeout(15000)}), 65536);
+      }
+      if (response.status === 204) return null;
+      let raw;
+      try { raw=await bounded(response, 2_000_000,request); }
+      catch(error) {
+        if(error instanceof GovernanceError) throw error;
+        throw new GovernanceError("GitHub response could not be read.",502,{...request,
+          code:["TimeoutError","AbortError"].includes(error.name)?"github_timeout":"github_network_error",retryable:true});
+      }
+      try { return JSON.parse(raw.toString("utf8")); }
+      catch { throw new GovernanceError("GitHub returned invalid JSON.",502,{...request,code:"github_invalid_response",retryable:true}); }
+    };
+    if (!shared) return load();
+    // Never cache mutable PR refs, branches, discussions or CI; drift checks must reread them.
+    const refs = new URLSearchParams(path.split("?")[1]).getAll("ref");
+    const fixed = /^repos\/[^/]+\/[^/]+\/(?:git\/(?:blobs|trees)|commits)\/[a-f0-9]{40}(?:\?[^#]*)?$/.test(path) ||
+      /^repos\/[^/]+\/[^/]+\/contents(?:\/[^?]*)?\?/.test(path) && refs.length===1 && /^[a-f0-9]{40}$/.test(refs[0]);
+    const cached = shared.cache.get(path);
+    if (cached) {
+      if (cached.expires > Date.now()) return JSON.parse(cached.raw);
+      shared.cache.delete(path); shared.bytes -= cached.bytes;
+    }
+    if (shared.pending.has(path)) {
+      const data = await shared.pending.get(path);
+      return Buffer.isBuffer(data) ? Buffer.from(data) : structuredClone(data);
+    }
+    requireValue(shared.blockedUntil<=Date.now(),"Public GitHub quota is temporarily exhausted; retry later or use externalContext.",429,
+      {...request,code:"github_rate_limited",retryable:true,retryAfterSeconds:Math.max(1,Math.ceil((shared.blockedUntil-Date.now())/1000))});
+    requireValue(shared.pending.size<16,"Too many public GitHub requests; retry later or use externalContext.",429,
+      {...request,code:"github_concurrency_limited",retryable:true,retryAfterSeconds:1});
+    const pending = load();
+    shared.pending.set(path,pending);
     try {
-      response = await fetcher(`https://api.github.com/${path}`, {
-        method:"GET", headers,redirect:"manual", signal:AbortSignal.timeout(15000),
-      });
-    } catch(error) {
-      throw new GovernanceError("GitHub request could not complete.",502,{...request,
-        code:["TimeoutError","AbortError"].includes(error.name)?"github_timeout":"github_network_error",retryable:true});
-    }
-    if (path.endsWith("/zip")) {
-      requireValue(response.status === 302, "Artifact download unavailable; rerun verification.", 502);
-      const url = new URL(response.headers.get("location"));
-      requireValue(url.protocol === "https:" && !url.username && !url.password &&
-        /(?:\.blob\.core\.windows\.net|\.actions\.githubusercontent\.com)$/.test(url.hostname), "Unexpected artifact host.", 502);
-      return bounded(await fetcher(url, {redirect:"error", signal:AbortSignal.timeout(15000)}), 65536);
-    }
-    if (response.status === 204) return null;
-    let raw;
-    try { raw=await bounded(response, 2_000_000,request); }
-    catch(error) {
-      if(error instanceof GovernanceError) throw error;
-      throw new GovernanceError("GitHub response could not be read.",502,{...request,
-        code:["TimeoutError","AbortError"].includes(error.name)?"github_timeout":"github_network_error",retryable:true});
-    }
-    try { return JSON.parse(raw.toString("utf8")); }
-    catch { throw new GovernanceError("GitHub returned invalid JSON.",502,{...request,code:"github_invalid_response",retryable:true}); }
+      const data = await pending;
+      if (fixed) {
+        const raw = JSON.stringify(data), bytes = Buffer.byteLength(raw);
+        while (shared.cache.size && (shared.cache.size>=64 || shared.bytes+bytes>4_000_000)) {
+          const oldest = shared.cache.keys().next().value;
+          shared.bytes -= shared.cache.get(oldest).bytes; shared.cache.delete(oldest);
+        }
+        if (bytes<=4_000_000) {shared.cache.set(path,{raw,bytes,expires:Date.now()+60000}); shared.bytes+=bytes;}
+      }
+      return Buffer.isBuffer(data) ? Buffer.from(data) : structuredClone(data);
+    } finally {shared.pending.delete(path);}
   };
 }
 
@@ -166,6 +222,7 @@ export const contextInputSchema = {type:"object",additionalProperties:false,
     expectedRevision:{type:"string",pattern:"^[a-f0-9]{40}$",description:"Bind reads and pagination to the workflow checkpoint's head commit."},
     expectedBaseRevision:{type:"string",pattern:"^[a-f0-9]{40}$",description:"Bind PR reads to the checkpoint's base commit as well."},
   }};
+export const accessInputSchema = {type:"object",additionalProperties:false,properties:{...targetProperties}};
 
 function fields(input, allowed) {
   requireValue(input && typeof input === "object" && !Array.isArray(input) &&
@@ -277,6 +334,23 @@ function pageRequest(input) {
   const page=input.page ?? 1,limit=input.limit ?? 20;
   requireValue(positiveRequest(page) && page<=1000 && positiveRequest(limit) && limit<=30,"Use page >= 1 and limit between 1 and 30.");
   return {page,limit};
+}
+
+export async function checkAccess(input = {},{github=githubClient(null),identity,githubCredentialSource="none"} = {}) {
+  fields(input,Object.keys(targetProperties));
+  const result = {serviceIdentity:identity?.kind ?? "anonymous",githubCredentialSource,
+    publicAccess:true,externalContextSupported:true,credentialStored:false,
+    tokenConfiguration:{header:"X-Governance-Github-Token",location:"mcp_client_secret_or_environment",
+      instructions:"Configure this header in the MCP client. Never put a token in tool arguments, target URLs, chat messages or checkpoints. Clients without custom headers can read private context with their own authorized tools and pass externalContext."}};
+  if (!Object.keys(input).length) return {...result,status:"configuration_only",accessVerified:false,
+    next:{tool:"governance_check_access",arguments:{target:"owner/repository"}}};
+  const snap = await targetSnapshot(normalizeTarget(input),github);
+  // Reading the root also checks Contents permission; repository metadata alone is insufficient.
+  await instructionFiles(snap,github);
+  return {...result,status:"readable",accessVerified:true,scope:"target_metadata_and_root_contents",target:snap.target,
+    next:{tool:"governance_read_context",arguments:{repository:snap.target.repository,
+      ...(snap.target.pullRequest?{pullRequest:snap.target.pullRequest}:{ref:snap.target.revision}),expectedRevision:snap.target.revision,
+      ...(snap.target.baseRevision?{expectedBaseRevision:snap.target.baseRevision}:{})}}};
 }
 async function instructionFiles(snapshot,get,provided) {
   const files = provided ?? await get(`repos/${snapshot.sourceRepository}/contents?ref=${snapshot.target.revision}`);
