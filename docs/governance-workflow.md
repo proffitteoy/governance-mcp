@@ -6,7 +6,11 @@
 
 通用入口是 coordinator.mjs 和 skills.mjs；协议由 http.mjs 处理。legacy.mjs 按需提供旧两个业务工具和固定 #231 回执查询。deployment.mjs 的服务身份与 policy.json 的历史目标分离；鉴权不再依赖旧业务模块。服务 GitHub 客户端只发 GET，拒绝写请求。旧沙箱仍由手动历史 Actions 执行。
 
-普通用户通过 GitHub OAuth 登录，客户端自动管理最长 7 天的服务令牌，且不超过 GitHub 返回的有效期；部署方只需配置一次 OAuth App。已签发令牌保留原到期时间，重新登录后才取得新有效期。登录默认仅申请公开身份及公开仓库权限。每次请求复核 GitHub 授权及当前用户列表；服务令牌绑定具体 MCP/REST resource。OAuth 请求只能使用该用户的 GitHub 授权或显式提供的读取凭据，不能借用部署方 GitHub token。服务密钥仅为受信任维护自动化兼容，Actions OIDC 仍只读；配置及路由见 [README](../README.md#构建和验证)。OAuth 使用加密状态和 Cookie，不持有目标任务或登录会话数据库，授权码的一次性兑换由 GitHub 保证。
+公开层无需登录或服务密钥：添加 MCP 地址即可获取 Skill、治理方法和资源，公开仓库通过 GitHub API 匿名读取。匿名请求不借用部署方 GitHub token，也没有 Lean 计算权限。固定提交的文件和 Git 对象短时缓存、相同并发读取合并；PR 版本、分支及 CI 仍实时读取。GitHub 匿名额度按来源 IP 共享，实例内缓存和限流不能替代跨实例配额控制，细节见 [README](../README.md#构建和验证)。
+
+私有仓库优先由客户端已有 GitHub 工具或本地 checkout 读取，再通过 externalContext 传入必要的固定版本资料，无需将 GitHub 凭据交给服务。若显式提供 X-Governance-Github-Token，仅在本次请求中使用，不进入匿名共享缓存。可选 GitHub OAuth 默认仅申请公开身份及公开仓库权限，不自动获得私仓权限；每次带令牌请求复核授权及用户列表，令牌绑定具体 MCP/REST resource。部署方 GitHub token 仅供受信任维护密钥和受限 Actions 身份使用；Actions OIDC 仍只读。OAuth 未配置或故障不会阻止无凭据的公开层；主动提供的无效凭据仍拒绝，不自动降级为匿名。
+
+Token 通过 MCP 客户端的秘密变量及请求头配置，不通过治理工具参数或服务网页输入。AI 调用 governance_check_access 可查看连接的凭据来源；传入目标后，只有实际读取元数据和根目录 Contents 成功才返回 readable。根目录验证不扩大为所有文件、PR 或 CI 都有权限，后续继续执行返回的固定版本 next。具体配置及失败处理见[客户端凭据配置](skill-client.md#私仓凭据与连接检查)。
 
 ## 方法及资源的版本
 
@@ -46,11 +50,11 @@ PR files接口本身跟随实时PR。服务读取前后比较head/base，发生�
 
 ## 上下文失败与外部续接
 
-GitHub 错误在 REST JSON 和 MCP `structuredContent` 中提供相同的 `error`、`diagnostics`。后者包含 `code`、`stage`、`repository`（适用时）、`authentication`（provided/not_provided）、`upstreamStatus`（已有响应时）、`requestId`（可用时）、`retryable`、可能原因和下一步。阶段区分仓库、PR、提交、内容、目录树及 Actions；错误码区分认证拒绝、权限拒绝、限流、404、超时、网络及响应格式错误。不会返回原始上游正文、请求头或凭据。
+GitHub 错误在 REST JSON 和 MCP `structuredContent` 中提供相同的 `error`、`diagnostics`。后者包含 `code`、`stage`、`repository`（适用时）、`authentication`（provided/not_provided）、`upstreamStatus`（已有响应时）、`requestId`（可用时）、`retryable`、可能原因和下一步。阶段区分仓库、PR、提交、内容、目录树及 Actions；错误码区分认证拒绝、权限拒绝、限流、404、超时、网络及响应格式错误。限流时还返回 `retryAfterSeconds`，REST 状态为 429；MCP 工具返回 isError。实例并发上限返回 github_concurrency_limited，上游额度或冷却期返回 github_rate_limited。不会返回原始上游正文、请求头或凭据。
 
 404 不能单独证明目标不存在或凭据缺少权限；`possibleCauses` 保留两种可能。`authentication=provided` 也不证明凭据有效。先核对 MCP 本次使用的凭据和目标，再决定重试或用调用方已有的授权渠道获取资料。
 
-外部续接是显式请求，不自动切换身份或读取渠道。例如：
+externalContext 可直接作为私仓接入方式，也可在 GitHub 不可用或额度耗尽时续接，无需先尝试或完成服务登录。调用方仅传治理所需资料；源码会交给本服务处理，证据文件仍由客户端保存。外部续接是显式请求，不自动切换身份或读取渠道。例如：
 
 ```json
 {

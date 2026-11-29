@@ -685,7 +685,8 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.ok(ids.includes("cursor-team-kit/control-ui"));
   assert.ok(!ids.includes("orchestrate/orchestrate"));
   const candidates=await call("governance_list_skills",{query:"代码质量审查",kind:"skill",phase:"review"});
-  assert.equal(candidates.guidance,initialization.instructions);
+  assert.ok(initialization.instructions.startsWith(candidates.guidance));
+  assert.match(initialization.instructions,/governance_check_access/);
   assert.equal(candidates.skills[0].id,"thermos/thermo-nuclear-code-quality-review");
   assert.ok(candidates.skills[0].selection.notWhen && candidates.skills[0].selection.related.length);
   assert.equal(candidates.skills[0].content,undefined);

@@ -36,6 +36,7 @@ async function bounded(response, limit, request = {}) {
       possibleCauses:status===404?["repository_or_pull_request_missing","credential_repository_access","ref_or_path_missing"]:
         status===401?["credential_invalid_or_expired"]:rateLimited?["upstream_rate_limit"]:status===403?["credential_repository_access","organization_policy"]:["upstream_failure"],
       nextActions:["Check the selected repository, PR, ref and the access of the credential used by this MCP request.",
+        "For private access, configure X-Governance-Github-Token in the MCP client's secret headers and call governance_check_access with the target. Never put credentials in tool arguments or chat.",
         "Use externalContext with fixed revisions and evidence from an authorized local checkout to continue without GitHub context."],
     });
   }
@@ -221,6 +222,7 @@ export const contextInputSchema = {type:"object",additionalProperties:false,
     expectedRevision:{type:"string",pattern:"^[a-f0-9]{40}$",description:"Bind reads and pagination to the workflow checkpoint's head commit."},
     expectedBaseRevision:{type:"string",pattern:"^[a-f0-9]{40}$",description:"Bind PR reads to the checkpoint's base commit as well."},
   }};
+export const accessInputSchema = {type:"object",additionalProperties:false,properties:{...targetProperties}};
 
 function fields(input, allowed) {
   requireValue(input && typeof input === "object" && !Array.isArray(input) &&
@@ -332,6 +334,23 @@ function pageRequest(input) {
   const page=input.page ?? 1,limit=input.limit ?? 20;
   requireValue(positiveRequest(page) && page<=1000 && positiveRequest(limit) && limit<=30,"Use page >= 1 and limit between 1 and 30.");
   return {page,limit};
+}
+
+export async function checkAccess(input = {},{github=githubClient(null),identity,githubCredentialSource="none"} = {}) {
+  fields(input,Object.keys(targetProperties));
+  const result = {serviceIdentity:identity?.kind ?? "anonymous",githubCredentialSource,
+    publicAccess:true,externalContextSupported:true,credentialStored:false,
+    tokenConfiguration:{header:"X-Governance-Github-Token",location:"mcp_client_secret_or_environment",
+      instructions:"Configure this header in the MCP client. Never put a token in tool arguments, target URLs, chat messages or checkpoints. Clients without custom headers can read private context with their own authorized tools and pass externalContext."}};
+  if (!Object.keys(input).length) return {...result,status:"configuration_only",accessVerified:false,
+    next:{tool:"governance_check_access",arguments:{target:"owner/repository"}}};
+  const snap = await targetSnapshot(normalizeTarget(input),github);
+  // Reading the root also checks Contents permission; repository metadata alone is insufficient.
+  await instructionFiles(snap,github);
+  return {...result,status:"readable",accessVerified:true,scope:"target_metadata_and_root_contents",target:snap.target,
+    next:{tool:"governance_read_context",arguments:{repository:snap.target.repository,
+      ...(snap.target.pullRequest?{pullRequest:snap.target.pullRequest}:{ref:snap.target.revision}),expectedRevision:snap.target.revision,
+      ...(snap.target.baseRevision?{expectedBaseRevision:snap.target.baseRevision}:{})}}};
 }
 async function instructionFiles(snapshot,get,provided) {
   const files = provided ?? await get(`repos/${snapshot.sourceRepository}/contents?ref=${snapshot.target.revision}`);

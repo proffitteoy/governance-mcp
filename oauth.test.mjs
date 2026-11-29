@@ -216,6 +216,19 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
   assert.ok(!contextResult.error && !contextResult.result?.isError,JSON.stringify(contextResult));
   assert.ok(contextCalls.some(url => url.includes("/contents/README.md")));
   assert.ok(!JSON.stringify(contextResult).includes("deployment-private-credential"));
+  const checkConnection = async headers => {
+    const response = await request("/api/mcp",{method:"POST",headers:{authorization:`Bearer ${access.access_token}`,"content-type":"application/json",...headers},
+      body:JSON.stringify({jsonrpc:"2.0",id:3,method:"tools/call",params:{name:"governance_check_access",arguments:{}}})});
+    assert.equal(response.status,200);
+    return (await response.json()).result.structuredContent;
+  };
+  const oauthConnection = await checkConnection();
+  assert.equal(oauthConnection.serviceIdentity,"github");
+  assert.equal(oauthConnection.githubCredentialSource,"github_oauth");
+  assert.equal(oauthConnection.accessVerified,false);
+  const overridden = await checkConnection({"x-governance-github-token":"separate-private-read-token"});
+  assert.equal(overridden.githubCredentialSource,"caller_header");
+  assert.equal(overridden.serviceIdentity,"github","A repository credential must not replace the service identity");
   delete process.env.GOVERNANCE_GITHUB_ALLOWED_USERS;
   assert.equal((await rpc(access.access_token)).status,200,"Without an allowlist, every GitHub user may sign in");
   process.env.GOVERNANCE_GITHUB_ALLOWED_USERS = "another-user";

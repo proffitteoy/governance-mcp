@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, listResources, readMcpResource, skillDiscoveryInstructions } from "./skills.mjs";
-import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, skillInputSchema, contextInputSchema, errorDetails } from "./coordinator.mjs";
+import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, checkAccess, skillInputSchema, contextInputSchema, accessInputSchema, errorDetails } from "./coordinator.mjs";
 import { deployment } from "./deployment.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
 import { authenticateGithub, oauthChallenge } from "./oauth.mjs";
@@ -21,11 +21,13 @@ const resourceTool = {name:"governance_read_resource",description:"Read a bundle
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
 const contextTool = {name:"governance_read_context",description:"Read GitHub instructions, source, patches, discussions, history and all CI metadata. Pass checkpoint expectedRevision and expectedBaseRevision. PR patch reads recheck refs and reject drift; paginate using returned next to preserve both commits. CI metadata is not behavior proof.",inputSchema:contextInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
+const accessTool = {name:"governance_check_access",description:"Check the current MCP connection's credential source. Pass a target to verify live GitHub metadata and root Contents access; an empty call reports configuration without contacting GitHub. Private repository tokens belong in the MCP client's X-Governance-Github-Token secret header, never tool arguments or chat. Returns no credentials and grants no compute or write permissions. If client headers are unavailable, use externalContext with the client's own authorized GitHub tools.",inputSchema:accessInputSchema,
+  annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
 const leanTool = {name:"governance_verify_lean",description:"Check a small Lean 4.36 source file and named declarations in an isolated Vercel Sandbox. action=status checks server configuration without starting compute. Requires the maintenance key or an explicitly allowed GitHub user. No Mathlib. Returns compiler diagnostics and standard-axiom audit, not independent proof certification. Each check consumes the deployment's Sandbox quota.",inputSchema:leanInputSchema,
   annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}};
 const tools = new Map([[governanceTool.name,[governanceTool,govern]],
   [catalogTool.name,[catalogTool,listSkills]],[skillTool.name,[skillTool,getSkill]],
-  [resourceTool.name,[resourceTool,readResource]],[contextTool.name,[contextTool,readContext]],
+  [resourceTool.name,[resourceTool,readResource]],[contextTool.name,[contextTool,readContext]],[accessTool.name,[accessTool,checkAccess]],
   [leanTool.name,[leanTool,verifyLean]]]);
 const legacyNames = ["registration_workflow","application_draft_clear_workflow"];
 async function authenticated(header, path) {
@@ -46,7 +48,7 @@ async function rpc(body, options) {
   if (body.jsonrpc !== "2.0" || typeof method !== "string" ||
       !(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) return fail(-32600,"Invalid request");
   let result;
-  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{},resources:{}}, serverInfo:{name:"governance",version:"0.5.0"},instructions:skillDiscoveryInstructions,deployment};
+  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{},resources:{}}, serverInfo:{name:"governance",version:"0.5.0"},instructions:skillDiscoveryInstructions+"\nPublic skills and resources need no login. For private repositories, prefer the client's own authorized GitHub tools plus externalContext, or configure X-Governance-Github-Token in the MCP client's secret headers. Never request or transmit tokens in tool arguments or chat. Use governance_check_access with a target to verify this connection's access.",deployment};
   else if (method === "ping") result = {};
   else if (method === "tools/list") {
     const {legacyTools}=await import("./legacy.mjs");
@@ -123,17 +125,19 @@ export function endpoint(mcp) {
       if (identity.kind === "actions") {
         const request = mcp ? body?.params?.arguments : body;
         const metadata = mcp && ["initialize","ping","tools/list","resources/list","resources/read","resources/templates/list","notifications/initialized"].includes(body?.method);
-        const read = mcp && body?.method === "tools/call" && [catalogTool.name,skillTool.name,resourceTool.name,contextTool.name].includes(body.params?.name) ||
+        const read = mcp && body?.method === "tools/call" && [catalogTool.name,skillTool.name,resourceTool.name,contextTool.name,accessTool.name].includes(body.params?.name) ||
           ["inspect","start","resume","status"].includes(request?.action ?? "inspect") && (!mcp ||
           (body?.method === "tools/call" && body.params?.name === governanceTool.name));
         if (!metadata && !read) return send(403,{error:"Actions identity is read-only"});
       }
-      const token = req.headers["x-governance-github-token"] ??
+      const suppliedToken = req.headers["x-governance-github-token"];
+      const token = suppliedToken ??
         (identity.kind === "github" ? identity.githubToken :
           ["key","actions"].includes(identity.kind) ? process.env.GOVERNANCE_GITHUB_TOKEN : undefined);
       if (token !== undefined && (typeof token !== "string" || !/^[^\s]{16,1024}$/.test(token))) return send(400);
       // Explicit null prevents githubClient's maintenance default from leaking to public callers.
-      const options = {github:githubClient(token ?? null),identity,vercelOidcToken:req.headers["x-vercel-oidc-token"]};
+      const githubCredentialSource = suppliedToken!==undefined ? "caller_header" : identity.kind==="github" ? "github_oauth" : token!==undefined ? "deployment" : "none";
+      const options = {github:githubClient(token ?? null),identity,githubCredentialSource,vercelOidcToken:req.headers["x-vercel-oidc-token"]};
       if (!mcp) return send(200,body && (Object.hasOwn(body,"action") || typeof body.target === "string" || body.repository !== undefined || body.targets!==undefined) ? await govern(body,options) :
         (await import("./legacy.mjs")).legacyRest(body));
       if (body?.jsonrpc === "2.0" && body.id === undefined && typeof body.method === "string") return send(202);

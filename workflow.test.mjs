@@ -36,7 +36,7 @@ test("HTTP API and MCP share the plan, evidence and iteration", async t => {
   assert.equal((await call("initialize",{protocolVersion:"2025-06-18"})).result.protocolVersion,"2025-06-18");
   assert.equal((await post("mcp",{jsonrpc:"2.0",method:"notifications/initialized"})).status,202);
   const toolNames = (await call("tools/list",{})).result.tools.map(tool => tool.name);
-  assert.deepEqual(toolNames, ["governance_workflow","governance_list_skills","governance_get_skill","governance_read_resource","governance_read_context","governance_verify_lean","registration_workflow","application_draft_clear_workflow"]);
+  assert.deepEqual(toolNames, ["governance_workflow","governance_list_skills","governance_get_skill","governance_read_resource","governance_read_context","governance_check_access","governance_verify_lean","registration_workflow","application_draft_clear_workflow"]);
   const [name,draftName] = ["registration_workflow","application_draft_clear_workflow"];
   const request = {target:baseline,commitment,operation};
   assert.equal((await post("workflow",request,"wrong")).status,401);
@@ -205,4 +205,91 @@ test("public MCP needs no login and never inherits deployment credentials or com
     {authorization:`Bearer ${key}`});
   assert.ok(!maintenance.isError,JSON.stringify(maintenance));
   assert.equal(upstream.at(-1).authorization,"Bearer deployment-private-credential");
+});
+
+test("MCP private access validates target Contents permission, isolates connections and observes revoked tokens",async t => {
+  const originalEnv = {...process.env}, nativeFetch = globalThis.fetch;
+  delete process.env.GOVERNANCE_ALLOWED_ORIGIN;
+  process.env.GOVERNANCE_GITHUB_TOKEN = "deployment-token-never-used";
+  const calls = [], tokenA = "caller-a-private-token", tokenB = "caller-b-private-token";
+  let revoked = false;
+  globalThis.fetch = async (url,options) => {
+    if (!String(url).startsWith("https://api.github.com/")) return nativeFetch(url,options);
+    const path = new URL(url).pathname, authorization = options.headers.authorization;
+    calls.push({path,authorization});
+    assert.notEqual(authorization,"Bearer deployment-token-never-used");
+    if (authorization==="Bearer expired-private-token" || revoked && authorization===`Bearer ${tokenA}`) {
+      return Response.json({message:"upstream-body-must-stay-private"},{status:401});
+    }
+    const repository = path.split("/").slice(2,4).join("/"), owner = repository.split("/")[0];
+    if (owner!=="public" && authorization!==`Bearer ${owner==="alice"?tokenA:tokenB}` && authorization!=="Bearer metadata-only-private-token") {
+      return Response.json({message:"upstream-body-must-stay-private"},{status:404});
+    }
+    if (path===`/repos/${repository}`) return Response.json({full_name:repository,default_branch:"main",private:owner!=="public"});
+    if (path.endsWith("/commits/main") || path.endsWith(`/commits/${"a".repeat(40)}`)) return Response.json({sha:"a".repeat(40)});
+    if (path.endsWith("/contents")) return authorization==="Bearer metadata-only-private-token"
+      ? Response.json({message:"upstream-body-must-stay-private"},{status:403})
+      : Response.json([{name:"README.md",path:"README.md",type:"file",sha:"b".repeat(40)}]);
+    if (path.endsWith("/contents/README.md")) return Response.json({path:"README.md",type:"file",sha:"b".repeat(40),
+      encoding:"base64",content:Buffer.from(`${repository} private README`).toString("base64")});
+    throw Error("Unexpected test route");
+  };
+  t.after(() => {
+    globalThis.fetch = nativeFetch;
+    for (const name of Object.keys(process.env)) if (!(name in originalEnv)) delete process.env[name];
+    Object.assign(process.env,originalEnv);
+  });
+  const mcp = await handler("mcp"), server = createServer(mcp);
+  await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const endpoint = `http://127.0.0.1:${server.address().port}/api/mcp`;
+  const request = (name,args = {},token,extra = {}) => nativeFetch(endpoint,{method:"POST",headers:{"content-type":"application/json",
+    ...(token===undefined?{}:{"x-governance-github-token":token}),...extra},
+    body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}})});
+  const call = async (name,args,token) => {
+    const response = await request(name,args,token);
+    assert.equal(response.status,200);
+    const rpc = await response.json();
+    assert.ok(!JSON.stringify(rpc).includes("upstream-body-must-stay-private"));
+    for (const credential of [tokenA,tokenB,"deployment-token-never-used","expired-private-token"]) assert.ok(!JSON.stringify(rpc).includes(credential));
+    return rpc;
+  };
+  const configured = (await call("governance_check_access",{},tokenA)).result.structuredContent;
+  assert.equal(configured.githubCredentialSource,"caller_header");
+  assert.equal(configured.accessVerified,false);
+  assert.equal(configured.credentialStored,false);
+  assert.equal(calls.length,0,"Configuration discovery must not contact GitHub");
+  const results = await Promise.all([["alice/project",tokenA],["bob/project",tokenB]].map(async ([target,token]) => {
+    const result = (await call("governance_check_access",{target},token)).result;
+    assert.ok(!result.isError,JSON.stringify(result));
+    assert.equal(result.structuredContent.accessVerified,true);
+    assert.equal(result.structuredContent.scope,"target_metadata_and_root_contents");
+    assert.equal(result.structuredContent.githubCredentialSource,"caller_header");
+    const next = result.structuredContent.next;
+    assert.ok(!(await call(next.tool,next.arguments,token)).result.isError);
+    return (await call("governance_read_context",{target,path:"README.md"},token)).result.structuredContent;
+  }));
+  assert.equal(results[0].content,"alice/project private README");
+  assert.equal(results[1].content,"bob/project private README");
+  for (const token of [undefined,tokenB]) {
+    const denied = (await call("governance_check_access",{target:"alice/project"},token)).result;
+    assert.equal(denied.isError,true);
+    assert.equal(denied.structuredContent.diagnostics.code,"github_not_found_or_inaccessible");
+  }
+  const invalid = (await call("governance_check_access",{target:"alice/project"},"expired-private-token")).result;
+  assert.equal(invalid.structuredContent.diagnostics.code,"github_authentication_failed");
+  const metadataOnly = (await call("governance_check_access",{target:"alice/project"},"metadata-only-private-token")).result;
+  assert.equal(metadataOnly.isError,true,"Metadata access cannot imply Contents access");
+  assert.equal(metadataOnly.structuredContent.diagnostics.stage,"repository_content");
+  assert.equal(metadataOnly.structuredContent.diagnostics.code,"github_access_forbidden");
+  revoked = true;
+  assert.equal((await call("governance_check_access",{target:"alice/project"},tokenA)).result.structuredContent.diagnostics.code,"github_authentication_failed");
+  assert.equal((await call("governance_check_access",{})).result.structuredContent.githubCredentialSource,"none");
+  assert.equal((await call("governance_check_access",{token:tokenA})).error.code,-32602,"Tokens are not accepted as tool arguments");
+  const lean = (await call("governance_verify_lean",{action:"status"},tokenB)).result;
+  assert.equal(lean.isError,true,"Repository credentials do not grant compute access");
+  const before = calls.length;
+  assert.equal((await request("governance_check_access",{},"invalid token with spaces")).status,400);
+  assert.equal((await request("governance_check_access",{},undefined,{authorization:`Bearer ${tokenA}`})).status,401);
+  assert.equal(calls.length,before,"Malformed credentials and upstream tokens in Authorization must never be forwarded");
 });
