@@ -136,3 +136,79 @@ test("the service GitHub client refuses writes before contacting GitHub", async 
   await assert.rejects(client("repos/owner/repo/actions/workflows/example.yml/dispatches",{ref:"main"}),/read-only/);
   assert.equal(contacted,false);
 });
+
+test("anonymous fixed content is coalesced across callers, copied and expired without sharing credentials",async t => {
+  const originalNow = Date.now;
+  let now = originalNow(), calls = 0;
+  Date.now = () => now;
+  t.after(() => {Date.now = originalNow;});
+  const fetcher = async (url,options) => Response.json({calls:++calls,authorization:options.headers.authorization ?? null,nested:{value:"original"}});
+  const first = githubClient(null,fetcher), second = githubClient(null,fetcher);
+  const path = `repos/public/project/contents/README.md?ref=${"a".repeat(40)}`;
+  const [a,b] = await Promise.all([first(path),second(path)]);
+  assert.equal(calls,1);
+  a.nested.value = "changed";
+  assert.equal(b.nested.value,"original");
+  assert.equal((await second(path)).nested.value,"original");
+  assert.equal(calls,1);
+  const signed = githubClient("caller-private-token",fetcher);
+  assert.equal((await signed(path)).authorization,"Bearer caller-private-token");
+  await signed(path);
+  assert.equal(calls,3,"Authenticated reads must bypass the shared public cache");
+  assert.equal((await first(path)).authorization,null);
+  now += 60001;
+  assert.equal((await second(path)).calls,4);
+});
+
+test("anonymous caching keeps PR refs, branch content, discussions and CI live, and retries failures",async () => {
+  let calls = 0;
+  const fetcher = async () => Response.json({version:++calls});
+  const client = githubClient(null,fetcher), prefix = "repos/public/project", sha = "a".repeat(40);
+  for (const path of [prefix,`${prefix}/pulls/1`,`${prefix}/pulls/1/files?per_page=10`,`${prefix}/commits/main`,
+    `${prefix}/contents/README.md?ref=main`,`${prefix}/commits/${sha}/check-runs`,`${prefix}/commits/${sha}/statuses`,
+    `${prefix}/issues/1/comments`,`${prefix}/contents/README.md?ref=${sha}&ref=main`]) {
+    const first = await client(path), second = await client(path);
+    assert.notEqual(first.version,second.version,path);
+  }
+  let attempts = 0;
+  const retry = githubClient(null,async () => ++attempts===1 ? Response.json({message:"Not Found"},{status:404}) : Response.json({ok:true}));
+  const path = `${prefix}/contents/private.txt?ref=${sha}`;
+  await assert.rejects(retry(path),error => error.status===404);
+  assert.equal((await retry(path)).ok,true,"Errors must not poison future public reads");
+  assert.equal(attempts,2);
+});
+
+test("public GitHub throttling pauses other anonymous reads until reset and leaves caller credentials independent",async t => {
+  const originalNow = Date.now;
+  let now = originalNow(), calls = 0;
+  Date.now = () => now;
+  t.after(() => {Date.now = originalNow;});
+  const fetcher = async () => ++calls===1 ? Response.json({message:"Rate limit exceeded"},{status:403,
+    headers:{"x-ratelimit-remaining":"0","x-ratelimit-reset":String(Math.ceil(now/1000)+120)}}) : Response.json({ok:true});
+  const path = "repos/public/project";
+  await assert.rejects(githubClient(null,fetcher)(path),error => error.status===429 && error.diagnostics.upstreamStatus===403);
+  await assert.rejects(githubClient(null,fetcher)("repos/public/other"),error =>
+    error.status===429 && error.diagnostics.retryAfterSeconds>=120 && error.diagnostics.authentication==="not_provided");
+  assert.equal(calls,1,"No anonymous traffic during the upstream cooldown");
+  assert.equal((await githubClient("caller-private-token",fetcher)(path)).ok,true);
+  now += 122000;
+  assert.equal((await githubClient(null,fetcher)(path)).ok,true);
+  assert.equal(calls,3);
+  const secondary = githubClient(null,async () => Response.json({}, {status:403,headers:{"retry-after":"30"}}));
+  await assert.rejects(secondary(path),error => error.diagnostics.code==="github_rate_limited" && error.diagnostics.retryAfterSeconds===30);
+});
+
+test("public GitHub concurrency is bounded and recovers after in-flight requests settle",async t => {
+  let release, calls = 0;
+  const barrier = new Promise(resolve => {release = resolve;});
+  t.after(release);
+  const fetcher = async () => {calls++;await barrier;return Response.json({ok:true});};
+  const client = githubClient(null,fetcher);
+  const pending = Array.from({length:16},(_,index) => client(`repos/public/project/pulls/${index+1}`));
+  const duplicate = githubClient(null,fetcher)("repos/public/project/pulls/1");
+  await assert.rejects(client("repos/public/project/pulls/17"),error => error.status===429 && error.diagnostics.code==="github_concurrency_limited");
+  assert.equal(calls,16);
+  release();
+  assert.ok((await Promise.all([...pending,duplicate])).every(value => value.ok));
+  assert.equal((await client("repos/public/project/pulls/17")).ok,true);
+});
