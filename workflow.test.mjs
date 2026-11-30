@@ -189,8 +189,9 @@ test("public MCP needs no login and never inherits deployment credentials or com
   assert.equal(recorded.independentlyVerified,false);
   assert.equal((await (await post("workflow",{...input,action:"resume",checkpoint:recorded.checkpoint})).json()).context.source,"caller_reported");
   const lean = await rpc("tools/call",{name:"governance_verify_lean",arguments:{action:"status"}});
-  assert.equal(lean.isError,true);
-  assert.match(lean.structuredContent.error,/maintenance key/);
+  assert.ok(!lean.isError);
+  assert.equal(lean.structuredContent.authorization.code,"lean_authentication_required");
+  assert.equal(lean.structuredContent.canExecute,false);
   assert.equal(upstream.length,before,"External context and denied compute must not contact GitHub");
   assert.equal((await post("mcp",{}, {authorization:"Bearer invalid-credential"})).status,401);
   for(const credential of ["gov1.retired-service-token","ghp_github-token-in-wrong-header"]) {
@@ -294,7 +295,8 @@ test("MCP private access validates target Contents permission, isolates connecti
   assert.equal((await call("governance_check_access",{})).result.structuredContent.githubCredentialSource,"none");
   assert.equal((await call("governance_check_access",{token:tokenA})).error.code,-32602,"Tokens are not accepted as tool arguments");
   const lean = (await call("governance_verify_lean",{action:"status"},tokenB)).result;
-  assert.equal(lean.isError,true,"Repository credentials do not grant compute access");
+  assert.equal(lean.structuredContent.canExecute,false,"Repository credentials do not grant compute access");
+  assert.equal(lean.structuredContent.authorization.code,"lean_user_not_allowed");
   const before = calls.length;
   assert.equal((await request("governance_check_access",{},"invalid token with spaces")).status,400);
   assert.equal((await request("governance_check_access",{},undefined,{authorization:`Bearer ${tokenA}`})).status,401);

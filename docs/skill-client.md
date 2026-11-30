@@ -36,7 +36,11 @@ env_http_headers = { "X-Governance-Github-Token" = "GOVERNANCE_CLIENT_GITHUB_TOK
 
 成功返回 readable、accessVerified=true、固定版本及 next 读取动作。验证范围为目标元数据和根目录 Contents；单个文件、PR 讨论或 CI 的额外权限仍由相应读取实际验证。失败按 diagnostics 区分过期/无效凭据、权限不足、404 不可见、限流及网络故障；不回显 Token 或上游正文。404 无法区分不存在和没有权限，不能推断目标公开性。
 
-Lean 调用使用同一客户端密钥头，每次通过 GitHub `/user` 重新校验当前账号，再检查部署方的 `GOVERNANCE_LEAN_ALLOWED_USERS`（忽略大小写）。仅持有仓库读取凭据不会自动获得执行权限；未列入名单、Token 失效、GitHub 无法校验、匿名及 Actions 身份均不能执行。维护密钥继续独立可用。先调用 `governance_verify_lean` 的 `action=status` 检查权限和配置，不启动计算。
+Lean 调用使用同一客户端密钥头，每次通过 GitHub `/user` 重新校验当前账号，再检查部署方的 `GOVERNANCE_LEAN_ALLOWED_USERS`（忽略大小写）。仅持有仓库读取凭据不会自动获得执行权限；未列入名单、Token 失效、GitHub 无法校验、匿名及 Actions 身份均不能执行。维护密钥继续独立可用。
+
+`governance_verify_lean` 的 `action=status` 对匿名、未获准及 Actions 身份开放，不启动计算、不返回快照 ID 或允许名单。`authorization` 返回当前认证类型、是否已验证、是否获准及下一步；`runtime.check`、`runtime.chart` 分开报告运行环境是否配置，`canExecute` 同时要求获准和相应环境可用。`configured_not_probed` 只表示配置存在，不保证配额、快照权限或提供商健康。
+
+诊断码区分 `lean_authentication_required`、`lean_user_not_allowed`、`lean_read_only_identity`、`lean_credentials_invalid`、`lean_identity_unavailable`、`lean_runtime_not_configured` 和 `lean_runtime_invalid`。无效的客户端 GitHub 凭据仍可读取安全状态并显示校验失败，但不能执行；无效的 Authorization 则在服务入口返回 `service_credentials_invalid`，应先清除旧服务令牌或修正请求头。`governance_check_access.permissions` 分别展示目标仓库读取验证和 Lean 执行权限；一种权限不推导另一种权限。
 
 ## 先判断场景，再加载方法
 

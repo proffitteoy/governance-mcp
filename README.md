@@ -42,7 +42,7 @@ Token 配置在 **MCP 客户端的秘密变量及请求头**中，由客户端�
 | governance_read_resource | 读取原版配套资料，支持相对引用、目录和文本分页、图片 |
 | governance_read_context | 读取规范、源码、PR patch、讨论、历史及各类 CI 元数据 |
 | governance_check_access | 检查当前连接的凭据来源；传入目标时实际验证元数据及 Contents 读取权限，不返回凭据 |
-| governance_verify_lean | 在 Vercel Sandbox 内检查 Lean 小文件及指定声明的公理；status 只读配置，不启动计算 |
+| governance_verify_lean | 在 Vercel Sandbox 内检查 Lean 小文件及指定声明的公理；status 公开返回安全的能力、认证诊断及执行前检查，不启动计算 |
 
 客户端通过 `X-Governance-Github-Token` 提供自己的 GitHub 凭据。`governance_check_access` 校验 GitHub `/user` 并返回当前账号；传入目标后再验证仓库元数据及根目录 Contents。Lean 使用同一密钥头逐次校验身份，只有账号列入 `GOVERNANCE_LEAN_ALLOWED_USERS` 才能调用。Token 不持久化，账号校验与仓库、计算权限分别判断。
 

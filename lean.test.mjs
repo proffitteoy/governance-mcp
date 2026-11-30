@@ -32,6 +32,11 @@ test("Lean authorization and input validation do not start provider compute",asy
   const state=provider(),options={env,createSandbox:state.create};
   for (const identity of [undefined,{kind:"actions"},{kind:"github",login:"someone-else"}]) {
     await assert.rejects(verifyLean(input,{...options,identity}),error=>error.status===403);
+    const status=await verifyLean({action:"status"},{...options,identity});
+    assert.equal(status.authorization.authorized,false);
+    assert.equal(status.canExecute,false);
+    assert.equal(status.status,"available");
+    assert.ok(!JSON.stringify(status).includes("snap_synthetic"));
   }
   const identity={kind:"key"};
   for (const value of [{...input,command:"anything"},{...input,source:"字".repeat(5000)},
@@ -276,22 +281,46 @@ test("caller headers verify fresh GitHub identities before Lean permission check
   assert.equal(access.structuredContent.accessVerified,false);
   assert.equal((await call("governance_verify_lean",{action:"status"})).structuredContent.status,"available");
   login="someone-else";
-  assert.equal((await call("governance_verify_lean",{action:"status"})).isError,true);
+  assert.equal((await call("governance_verify_lean",{action:"status"})).structuredContent.authorization.code,"lean_user_not_allowed");
   login="proffitteoy";
   delete process.env.GOVERNANCE_LEAN_ALLOWED_USERS;
-  assert.equal((await call("governance_verify_lean",{action:"status"})).isError,true);
+  assert.equal((await call("governance_verify_lean",{action:"status"})).structuredContent.canExecute,false);
   process.env.GOVERNANCE_LEAN_ALLOWED_USERS="proffitteoy";
   revoked=true;
   for(const name of ["governance_check_access","governance_verify_lean"]) {
     const rejected=await call(name,name==="governance_verify_lean"?{action:"status"}:{});
-    assert.equal(rejected.isError,true);
-    assert.equal(rejected.structuredContent.diagnostics.code,"github_authentication_failed");
+    if(name==="governance_verify_lean") {
+      assert.ok(!rejected.isError);
+      assert.equal(rejected.structuredContent.authorization.code,"lean_credentials_invalid");
+    } else {
+      assert.equal(rejected.isError,true);
+      assert.equal(rejected.structuredContent.diagnostics.code,"github_authentication_failed");
+    }
   }
   revoked=false;malformed=true;
-  assert.equal((await call("governance_verify_lean",{action:"status"})).isError,true);
+  assert.equal((await call("governance_verify_lean",{action:"status"})).structuredContent.authorization.code,"lean_identity_unavailable");
   malformed=false;network=true;
-  assert.equal((await call("governance_verify_lean",{action:"status"})).structuredContent.diagnostics.code,"github_network_error");
+  assert.equal((await call("governance_verify_lean",{action:"status"})).structuredContent.authorization.authentication.errorCode,"github_network_error");
   assert.equal(calls.length,8,"Each identity check must use the current token and permissions");
-  assert.equal((await call("governance_verify_lean",{action:"status"},{})).isError,true);
+  assert.equal((await call("governance_verify_lean",{action:"status"},{})).structuredContent.authorization.code,"lean_authentication_required");
   assert.equal(calls.length,8,"Anonymous callers must not inherit the deployment token");
+  const denied=await call("governance_verify_lean",input,{});
+  assert.equal(denied.isError,true);
+  assert.equal(denied.structuredContent.diagnostics.code,"lean_authentication_required");
+  assert.equal(denied.structuredContent.diagnostics.authentication.type,"anonymous");
+  assert.ok(denied.structuredContent.diagnostics.next.action);
+});
+
+test("Lean preflight distinguishes missing and invalid runtime configuration without starting compute",async()=> {
+  const state=provider(),identity={kind:"key"};
+  for(const [configuration,code] of [[{},"lean_runtime_not_configured"],[{GOVERNANCE_LEAN_SNAPSHOT_ID:"bad/secret-snapshot"},"lean_runtime_invalid"]]) {
+    const status=await verifyLean({action:"status"},{identity,env:configuration,createSandbox:state.create});
+    assert.equal(status.runtime.check.code,code);
+    assert.equal(status.canExecute,false);
+    const check=await verifyLean(input,{identity,env:configuration,createSandbox:state.create});
+    assert.equal(check.status,"unavailable");
+    assert.equal(check.diagnostics.code,code);
+    assert.ok(!JSON.stringify(check).includes("bad/secret-snapshot"));
+  }
+  assert.equal(state.created.length,0);
 });

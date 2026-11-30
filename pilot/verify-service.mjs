@@ -83,10 +83,12 @@ if (process.argv[2] === "--private") {
     assert.equal(invalid.isError,true);
     assert.equal(invalid.structuredContent.diagnostics.code,"github_authentication_failed");
     const lean = await call("governance_verify_lean",{action:"status"},credential);
-    assert.equal(lean.isError,true);
+    assert.ok(!lean.isError);
+    assert.equal(lean.structuredContent.authorization.authorized,false);
     process.env.GOVERNANCE_LEAN_ALLOWED_USERS = user.login;
     const permitted = await call("governance_verify_lean",{action:"status"},credential);
     assert.ok(!permitted.isError,JSON.stringify(permitted.structuredContent));
+    assert.equal(permitted.structuredContent.authorization.authorized,true);
     assert.ok(["available","unavailable"].includes(permitted.structuredContent.status));
     console.log(JSON.stringify({status:anonymousDenied?"passed":"passed_with_blocked_probe",surface:process.env.PREVIEW_OUTPUT?"local_build_output":"local_source",githubLogin:user.login,
       privateRepository:repository,revision:access.structuredContent.target.revision,readmeRead:true,

@@ -3,7 +3,7 @@ import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, li
 import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, checkAccess, skillInputSchema, contextInputSchema, accessInputSchema, errorDetails } from "./coordinator.mjs";
 import { deployment } from "./deployment.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
-import { verifyLean, leanInputSchema } from "./lean.mjs";
+import { verifyLean, leanPermission, leanInputSchema } from "./lean.mjs";
 
 const protocol = "2025-06-18";
 const governanceTool = {
@@ -64,15 +64,22 @@ async function rpc(body, options) {
       const selected=tools.get(params.name) ?? (await import("./legacy.mjs")).legacyTools.get(params.name);
       if (options.githubCredentialSource === "caller_header" && (params.name === accessTool.name ||
           params.name === leanTool.name && options.identity.kind === "anonymous")) {
-        const user = await options.github("user");
-        if (!Number.isSafeInteger(user?.id) || user.id <= 0 || typeof user.login !== "string" ||
-            !/^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(user.login)) {
-          throw new GovernanceError("GitHub returned an invalid account identity.",502);
+        try {
+          const user = await options.github("user");
+          if (!Number.isSafeInteger(user?.id) || user.id <= 0 || typeof user.login !== "string" ||
+              !/^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(user.login)) {
+            throw new GovernanceError("GitHub returned an invalid account identity.",502);
+          }
+          options = {...options,githubLogin:user.login,
+            identity:options.identity.kind === "anonymous" ? {kind:"github",login:user.login,userId:user.id} : options.identity};
+        } catch(error) {
+          if(params.name!==leanTool.name)throw error;
+          options={...options,authenticationError:{code:error.diagnostics?.code??"github_invalid_identity"}};
         }
-        options = {...options,githubLogin:user.login,
-          identity:options.identity.kind === "anonymous" ? {kind:"github",login:user.login,userId:user.id} : options.identity};
       }
       const data = await selected[1](params.arguments,options);
+      if(params.name===accessTool.name) data.permissions={repositoryRead:{verified:data.accessVerified,scope:data.scope??"not_checked"},
+        lean:leanPermission(options)};
       result = {content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
     }
     catch (error) {
@@ -110,7 +117,9 @@ export function endpoint(mcp) {
     let identity;
     try {
       identity = await authenticated(req.headers.authorization);
-      if (!identity) {res.setHeader("WWW-Authenticate","Bearer");return send(401);}
+      if (!identity) {res.setHeader("WWW-Authenticate","Bearer");return send(401,{error:"Service credentials were rejected.",
+        diagnostics:{code:"service_credentials_invalid",authentication:{type:"unrecognized_bearer",verified:false},
+          next:{action:"configure_client_credentials",message:"Use the GitHub token header for user access; remove cached legacy service tokens. Public status needs no Authorization header."}}});}
     } catch {return send(503,{error:"Authentication unavailable"});}
     if (req.method !== "POST") { res.setHeader("Allow","POST"); return send(405); }
     if (mcp && req.headers["mcp-protocol-version"] && req.headers["mcp-protocol-version"] !== protocol) return send(400);
@@ -135,7 +144,9 @@ export function endpoint(mcp) {
         const read = mcp && body?.method === "tools/call" && [catalogTool.name,skillTool.name,resourceTool.name,contextTool.name,accessTool.name].includes(body.params?.name) ||
           ["inspect","start","resume","status"].includes(request?.action ?? "inspect") && (!mcp ||
           (body?.method === "tools/call" && body.params?.name === governanceTool.name));
-        if (!metadata && !read) return send(403,{error:"Actions identity is read-only"});
+        const leanStatus=mcp && body?.method==="tools/call" && body.params?.name===leanTool.name && body.params.arguments?.action==="status";
+        if (!metadata && !read && !leanStatus) return send(403,{error:"Actions identity is read-only",
+          diagnostics:{code:"read_only_identity",authentication:{type:"actions",verified:true},next:{action:"configure_client_credentials"}}});
       }
       const suppliedToken = req.headers["x-governance-github-token"];
       const token = suppliedToken ??
