@@ -886,6 +886,33 @@ test("required verification is bounded, per target, and never inferred from a me
   assert.equal(batch.summary.userVerificationComplete,0);
 });
 
+test("workflow resolves one hashed host execution list without adding method steps or inventing capabilities",async()=> {
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"fix",capabilities:["command_execution","subagents"]};
+  const first=await govern({...input,action:"start"},options),adapter=first.plan.execution;
+  assert.equal(adapter.scope,"contract_dependencies_only");
+  assert.equal(adapter.libraryVersion,first.library.version);
+  assert.equal(new Set(adapter.dependencies.map(resource=>resource.path)).size,adapter.dependencies.length);
+  const paths=new Set(adapter.dependencies.map(resource=>resource.path));
+  for(const step of first.plan.steps) {
+    assert.ok(paths.has(skillCatalog.find(skill=>skill.id===step.skill).path));
+    assert.ok(step.readBefore.every(resource=>paths.has(resource.path)));
+  }
+  for(const resource of adapter.dependencies) {
+    assert.equal(readResource({path:resource.path}).sha256,resource.sha256);
+    assert.ok(resource.requiredBy.every(name=>first.plan.steps.some(step=>step.skill===name)));
+    assert.ok(["governance_get_skill","governance_read_resource"].includes(resource.readWith.tool));
+  }
+  assert.equal(adapter.mappings.find(item=>item.capability==="subagents").status,"reported_available");
+  const models=adapter.mappings.find(item=>item.capability==="multiple_models");
+  assert.equal(models.status,"unavailable");
+  assert.match(models.whenUnavailable,/one model/);
+  assert.ok(adapter.unsupported.some(item=>item.original.includes("Cursor SDK")));
+  const resumed=await govern({repository:state.repository,action:"resume",checkpoint:first.checkpoint},options);
+  assert.deepEqual(resumed.plan.steps.map(step=>step.skill),first.plan.steps.map(step=>step.skill));
+  assert.ok(resumed.plan.execution.mappings.every(item=>item.status==="unreported"),"Historical claims do not establish current host tools");
+  assert.equal(resumed.plan.execution.dependencies.length,adapter.dependencies.length);
+});
+
 test("every retained skill has an audited callable contract and all prerequisites remain readable",()=> {
   const contracts=JSON.parse(readFileSync("skill-contracts.json","utf8"));
   assert.equal(Object.keys(contracts.skills).length,65);

@@ -1,4 +1,4 @@
-import { readGovernanceSkill, capabilityNames, executionRequirements, libraryVersion, librarySummary, skillByName, skillUsage, taskWorkflows, playbookContracts } from "./skills.mjs";
+import { readGovernanceSkill, capabilityNames, executionRequirements, resolveExecution, libraryVersion, librarySummary, skillByName, skillUsage, taskWorkflows, playbookContracts } from "./skills.mjs";
 import { createHash } from "node:crypto";
 import { fingerprint, projectPlan, executionCoverage, validateExecution, validateSelection, executionSchema, projectFeaturesSchema, projectComponentsSchema, inputVersionsSchema } from "./project-verification.mjs";
 
@@ -814,6 +814,7 @@ export async function govern(input,options={}) {
   if(project) checkpoint.project=project.checkpoint;
   if(additional.length) checkpoint.additionalSkills=[...additional];
   const capabilities=input.capabilities??previous?.capabilities;
+  plan.execution=resolveExecution(plan.steps,input.capabilities);
   if(capabilities!==undefined) checkpoint.capabilities=[...capabilities];
   if(verificationPath!==undefined) checkpoint.verificationPath=verificationPath;
   const retained=changed ? undefined : (report ?? previous);
