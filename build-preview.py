@@ -13,7 +13,7 @@ SHARED = (
     "skill-library.json", "skill-contracts.json", "docs/skill-client.md",
     "README.md", "verify-project.mjs", "docs/governance-workflow.md", "docs/skill-usage.md",
     "docs/project-verification.md", "docs/formal-verification-feasibility.md", "docs/poteto-research.md",
-    "lean.mjs", "pilot/lean-check.py",
+    "lean.mjs", "pilot/lean-check.py", "pilot/lean-chart.mjs",
 )
 
 
@@ -34,6 +34,16 @@ def build(output):
             not 1 <= len(snapshot_id) <= 200 or
             any(not (char.isascii() and (char.isalnum() or char in "_-")) for char in snapshot_id)):
         raise RuntimeError("Invalid Lean snapshot identity")
+    chart_snapshot_id = os.environ.get("GOVERNANCE_LEAN_CHART_SNAPSHOT_ID") or None
+    if os.environ.get("GOVERNANCE_PREPARE_LEAN_CHART") == "1" and not chart_snapshot_id:
+        prepared = json.loads(subprocess.check_output(
+            ["node", "lean.mjs", "--prepare-chart"], cwd=ROOT, text=True))
+        chart_snapshot_id = prepared["snapshotId"]
+        print(f"Prepared Lean chart snapshot {chart_snapshot_id}; reuse it with GOVERNANCE_LEAN_CHART_SNAPSHOT_ID")
+    if chart_snapshot_id is not None and (not isinstance(chart_snapshot_id, str) or
+            not 1 <= len(chart_snapshot_id) <= 200 or
+            any(not (char.isascii() and (char.isalnum() or char in "_-")) for char in chart_snapshot_id)):
+        raise RuntimeError("Invalid Lean chart snapshot identity")
     library = json.loads((ROOT / "skill-library.json").read_text(encoding="utf-8"))
     bundled_skills = []
     for name, record in library["files"].items():
@@ -81,7 +91,7 @@ def build(output):
                   "handler": entry, "shouldAddHelpers": True, "maxDuration": 60}
         emit(prefix + ".vc-config.json", (json.dumps(config) + "\n").encode())
         emit(prefix + "deployment.json", (json.dumps(release) + "\n").encode())
-        emit(prefix + "lean-runtime.json", (json.dumps({"snapshotId": snapshot_id}) + "\n").encode())
+        emit(prefix + "lean-runtime.json", (json.dumps({"snapshotId": snapshot_id, "chartSnapshotId": chart_snapshot_id}) + "\n").encode())
         emit(prefix + "lean-sandbox-sdk.mjs", sdk_bundle)
         if route == "mcp":
             sdk_uri = (output / (prefix + "lean-sandbox-sdk.mjs")).resolve().as_uri()
