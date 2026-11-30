@@ -26,6 +26,8 @@
 
 ## 接入
 
+根网址提供[接入说明页](https://governance-mcp.vercel.app/)，列出 MCP 地址、公开能力、Lean 认证与版本限制；真正的协议入口仍是下面的 `/api/mcp`。
+
 MCP：`https://governance-mcp.vercel.app/api/mcp`。所有用户直接添加此地址即可读取 Skill、治理方法及公开资源，**不需要登录、GitHub 账号或服务密钥**。协议 `2025-06-18`，Streamable HTTP JSON，先 initialize，再 tools/list。REST `/api/workflow` 同样支持公开访问。
 
 公开仓库默认通过 GitHub API 匿名读取；匿名请求**不会使用部署方 `GOVERNANCE_GITHUB_TOKEN`**。固定提交的文件、Git 对象及提交响应缓存 60 秒，同实例合并同时发出的相同请求；PR head/base、分支、讨论和 CI 不做结果缓存，以保留版本漂移检查。缓存最多 64 项、总 JSON 大小 4MB；匿名上游请求最多同时 16 个，超过返回 429。GitHub 返回额度耗尽或限流时，同实例暂停匿名请求直到 reset/Retry-After，错误给出 `retryAfterSeconds`。
@@ -76,7 +78,7 @@ Token 配置在 **MCP 客户端的秘密变量及请求头**中，由客户端�
 
 Lean 执行也完全使用 Vercel：MCP 保持普通 Functions，工具链放在固定 Sandbox 快照中，不需要大包函数、外部服务器或调用方安装 Lean。支持 Lean 4.36.0 的基础库，无 Mathlib；源码最多 12KiB，指定 1–8 个完整声明名。每次使用独立、断网、1 vCPU 的临时 VM；Lean 内部内存限制 768MB、20 秒 CPU 和 25 秒墙钟上限，VM 的总超时为 45 秒。超时、资源中止、输出超过 16KiB、缺少或重复公理记录都不能判为完成。
 
-管理员先确认目标团队的 Sandbox 方案与额度。Hobby 在免费额度内可运行，超额停止创建；Pro 等方案按实际用量计费。本服务不自动升级方案或提供跨实例的个人费用上限。默认仅维护密钥可调用；客户端 GitHub 凭据经 `/user` 实时校验后，还需匹配 `GOVERNANCE_LEAN_ALLOWED_USERS`，Actions 只读身份不能调用。
+管理员先确认目标团队的 Sandbox 方案与额度。Hobby 在免费额度内可运行，超额停止创建；Pro 等方案按实际用量计费。本服务不自动升级方案或提供跨实例的个人费用上限。默认仅维护密钥可执行；客户端 GitHub 凭据经 `/user` 实时校验后，还需匹配 `GOVERNANCE_LEAN_ALLOWED_USERS`，Actions 只读身份不能执行。安全的 `action=status` 对公开连接开放，返回当前认证、权限、环境状态及下一步，不启动 Sandbox，也不显示快照 ID 或允许名单。
 
 首次可在目标 Vercel 部署环境设置 `GOVERNANCE_PREPARE_LEAN=1`，构建会用固定官方地址及 SHA-256 准备工具链，关闭外网并生成快照，将其 ID 写入部署包。后续设置 `GOVERNANCE_LEAN_SNAPSHOT_ID` 复用该 ID，并移除准备标记，避免重复准备；快照设置 30 天未使用过期，失效后重新准备。已有 Vercel OIDC 上下文的管理员也可运行 `node lean.mjs --prepare`。准备和保存快照同样消耗 Sandbox 资源；未配置时工具返回 unavailable，不创建 VM。平台需向构建/函数提供有效 Vercel OIDC；认证失败保持不可用。
 
@@ -110,7 +112,9 @@ checkpoint 绑定目标提交、任务、计划内全部技能原文摘要、整
 
 读取上下文时传入 checkpoint 的 `expectedRevision`；PR 还传 `expectedBaseRevision`。PR patch 读取后复查 head/base，变化返回 409；第二页起必须携带两项预期版本，直接使用返回的 next。该检查检测可观察的版本漂移；需要原子固定 diff 时由调用方检出固定提交后运行 git diff。
 
-record 必须携带原 checkpoint 和 report。报告中的 `steps` 逐项记录 skill、原文 sha256、completed/blocked，以及命名 outputs 的摘要和证据引用。缺步骤、缺产物或版本不符返回 **report_incomplete**；版本变化返回 context_changed，旧报告放入 previousCheckpoint，覆盖标为 unverified。报告声明完整时返回 caller_reported、next 为 null。
+record 必须携带原 checkpoint 和 report。报告中的 `steps` 逐项记录 skill、原文 sha256、completed/blocked，以及命名 outputs 的摘要和证据引用。缺步骤、缺产物或版本不符返回 **report_incomplete**；版本变化返回 context_changed，旧报告放入 previousCheckpoint，覆盖标为 unverified。
+
+任务必须完成远程 Lean 时，开始 workflow 即声明 `requiredChecks:["remote_lean"]`，也可声明 http、browser 等证据类别。方法完整而必跑检查未完成时仍返回 `verification_required` 和具体 `next`；远程检查的配置查询不算执行。只有方法及已声明要求的报告均完整时才返回 caller_reported、next=null，仍不代表独立验证。无用户验证声明和必跑项目索引时，`completion.status=methods_only`。完整协议见[报告与续接](docs/governance-workflow.md#报告与续接)。
 
 服务只能检查报告结构与版本，不能证明客户端真的调用了方法、运行了命令或证据存在。声明完整、CI 成功、没有发现，都不等于行为验证通过。报告示例、每任务产物和每技能调用方式见[调用指南](docs/skill-usage.md)。
 

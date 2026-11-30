@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Governance MCP 接入地址、公开能力、Lean 认证要求与工具链版本说明。">
+  <title>Governance MCP · 接入说明</title>
+  <style>
+    :root { color-scheme: light; --paper:#f5f3eb; --ink:#202d28; --muted:#606d65; --line:#cdd2c6; --accent:#9b3c24; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font-family:"Noto Serif CJK SC","Source Han Serif SC",SimSun,serif; line-height:1.8; }
+    a { color:inherit; text-underline-offset:.22em; }
+    a:hover { color:var(--accent); }
+    button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid var(--accent); outline-offset:4px; }
+    .page { max-width:1100px; margin:auto; padding:32px 44px 48px; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:20px; padding-bottom:24px; border-bottom:1px solid var(--ink); }
+    .brand { font-family:Consolas,"Liberation Mono",monospace; font-weight:700; letter-spacing:-.04em; font-size:22px; }
+    .brand span { color:var(--accent); }
+    .meta,.label,code,pre,input,button { font-family:Consolas,"Liberation Mono","Noto Sans CJK SC",monospace; }
+    .meta,.label { color:var(--muted); font-size:12px; letter-spacing:.06em; }
+    .intro { display:grid; grid-template-columns:1.4fr 1fr; gap:64px; align-items:end; padding:52px 0 34px; }
+    h1 { margin:10px 0 0; font-size:clamp(32px,5vw,52px); line-height:1.25; font-weight:500; letter-spacing:-.045em; }
+    .intro p { margin:0; max-width:390px; color:var(--muted); font-size:15px; }
+    .endpoint { background:var(--ink); color:var(--paper); padding:25px 28px 16px; }
+    .endpoint .label { color:#b9c6b9; }
+    .address { display:flex; align-items:center; gap:18px; margin-top:12px; }
+    input { width:100%; min-width:0; border:0; background:transparent; color:inherit; font-size:15px; line-height:1.8; padding:6px 0; }
+    button { flex-shrink:0; border:1px solid #a7b9ab; color:inherit; background:transparent; padding:8px 15px; cursor:pointer; font-size:13px; }
+    button:hover { background:#354a3d; }
+    .endpoint p { margin:12px 0 0; color:#d0d7cd; font-size:12px; }
+    #copy-result { min-height:20px; margin-top:3px; color:#e6c6a1; }
+    .sections { display:grid; grid-template-columns:1fr 1fr; gap:0 54px; margin-top:26px; }
+    section { padding:26px 0 28px; border-bottom:1px solid var(--line); min-width:0; }
+    h2 { font-size:22px; line-height:1.4; font-weight:500; margin:8px 0 16px; }
+    p { font-size:14px; margin:0 0 12px; }
+    ul,ol { padding-left:20px; margin:0; font-size:14px; }
+    li { margin:5px 0; }
+    pre { white-space:pre-wrap; overflow-wrap:anywhere; padding:16px; border:1px solid var(--line); font-size:12px; line-height:1.8; margin:16px 0 12px; }
+    code { font-size:.9em; overflow-wrap:anywhere; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin:0 0 14px; }
+    th,td { text-align:left; padding:10px 6px 10px 0; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-weight:400; }
+    .note { color:var(--muted); font-size:12px; }
+    footer { display:flex; justify-content:space-between; gap:20px; padding-top:27px; font-size:12px; color:var(--muted); }
+    @media(max-width:700px) {
+      .page { padding:22px 22px 30px; }
+      .intro { grid-template-columns:1fr; gap:23px; padding:36px 0 27px; }
+      .sections { grid-template-columns:1fr; }
+      .endpoint { padding:20px 18px 12px; }
+      .address { flex-direction:column; align-items:stretch; gap:10px; }
+      input { font-size:12px; }
+      button { align-self:flex-start; }
+      footer { flex-direction:column; gap:8px; }
+    }
+    @media(prefers-reduced-motion:reduce) { * { scroll-behavior:auto; } }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <div class="brand"><span>g/</span> governance</div>
+      <a class="meta" href="https://github.com/proffitteoy/governance-mcp">SOURCE ↗</a>
+    </header>
+    <main>
+      <div class="intro">
+        <div><div class="label">GOVERNANCE MCP / 接入说明</div><h1>方法有据，<br>验证有边界。</h1></div>
+        <p>为 AI 客户端提供固定版本的治理方法与仓库上下文。方法产物、用户要求的验证和实际执行证据，分别记录。</p>
+      </div>
+      <div class="endpoint" aria-labelledby="endpoint-label">
+        <div class="label" id="endpoint-label">01 / 在 MCP 客户端中添加此地址</div>
+        <div class="address">
+          <input id="mcp-address" aria-label="MCP 服务地址" readonly value="https://governance-mcp.vercel.app/api/mcp">
+          <button id="copy-address" type="button">复制地址</button>
+        </div>
+        <p>Streamable HTTP · JSON · MCP 2025-06-18。此地址接受 MCP POST 请求，不是网页；当前页面仅提供接入说明。</p>
+        <p id="copy-result" role="status" aria-live="polite"></p>
+      </div>
+      <div class="sections">
+        <section>
+          <div class="label">02 / PUBLIC ACCESS</div><h2>公开能力，添加即用</h2>
+          <ul>
+            <li>读取治理 Skill、原始资料、调用约定和摘要。</li>
+            <li>读取公开仓库的固定版本上下文，规划并续接治理任务。</li>
+            <li>查询不含秘密的 Lean 能力、认证诊断及配置状态。</li>
+          </ul>
+          <p class="note">公开读取无需登录。匿名 GitHub API 额度可能耗尽；读取私仓和执行 Lean 分别检查权限。</p>
+        </section>
+        <section>
+          <div class="label">03 / CREDENTIALS</div><h2>密钥留在客户端</h2>
+          <p>私仓访问使用 MCP 客户端秘密配置中的 <code>X-Governance-Github-Token</code> 请求头。服务通过 GitHub 校验账号及相应读取权限。</p>
+          <p>执行 Lean 还需部署方将账号加入 <code>GOVERNANCE_LEAN_ALLOWED_USERS</code>。维护密钥另行配置；匿名和 Actions 只读身份不能执行。</p>
+          <p class="note">不在本页、聊天或工具参数中填写 Token。不提供网页登录。</p>
+        </section>
+        <section>
+          <div class="label">04 / LEAN PREFLIGHT</div><h2>先检查，再执行</h2>
+          <pre>{"name":"governance_verify_lean",
+ "arguments":{"action":"status"}}</pre>
+          <p>此查询不启动计算。查看 <code>authorization</code> 与 <code>canExecute</code>，区分身份、执行权限和运行环境配置。</p>
+          <table>
+            <thead><tr><th scope="col">用途</th><th scope="col">Lean</th><th scope="col">范围</th></tr></thead>
+            <tbody><tr><td>check</td><td>4.36.0</td><td>单文件，1–8 个声明</td></tr><tr><td>chart</td><td>4.34.1</td><td>单文件，1 个目标定理</td></tr></tbody>
+          </table>
+          <p class="note">两者均无 Mathlib，源码上限 12 KiB。环境“已配置”不代表已探测配额或运行健康；实际执行消耗 Sandbox 额度。</p>
+        </section>
+        <section>
+          <div class="label">05 / COMPLETION</div><h2>方法结束，验证继续</h2>
+          <p>若任务必须完成远程 Lean，在 workflow 中明确声明：</p>
+          <pre>{"requiredChecks":["remote_lean"]}</pre>
+          <p>随后查看 <code>completion</code>、<code>requiredVerification</code> 和 <code>next</code>。只查询状态、只完成方法或只读取 CI 元数据，都不能替代所要求的实际执行。</p>
+          <p class="note">报告仍标记为 caller_reported，independentlyVerified=false。检查通过不等于对数学模型或产品行为的独立认证。</p>
+        </section>
+      </div>
+    </main>
+    <footer>
+      <span>Governance MCP · 服务接口 0.5.0</span>
+      <a href="https://github.com/proffitteoy/governance-mcp#接入">完整接入文档 ↗</a>
+    </footer>
+  </div>
+  <script>
+    const address = document.getElementById('mcp-address');
+    if (location.protocol === 'https:' || location.protocol === 'http:') address.value = new URL('/api/mcp', location.origin).href;
+    document.getElementById('copy-address').addEventListener('click', async () => {
+      const result = document.getElementById('copy-result');
+      try { await navigator.clipboard.writeText(address.value); result.textContent = '地址已复制。请粘贴到 MCP 客户端配置中。'; }
+      catch { address.focus(); address.select(); result.textContent = '请手动复制已选中的服务地址。'; }
+    });
+  </script>
+</body>
+</html>

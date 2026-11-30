@@ -78,6 +78,7 @@ def build(output):
         raise RuntimeError("Missing immutable build revision")
     release = dict(revision=revision, environment=os.environ.get("VERCEL_ENV", "local"))
     (output / "static").mkdir()
+    emit("static/index.html", (ROOT / "index.html").read_bytes())
     for route in ("workflow", "mcp"):
         prefix = f"functions/api/{route}.func/"
         entry = f"api/{route}.mjs"
@@ -104,9 +105,9 @@ def build(output):
 
     observed = {p.relative_to(output).as_posix(): p.read_bytes()
                 for p in output.rglob("*") if p.is_file()}
-    if observed != expected or any((output / "static").iterdir()):
+    if observed != expected:
         raise RuntimeError("Unexpected build output")
-    print(f"Verified {len(observed)} files, 2 Node functions, 0 static files")
+    print(f"Verified {len(observed)} files, 2 Node functions, 1 static file")
 
 
 if __name__ == "__main__":
