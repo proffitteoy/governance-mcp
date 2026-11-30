@@ -310,7 +310,7 @@ test("reports require a checkpoint and cannot transfer coverage to a changed PR 
 test("the curated source pack retains selected original bytes, licenses and verification gates",()=> {
   const manifest=JSON.parse(readFileSync("skill-library.json","utf8"));
   assert.equal(Object.keys(manifest.sources).length,4);
-  assert.equal(Object.keys(manifest.files).length,567);
+  assert.equal(Object.keys(manifest.files).length,589);
   for(const [path,record] of Object.entries(manifest.files)) {
     const plugin=path.split("/")[0],local=`${manifest.sources[plugin].directory}/${path.slice(plugin.length+1)}`;
     const bytes=readFileSync(local);
@@ -328,7 +328,7 @@ test("the curated source pack retains selected original bytes, licenses and veri
   assert.match(maintain.content,/4\. \*\*Live pass/);
   assert.match(maintain.content,/6\. \*\*Ship or stop/);
   assert.doesNotMatch(maintain.content,/Apply to ongoing repository governance/);
-  assert.equal(maintain.source.revision,"b1fbf4b60ac6813b4583ccc356850dafcf492665");
+  assert.equal(maintain.source.revision,"913efebac5e15f9dfb53407b24473275efa72d26");
 });
 
 test("discovery is searchable, paginated, qualified and keeps runtime setup distinct",()=> {

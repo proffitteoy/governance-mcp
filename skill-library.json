@@ -26,9 +26,9 @@
     },
     "pstack": {
       "repository": "cursor/plugins",
-      "revision": "b1fbf4b60ac6813b4583ccc356850dafcf492665",
+      "revision": "913efebac5e15f9dfb53407b24473275efa72d26",
       "directory": "pstack",
-      "version": "0.15.48",
+      "version": "0.15.49",
       "license": "MIT",
       "title": "pstack"
     }
@@ -209,8 +209,8 @@
       "mode": "100644"
     },
     "pstack/.cursor-plugin/plugin.json": {
-      "blob": "7f76fb34aeedc3a921951865d4218973514579c2",
-      "sha256": "cc4f2ba19580f50d111231dac77298ed9307e31af4dfd5d9d5fd3e4982256689",
+      "blob": "b90ec869714cc91c5a76696d7b675aa04a5d6022",
+      "sha256": "dc4301b77a7e4020c8ba0179fb1fe7f6b065f2482b8f8aafd03a57ef9274926d",
       "bytes": 722,
       "mode": "100644"
     },
@@ -269,9 +269,9 @@
       "mode": "100644"
     },
     "pstack/docs/guide/06-verify-and-ship.md": {
-      "blob": "8ee5ca6c5b0043244a9f1795d09fb071d5f91908",
-      "sha256": "31ab46936950c78989a51cffaebf2e321858580d286a83d92a504528fce24d2d",
-      "bytes": 13331,
+      "blob": "13d05372c84ca815eaedb213527cbeb3fb79342b",
+      "sha256": "994366cec9bd2ad73e32ab3bcea516d0f063f848602efb32c51ebf801e526a8b",
+      "bytes": 13484,
       "mode": "100644"
     },
     "pstack/docs/guide/07-overnight.md": {
@@ -353,14 +353,14 @@
       "mode": "100644"
     },
     "pstack/plugin.json": {
-      "blob": "8e545265dc982a326e3e0ea9285220205a1ed03b",
-      "sha256": "889ac708a47d28a16edd2ce39367968a359c990f9a79abe2e747be3028d333f2",
+      "blob": "cab24a3db9672fc65fd4ebd49b323bbfd54ca84b",
+      "sha256": "17dbbf3dcda034e43121cc48e55399b5baf02e0e84290ab06f0e4b797e17979d",
       "bytes": 619,
       "mode": "100644"
     },
     "pstack/README.md": {
-      "blob": "e392d0dd9cf7a71359d83b305f6c9b364112222c",
-      "sha256": "3b21e8b4c6f894b4f3c44fbfd85ab49ad4aed6c329b27933b3134ee039083dd2",
+      "blob": "cbf5488cea9f3bfd850f9bee6afdfab6eb01ebba",
+      "sha256": "c35f543c96e970360a7a57ef08af7dc4d123b02b93d91cb94b5f463052ba9b38",
       "bytes": 28650,
       "mode": "100644"
     },
@@ -875,9 +875,9 @@
       "mode": "100644"
     },
     "pstack/skills/statechart/references/render.md": {
-      "blob": "5ef0519d6f7ae97ef7befceaf174f94f52dd42f5",
-      "sha256": "8cca446eb0c8f87f2ef7b97c4b149f59aacdc153134b4217c4bcde09b10ac3c4",
-      "bytes": 3716,
+      "blob": "aaa98d6cd913def0489a92fe5f80782a3d577e26",
+      "sha256": "f2f97456246a8ee2d06e2999b347248dd9697ead0b73be3d30030eefad1e1a9b",
+      "bytes": 8758,
       "mode": "100644"
     },
     "pstack/skills/statechart/scripts/backends/cfg.ts": {
@@ -976,6 +976,138 @@
       "bytes": 421,
       "mode": "100644"
     },
+    "pstack/skills/statechart/scripts/lean/backends/lemma-chart.ts": {
+      "blob": "119d1b509f36c4a71831c12b1b3f9427bfb70b36",
+      "sha256": "c90c125007747336a47c49c5c07fdbb414fd77773d7f58f1d526fd92a05472e4",
+      "bytes": 9134,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/backends/mermaid.ts": {
+      "blob": "2e1b8cf4378c1957128b2f4e50c2df5e59eac07b",
+      "sha256": "d199fc34b2d7fe880ccccdfb19c2a27808d9cbbaf9300b5ae84034f369d70e7d",
+      "bytes": 6277,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/backends/proof-chart.ts": {
+      "blob": "d29ab5c701fed5f6333929e673773701dfe98396",
+      "sha256": "e6655614a47d6319579588899daa59ebb45806721e0d04504b26e12d276de9f3",
+      "bytes": 17670,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/backends/report.ts": {
+      "blob": "338bfdd981710126a8c241b28d774451d5e9a1fb",
+      "sha256": "794fc1df2b7321d6d8f3c3e3879f84b50c29fffbdc7018c91a611d7508fa05c2",
+      "bytes": 8016,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/Extract.lean": {
+      "blob": "50927e7fd6a96a74e28ebca93eca47d37c099e8d",
+      "sha256": "61facbc8670af16694ce8ebdf46d1952f2cc17ccb21fcbdda7bb913f638a973e",
+      "bytes": 58389,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/frontends/facts.ts": {
+      "blob": "bc926dc4df2e532a4612fd13622a5735e6d95541",
+      "sha256": "cbeff21342242e5ed0f714e5c3c930ca3dcf40513bdf89bd1b0fa9f5eb505759",
+      "bytes": 8850,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/frontends/view.ts": {
+      "blob": "3789ad7c181b381ec6726ea12be261ed58e06d61",
+      "sha256": "deaaf238594b757b95ecf1632411b4b61bf6a34e78421535e839a9fe718e8260",
+      "bytes": 7340,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/ir.ts": {
+      "blob": "8fb9e1c6acbca4dd9e7281e5cdfd4a194633003d",
+      "sha256": "98cd1b1ee803e6ff91610e630dd371330571664ae2053c64cf932b6dd84a0503",
+      "bytes": 13983,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/passes/attribute.ts": {
+      "blob": "6df20d03cd2c3e676615dd70eaf6c21888e78777",
+      "sha256": "dbe3315db2d3dcb32998dbed0cfeec6bc5360b55dbc3e4fee4c5f12e079176ab",
+      "bytes": 4921,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/passes/blocks.ts": {
+      "blob": "85c29432099ed35b3bef8c041b4f419b782e37ae",
+      "sha256": "109a3e45ee6f27f986e55ac327a47939615c67b55f8ee4ff9ab7850b58ebfe99",
+      "bytes": 853,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/passes/budget.ts": {
+      "blob": "baad0230718c212f33410ea437119ab22838d471",
+      "sha256": "49869391e08720abb1e75e5dc8ebf1fe83ed83f80d8810d8b6628d10f27cfae9",
+      "bytes": 5038,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/passes/check.ts": {
+      "blob": "86c2fa7c05f7964b0d226f8768b3cddd5eb04c1c",
+      "sha256": "89cae883e2e5592abfff145ad1286c12953d7a5476eb68da747c7fc4d7fc0ace",
+      "bytes": 2973,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/passes/contract.ts": {
+      "blob": "554ea1cdc59b6063c968f14fdef2ca3623843613",
+      "sha256": "f5ff285e501409e3e7f9b2e36d6ff275e2e2bc2b9f856a9367adf684e0c27911",
+      "bytes": 5008,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/passes/fold.ts": {
+      "blob": "9d16bfb38596fb6b941eb590fe0bf7c091e4a74e",
+      "sha256": "02ad1e9839a7b8cd531311ff4354a63b47537682d9ab142aa010bcc4579ca907",
+      "bytes": 7403,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/passes/inline.ts": {
+      "blob": "7abfcb0eb6500e8734ce8b4cc9efb3398e3e2109",
+      "sha256": "bbf380d3d6808c8cb728c4f42cfbd8418514903f656916d8ad7a2f01d53d6ba0",
+      "bytes": 3268,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/passes/mark.ts": {
+      "blob": "24fd520fab22c5632877c76b375cd2c0cc8dea4f",
+      "sha256": "4516f74b77b0881d1c835daa1d963d8524d270e38c00da0741479d9b0e991a45",
+      "bytes": 14159,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/passes/reduce.ts": {
+      "blob": "760d8ed7e93781a723945191d560485abfddd9e2",
+      "sha256": "ad0c7405e9362ddc32d609fcefbc290270046bcf693f022ab9e419221de16151",
+      "bytes": 1994,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/passes/trust.ts": {
+      "blob": "ebd109de18b7465cfe33b756509378b82d3dbd9b",
+      "sha256": "ca1796c6b94d6ab25025d0b27ea4944973ec24ad4a594fb80a20e507097d848c",
+      "bytes": 3029,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/passes/view-lemmas.ts": {
+      "blob": "92e0b1d96aaa28395387db32b20e6c57505e9218",
+      "sha256": "c119f8fcc76dfcf8e0fae348abd44772dd37fdbab710d86725b6eec9a49310f8",
+      "bytes": 4898,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/pipeline.ts": {
+      "blob": "ac791a1a0f22cf2634c066b1bed2641d669ef6b3",
+      "sha256": "d52436adf46a06c01d14e587a5ef1b2067647927415f82726fb4e6ad44791a2e",
+      "bytes": 4949,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/run.ts": {
+      "blob": "447ba24ec57571eb7f53fe7f61c46ccdc514fa8a",
+      "sha256": "ae42db5267daf109f64c73908bcec379908582862091a34273324303cf148257",
+      "bytes": 12867,
+      "mode": "100644"
+    },
+    "pstack/skills/statechart/scripts/lean/toolchain.ts": {
+      "blob": "509cf3e92114417c5012d18efbb92519806aedc9",
+      "sha256": "765eb8738cd597b8b07618d121677e96729ccfdb7b9b8e182f0caacfc9add65d",
+      "bytes": 2740,
+      "mode": "100644"
+    },
     "pstack/skills/statechart/scripts/package.json": {
       "blob": "16bd68507bac879f00d9efb90f6a5df689dbbd3a",
       "sha256": "2c36842f391275b0f343a38947560adee155fab4a744eacef1e595e9f07c4e3d",
@@ -1049,9 +1181,9 @@
       "mode": "100755"
     },
     "pstack/skills/statechart/scripts/statechart.ts": {
-      "blob": "43ee983edfa7b1fa76ddab07e0e99cba897373b9",
-      "sha256": "5d5feff7d78204c828a8e30d531d23419234a81a7149dc3e48efb08dd770d6c1",
-      "bytes": 6337,
+      "blob": "7ca45e769b782fb0022feca4935d59d0a9768826",
+      "sha256": "52c00116bfb1a956882f00923c14c88c560a0fb6989953da746447cae25649a6",
+      "bytes": 8635,
       "mode": "100644"
     },
     "pstack/skills/statechart/scripts/test/chart.test.ts": {
@@ -3287,9 +3419,9 @@
       "mode": "100644"
     },
     "pstack/skills/statechart/scripts/test/pipeline.test.ts": {
-      "blob": "81a5056a37276e38bb4f68993378a82fb55036f5",
-      "sha256": "0f091c3e6e104fd545e113ad437df8d4856618a775073a37d41050ebf663e479",
-      "bytes": 9720,
+      "blob": "01a76e3b39c9d29e86198a45bbf370290b523631",
+      "sha256": "e2f6bc9809abad6036bf9993ab423150e04a4f6e57d0c9d02bddc6099a316803",
+      "bytes": 11733,
       "mode": "100644"
     },
     "pstack/skills/statechart/scripts/test/plain-tlc.test.ts": {
@@ -3323,15 +3455,15 @@
       "mode": "100644"
     },
     "pstack/skills/statechart/scripts/worker.ts": {
-      "blob": "9559314668f6573e17db7c278d05f5776b235ebc",
-      "sha256": "1f18ed5ef806982e05e8a40fc217e88257700b28b63cb4acbd647872f85f782b",
-      "bytes": 1095,
+      "blob": "1d5a1a66ae7080f9ebf81b0f84718c654f4b6061",
+      "sha256": "9a2ef071a41d68a93d67b4723558307d09bfbf9ff7c17591d5d797710a589f58",
+      "bytes": 2061,
       "mode": "100644"
     },
     "pstack/skills/statechart/SKILL.md": {
-      "blob": "18d653a810dfbb3ea35a6ed88bcfe8cb84f0a893",
-      "sha256": "ca7b3e43b1ddc4fb2425a33960f9390357323a869e1d921b6e2aff4f3004d55e",
-      "bytes": 9311,
+      "blob": "dbc7446a8221132d063f1b5d5df8b24817c03c61",
+      "sha256": "b43d453c3ce13b94128fe3eb3bd73fab88b584799bd99e1bd1e3905dec50a62f",
+      "bytes": 15395,
       "mode": "100644"
     },
     "pstack/skills/swarm/SKILL.md": {
