@@ -170,7 +170,7 @@ export async function verifyLean(input, {identity,vercelOidcToken,createSandbox,
       message:"The isolated checker could not finish. Check snapshot access, Sandbox quota and runtime health; this is not a proof result."};
   } finally {
     if (sandbox) {
-      try {await sandbox.stop({signal:AbortSignal.timeout(5000)});stopped=true;} catch { /* Provider timeout still bounds this VM. */ }
+      try {await sandbox.stop({signal:AbortSignal.timeout(chart?10000:5000)});stopped=true;} catch { /* Provider timeout still bounds this VM. */ }
     }
   }
   if (!stopped && sandbox) {
