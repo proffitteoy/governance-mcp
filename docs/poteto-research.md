@@ -237,3 +237,11 @@ workflow.mjs 用三个硬编码路径构造 catalog；getSkill 的 name enum 来
 原始日志和导入前备份位于 Git 忽略目录 `.verification/statechart-lean-20261130/`，不随 checkout 分发。以上仅为本次本地接入记录，不更新本文件此前的历史研究结论。
 
 PR 在最新 main `063414c` 的隔离工作树重新验证，保留主分支后续的 OAuth、私仓访问和自有文档资源改动：服务测试 82 项通过，离线构建校验 2098 个文件。CI 增加不依赖 Lean 安装及渲染依赖的管线和 CLI 测试，在 Linux 运行完整 CLI 用例；真实 Lean 4.34.1 提取和 Pele 渲染仍不在本次验收范围内。
+
+### 远程 MCP 执行接入
+
+后续补齐 `governance_verify_lean action=chart`，已不止分发技能原文。Functions 选择独立 4.34.1 快照，上传按摘要核对的固定管线，由降权 supervisor 在断网 VM 中执行，再返回依赖图、可用时的证明树、审计报告和 facts。调用方无需本地 Lean 或命令能力；TLA+、完整项目依赖和自定义 view 仍使用本地路径。
+
+预编译提取器解决受限环境反复编译的内存开销；原生链接保留解释器符号，源摘要绑定快照，资源限制和 VM 收尾分别检查。八类真实 MCP/Sandbox 用例及匿名拒绝已通过，具体证据范围、资源界限和未覆盖项见[远程验收记录](formal-verification-feasibility.md#结论)。这些运行取代上一段“未做真实提取”的早期接入状态，仍未验证独立内核重放或 Pele 渲染。
+
+实际 Vercel 预览还通过正常证明、sorry 和匿名拒绝三项检查，证明 Functions 到 Sandbox 的远程调用已接通。临时测试身份和保护绕过已撤销，调试快照已清理；仅保留通过验收的图表快照，并限于本 PR 的预览分支配置，未改生产设置。

@@ -12,6 +12,14 @@
 
 当前实现为 **Vercel Functions + Vercel Sandbox + Lean 4.36.0**，入口为 `governance_verify_lean`。源码位于 [lean.mjs](../lean.mjs) 和 [pilot/lean-check.py](../pilot/lean-check.py)，接入、权限、准备环境和调用示例见 [README](../README.md#lean-远程检查)。原生 Functions 大包路径仅保留为下文的测量记录，首版不依赖 Large Functions Beta。
 
+2026-11-30 增加同一入口的 `action=chart`：独立 Lean 4.34.1 快照提供预编译的固定上游提取器，隔离 VM 内运行 [图表入口](../pilot/lean-chart.mjs) 和已核对摘要的 TypeScript 管线，返回具名 Mermaid、报告、facts 及各文件 SHA-256。默认 `action=check` 仍为 4.36.0。图表每次限定一个完整定理名和 12KiB 基础库源码，无 Mathlib、Lake 或自定义 view；审计只覆盖目标，不能代替完整 build。
+
+真实云运行发现直接解释编译提取器会超过受限内存，故移至 2 vCPU 的一次性快照准备阶段原生编译，并核对原文摘要；每次执行仍为断网、1 vCPU、45 秒上限的临时 VM。Node 堆限制 256MB，supervisor 轮询该隔离用户及子进程的驻留内存，超过 1536MB 中止，VM 硬内存为 2GB。未采用虚拟地址总量限制，因为它会阻止 Lean 线程初始化。25 秒执行期限、20 秒 CPU、256KiB 总输出上限及执行后停止 VM 共同约束图表动作。
+
+在代码 `4524043` 的构建包上，通过真实 MCP HTTP 入口及 Vercel Sandbox 完成八例：战术证明和 term-mode 返回 checked；sorry、自定义公理、native_decide、错误证明返回 rejected 并保留报告；目标缺失和超时返回 incomplete。term-mode 不伪造证明树，所有返回文件核对 SHA-256，匿名执行被拒绝。无语料回放；`executionVerified=true` 只证明执行发生，`independentlyVerified=false`，不声称独立证明认证。此次未做 Pele 图片渲染。
+
+同一代码已在[实际 Vercel 预览](https://governance-ej7901r0e-proffitteoys-projects.vercel.app)完成正常证明、sorry 及匿名拒绝验收；由平台请求身份启动独立 Sandbox，正常证明约 8 秒、sorry 约 10 秒返回，均含四份具名产物。测试凭据及临时保护绕过已撤销，生产配置未变；独立图表快照仅配置于本 PR 预览分支。原始回执在本地 Git 忽略目录 `.verification/statechart-lean-20261130/`，不随 checkout 分发。该预览为有时效的验收证据，生产需在合并后另行配置和发布。
+
 ## 完全使用 Vercel 的方案
 
 ### 原生 Functions 路径（测量记录，首版未采用）

@@ -96,6 +96,8 @@ Lean 执行也完全使用 Vercel：MCP 保持普通 Functions，工具链放在
 
 图表环境使用 `node lean.mjs --prepare-chart`，或首次预览构建设置 `GOVERNANCE_PREPARE_LEAN_CHART=1`；后续以 `GOVERNANCE_LEAN_CHART_SNAPSHOT_ID` 复用快照并移除准备标记。`action=status` 的 `chart` 字段单独报告配置状态，不启动 VM；只配置 4.36.0 快照不会自动获得图表能力。执行时先核对 4.34.1 及官方提交，再上传按摘要核对的提取器和管线；supervisor 降权运行，工具文件不可由输入覆盖，VM 不持有服务凭据，退出后停止 VM。远程入口不接受 view、replay、自定义 extractor、命令或环境变量。
 
+准备图表快照时用临时 2 vCPU 环境预编译固定提取器，保存原文 SHA-256 并导出 Lean 解释器需要的符号；执行时仍为 1 vCPU 的临时 VM，核对当前原文摘要与快照一致后运行原生提取器。图表的 Node 堆上限 256MB，supervisor 每轮检查该隔离用户及子进程的驻留内存总量，超过 1536MB 即中止；VM 的内存硬边界为 2GB。其余 CPU、墙钟与输出限制继续生效。提取器原文升级后需重新准备快照，不能只更换资源包。
+
 结果为 checked、rejected 或 incomplete。checked 表示编译和标准公理检查完成，只允许 `propext`、`Classical.choice`、`Quot.sound`；`sorryAx` 与其他公理被拒绝。返回原始及实际编译输入摘要、快照和 Lean 版本、诊断及逐声明公理。独立 supervisor 降权后运行输入，限制输出并结束进程组；VM 最后停止，清理未确认时结果降为 incomplete。此工具不是对抗性证明认证，`independentlyVerified` 始终为 false，也不自动改变 workflow 的 caller_reported 证据或证明模型与产品代码相符。源码不上传到 GitHub，不传入服务凭据。
 
 2026-11-28 已在 Vercel Hobby 预览完成正确证明、sorry、额外公理、错误证明和超时五项真实 MCP 验收；生产部署须配置快照及执行用户允许列表。结果与边界见[可行性及验收记录](docs/formal-verification-feasibility.md#当前验证范围)。构建将 Sandbox SDK 打成 ESM，并检查在禁用实验性 `require(ESM)` 的 Node 环境中加载，避免云端传递依赖兼容问题。
