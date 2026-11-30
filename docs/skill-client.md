@@ -46,6 +46,10 @@ how用于当前源码机制，why用于历史动机；verify-this核验明确主
 
 phase值为understand（理解）、design（设计）、implement（实现）、verify（验证）、review（审查）、deliver（交付）。阶段不确定时省略，按完整适用条件选择。命中后必须用governance_get_skill读取原文和前置资料，不能把目录描述或搜索结果当成执行步骤。
 
+`pstack/statechart` 同时覆盖 TLA+ 模型和 Lean 4.34.1 定理。Lean 分支输出依赖图、可用时的证明树、`report.md` 和 `facts.json`，由调用方运行；加载资源不会调用 `governance_verify_lean`。该远程工具固定为 4.36.0，不能直接替代图表工具的版本要求，也不要为画图修改目标项目的工具链。图表仅审计目标定理，不能替代整个项目的独立 build 和公理核验。
+
+Lean 提取会运行项目代码、初始化器及 `lake setup-file`；在已授权的项目副本或隔离环境执行，将 `--out` 指向项目外的新目录。真实编译前清除 `STATECHART_LEAN_REPLAY` 和 `STATECHART_LEAN_EXTRACT_CMD`；使用这些注入入口得到的图必须标注来源，不能作为本次真实编译证据。完整调用示例见[技能指南](skill-usage.md#pstackstatechart)。
+
 ## 读取计划及完整方法
 
 提交明确task后，按plan.steps读取/启动每个readWith，完整读取readBefore；每个方法需要哪些输入、如何执行、必须形成哪些产物，以governance_get_skill返回的usage为准。routing.primarySkill是主方法。辅助TDD、测量、模型检查及表面控制嵌入主playbook的相应阶段，不先将辅助技能完整执行完才开始主流程。

@@ -14,9 +14,9 @@
 
 ## 精选技能与原始来源
 
-当前提供 **65 项：41 个操作技能、24 条原则，来自 4 个插件，含 567 份选取的上游资源**。每个保留技能都有适用及不适用场景、阶段、相邻方法分界，以及实际输入、必读资料、调用步骤、能力要求、具名产物和限制。原则只在对应场景中辅助。
+当前提供 **65 项：41 个操作技能、24 条原则，来自 4 个插件，含 655 份选取的上游资源**。每个保留技能都有适用及不适用场景、阶段、相邻方法分界，以及实际输入、必读资料、调用步骤、能力要求、具名产物和限制。原则只在对应场景中辅助。
 
-- pstack 固定于 cursor/plugins 的 `b1fbf4b60ac6813b4583ccc356850dafcf492665`，版本 0.15.48。
+- pstack 固定于 cursor/plugins 的 `913efebac5e15f9dfb53407b24473275efa72d26`，版本 0.15.49；吸收已合并的 [PR #1366](https://github.com/cursor/plugins/pull/1366)，保留所选文件的原始字节及 Lean 证明图配套程序和语料。
 - cursor-team-kit、thermos、cli-for-agent 固定于 poteto/plugins 的 `74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12`。
 - [skill-library.json](skill-library.json) 记录选取文件的 Git blob、SHA-256、大小和模式；保留原始字节、配套程序与 MIT 许可证。
 - [逐技能审计与调用指南](docs/skill-usage.md) 列出全部保留项的用法、最低产物及 32 项删除理由。
@@ -71,6 +71,8 @@ Token 配置在 **MCP 客户端的秘密变量及请求头**中，由客户端�
 每个 `governance_get_skill` 的 `usage` 给出 inputs、readBefore、procedure、requirements、outputs 和 caveats。必须完整阅读原文及配套资料。目录 offset 按条目，文本 offset 按字符；用 nextOffset 继续读取。读取方法不证明完成执行。
 
 ## Lean 远程检查
+
+若需解释已有 Lean 4.34.1 定理，加载 `pstack/statechart`，由调用方在具备该版本工具链的隔离环境运行，得到定理依赖图、证明树和审计报告；详见[调用示例与边界](docs/skill-usage.md#pstackstatechart)。该图表工具与下面的 4.36.0 远程检查使用各自固定版本，图表结果不替代独立构建和公理核验。
 
 Lean 执行也完全使用 Vercel：MCP 保持普通 Functions，工具链放在固定 Sandbox 快照中，不需要大包函数、外部服务器或调用方安装 Lean。支持 Lean 4.36.0 的基础库，无 Mathlib；源码最多 12KiB，指定 1–8 个完整声明名。每次使用独立、断网、1 vCPU 的临时 VM；Lean 内部内存限制 768MB、20 秒 CPU 和 25 秒墙钟上限，VM 的总超时为 45 秒。超时、资源中止、输出超过 16KiB、缺少或重复公理记录都不能判为完成。
 
