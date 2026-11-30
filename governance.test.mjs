@@ -310,7 +310,7 @@ test("reports require a checkpoint and cannot transfer coverage to a changed PR 
 test("the curated source pack retains selected original bytes, licenses and verification gates",()=> {
   const manifest=JSON.parse(readFileSync("skill-library.json","utf8"));
   assert.equal(Object.keys(manifest.sources).length,4);
-  assert.equal(Object.keys(manifest.files).length,589);
+  assert.equal(Object.keys(manifest.files).length,655);
   for(const [path,record] of Object.entries(manifest.files)) {
     const plugin=path.split("/")[0],local=`${manifest.sources[plugin].directory}/${path.slice(plugin.length+1)}`;
     const bytes=readFileSync(local);
