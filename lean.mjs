@@ -83,15 +83,29 @@ export function analyzeLean(result, theorems) {
   return {status,checks};
 }
 
-export async function verifyLean(input, {identity,vercelOidcToken,createSandbox,env=process.env} = {}) {
+export function leanPermission({identity,authenticationError,env=process.env} = {}) {
   const users = (env.GOVERNANCE_LEAN_ALLOWED_USERS ?? "").split(",").map(value => value.trim().toLowerCase()).filter(Boolean);
-  if (identity?.kind !== "key" && !(identity?.kind === "github" && typeof identity.login === "string" && users.includes(identity.login.toLowerCase()))) {
-    throw new GovernanceError("Lean execution is limited to the maintenance key and explicitly allowed GitHub users.",403);
-  }
+  const authorized = identity?.kind === "key" || identity?.kind === "github" && typeof identity.login === "string" && users.includes(identity.login.toLowerCase());
+  const code = authorized ? "lean_authorized" : authenticationError ?
+    authenticationError.code === "github_authentication_failed" ? "lean_credentials_invalid" : "lean_identity_unavailable" :
+    identity?.kind === "github" ? "lean_user_not_allowed" : identity?.kind === "actions" ? "lean_read_only_identity" : "lean_authentication_required";
+  return {authorized,code,authentication:{type:authenticationError?"github_token":identity?.kind??"anonymous",
+    verified:["key","github","actions"].includes(identity?.kind),
+    ...(identity?.kind === "github"?{githubLogin:identity.login}:{}),
+    ...(authenticationError?{errorCode:authenticationError.code}: {})},
+    next:authorized?null:{action:code === "lean_user_not_allowed"?"request_lean_access":
+      code === "lean_identity_unavailable"?"retry_identity_check":"configure_client_credentials",
+      message:code === "lean_user_not_allowed"?"Ask the deployment owner to add your GitHub login to GOVERNANCE_LEAN_ALLOWED_USERS; repository access is separate.":
+        code === "lean_identity_unavailable"?"Retry after GitHub identity lookup recovers; no compute was started.":
+        "Configure X-Governance-Github-Token in the MCP client's secret headers, then call action=status. Actions identities cannot execute Lean."}};
+}
+
+export async function verifyLean(input, {identity,authenticationError,vercelOidcToken,createSandbox,env=process.env} = {}) {
   validate(input);
-  let bundled={};
+  const authorization=leanPermission({identity,authenticationError,env});
+  let bundled={},invalidConfiguration=false;
   try {bundled=JSON.parse(readFileSync(new URL("./lean-runtime.json",import.meta.url),"utf8"));}
-  catch (error) {if(error.code!=="ENOENT")throw new GovernanceError("Invalid bundled Lean configuration.",503);}
+  catch (error) {if(error.code!=="ENOENT")invalidConfiguration=true;}
   const checkSnapshot=env.GOVERNANCE_LEAN_SNAPSHOT_ID??bundled.snapshotId;
   const chartSnapshot=env.GOVERNANCE_LEAN_CHART_SNAPSHOT_ID??bundled.chartSnapshotId;
   const chart=input.action==="chart",snapshotId=chart?chartSnapshot:checkSnapshot;
@@ -100,12 +114,20 @@ export async function verifyLean(input, {identity,vercelOidcToken,createSandbox,
   const chartProfile={...checkProfile,leanVersion:leanChartVersion,memoryMB:1536,memoryEnforcement:"supervisor_rss_poll",vmMemoryMB:2048,
     maxTheorems:1,maxOutputBytes:262144,scope:"target_theorem_chart_audit"};
   const profile=chart?chartProfile:checkProfile;
-  if(input.action==="status") return {status:checkSnapshot?"available":"unavailable",profile,readiness:"configured_not_probed",
-    chart:{status:chartSnapshot?"available":"unavailable",profile:chartProfile,readiness:"configured_not_probed"}};
-  if (!snapshotId) return {status:"unavailable",profile,reason:chart?
-    "Prepare a Lean chart snapshot with node lean.mjs --prepare-chart, then set GOVERNANCE_LEAN_CHART_SNAPSHOT_ID.":
-    "Prepare a Lean snapshot with node lean.mjs --prepare, then set GOVERNANCE_LEAN_SNAPSHOT_ID."};
-  if (typeof snapshotId !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(snapshotId)) throw new GovernanceError("Invalid server Lean snapshot configuration.",503);
+  const runtimeStatus=value=>({status:!invalidConfiguration && typeof value==="string" && /^[A-Za-z0-9_-]{1,200}$/.test(value)?"available":"unavailable",
+    code:invalidConfiguration || value!=null && (typeof value!=="string" || !/^[A-Za-z0-9_-]{1,200}$/.test(value))?"lean_runtime_invalid":value?"lean_runtime_configured":"lean_runtime_not_configured"});
+  const runtimes={check:runtimeStatus(checkSnapshot),chart:runtimeStatus(chartSnapshot)};
+  const readiness=value=>value.status==="available"?"configured_not_probed":value.code==="lean_runtime_invalid"?"invalid_configuration":"not_configured";
+  const preflight={authorization,runtime:runtimes,executionVerified:false,independentlyVerified:false};
+  if(input.action==="status") return {...runtimes.check,profile,readiness:readiness(runtimes.check),...preflight,
+    canExecute:authorization.authorized && runtimes.check.status==="available",
+    chart:{...runtimes.chart,profile:chartProfile,readiness:readiness(runtimes.chart),canExecute:authorization.authorized && runtimes.chart.status==="available"}};
+  if(!authorization.authorized) throw new GovernanceError("Lean execution authorization failed; inspect diagnostics and action=status.",403,
+    {code:authorization.code,stage:"lean_preflight",authentication:authorization.authentication,next:authorization.next,...preflight});
+  const selectedRuntime=chart?runtimes.chart:runtimes.check;
+  if(selectedRuntime.status!=="available") return {status:"unavailable",profile,...preflight,
+    diagnostics:{code:selectedRuntime.code,stage:"lean_preflight",authentication:authorization.authentication,
+      next:{action:"configure_lean_runtime",message:chart?"Prepare and configure the Lean 4.34.1 chart snapshot.":"Prepare and configure the Lean 4.36.0 checker snapshot."}}};
   const source = chart?input.source:`${input.source}\n\n${input.theorems.map(name => `#print axioms _root_.${name}`).join("\n")}\n`;
   const runtime=chart?chartRuntimeFiles():undefined;
   const evidence = {source:"service_executed",sourceSha256:sha256(input.source),compiledInputSha256:sha256(source),

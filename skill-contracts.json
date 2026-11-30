@@ -1,5 +1,22 @@
 {
   "version": 1,
+  "hostAdapter": {
+    "mappings": [
+      {"original":"Task / Agent / poteto-agent","capability":"subagents","replacement":"Use the host's actual agent tools within user authorization; read the referenced worker definition first.","whenUnavailable":"Report the missing independent-agent step. A single analysis is not an equivalent substitute."},
+      {"original":"Cursor Shell / Bash / inline shell snippets","capability":"command_execution","replacement":"Use the client's real shell and the project's documented commands, with platform-specific quoting and paths.","whenUnavailable":"Return the execution requirement as blocked; reading a command is not running it."},
+      {"original":"Pinned model names / cross-model reviewers","capability":"multiple_models","replacement":"Select only models actually advertised by the host; preserve any independence requirement.","whenUnavailable":"Report a degraded or blocked review. Repeated calls to one model do not prove a multi-model review."},
+      {"original":"control-ui / browser / CDP","capability":"browser_control","replacement":"Use the host's authorized browser or computer controls and observed selectors.","whenUnavailable":"Keep browser evidence pending; source or HTTP checks do not substitute for UI behavior."},
+      {"original":"control-cli / PTY / terminal","capability":"terminal_control","replacement":"Use the client's supported interactive terminal controls and the observed application surface.","whenUnavailable":"Keep interactive verification pending; non-interactive execution covers only the checks it actually exercises."},
+      {"original":"Personal Cursor session history","capability":"session_history","replacement":"Use only host-provided authorized history or caller-supplied evidence.","whenUnavailable":"Report missing historical evidence; do not infer earlier decisions from current source."}
+    ],
+    "skillLocations": [".agents/skills", ".codex/skills", ".claude/skills", ".cursor/skills", "skills"],
+    "unsupported": [
+      {"original":"Cursor SDK / cloud agents / automations","reason":"These vendor runtimes have no generic MCP execution mapping; their dedicated methods were removed."},
+      {"original":"Cursor Canvas-specific components","reason":"Only the retained ordinary HTML review path is supported, through the client's browser tools."},
+      {"original":"Host hooks / Benny / Ralph / orchestrate","reason":"Do not install or trigger vendor-specific hooks or automation from original-text references."},
+      {"original":"Unadvertised model slugs and tools","reason":"Original examples do not establish that a model or tool exists in the current host."}
+    ]
+  },
   "skills": {
     "cli-for-agent/cli-for-agents": {
       "inputs": [

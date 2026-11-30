@@ -36,8 +36,9 @@ if (process.argv[2] === "--private") {
     assert.match(repository ?? "",/^[\w.-]+\/[\w.-]+$/,"Provide an accessible private repository");
     const metadata = await github(`repos/${repository}`);
     assert.equal(metadata.private,true,"This acceptance requires a real private repository");
-    for (const name of ["GOVERNANCE_GITHUB_CLIENT_ID","GOVERNANCE_GITHUB_CLIENT_SECRET","GOVERNANCE_OAUTH_SECRET","GOVERNANCE_ALLOWED_ORIGIN"]) delete process.env[name];
+    delete process.env.GOVERNANCE_ALLOWED_ORIGIN;
     process.env.GOVERNANCE_GITHUB_TOKEN = "deployment-sentinel-must-not-be-used";
+    process.env.GOVERNANCE_LEAN_ALLOWED_USERS = "";
     const route = process.env.PREVIEW_OUTPUT
       ? resolve(process.env.PREVIEW_OUTPUT,"functions/api/mcp.func/api/mcp.mjs") : resolve("api/mcp.mjs");
     const handler = (await import(pathToFileURL(route))).default;
@@ -59,6 +60,8 @@ if (process.argv[2] === "--private") {
     assert.ok(!(await call("governance_get_skill",{name:"pstack/how"})).isError);
     const configuration = await call("governance_check_access",{},credential);
     assert.equal(configuration.structuredContent.githubCredentialSource,"caller_header");
+    assert.equal(configuration.structuredContent.githubLogin,user.login);
+    assert.equal(configuration.structuredContent.githubIdentityVerified,true);
     assert.equal(configuration.structuredContent.accessVerified,false);
     const access = await call("governance_check_access",{target:repository},credential);
     assert.ok(!access.isError,JSON.stringify(access.structuredContent));
@@ -73,15 +76,25 @@ if (process.argv[2] === "--private") {
     assert.equal(typeof file.structuredContent.content,"string");
     const anonymous = await call("governance_check_access",{target:repository});
     assert.equal(anonymous.isError,true);
-    assert.equal(anonymous.structuredContent.diagnostics.code,"github_not_found_or_inaccessible");
+    const anonymousCode = anonymous.structuredContent.diagnostics.code;
+    assert.ok(["github_not_found_or_inaccessible","github_rate_limited"].includes(anonymousCode));
+    const anonymousDenied = anonymousCode === "github_not_found_or_inaccessible";
     const invalid = await call("governance_check_access",{target:repository},"invalid-private-token-for-acceptance");
     assert.equal(invalid.isError,true);
     assert.equal(invalid.structuredContent.diagnostics.code,"github_authentication_failed");
     const lean = await call("governance_verify_lean",{action:"status"},credential);
-    assert.equal(lean.isError,true);
-    console.log(JSON.stringify({status:"passed",surface:process.env.PREVIEW_OUTPUT?"local_build_output":"local_source",githubLogin:user.login,
+    assert.ok(!lean.isError);
+    assert.equal(lean.structuredContent.authorization.authorized,false);
+    process.env.GOVERNANCE_LEAN_ALLOWED_USERS = user.login;
+    const permitted = await call("governance_verify_lean",{action:"status"},credential);
+    assert.ok(!permitted.isError,JSON.stringify(permitted.structuredContent));
+    assert.equal(permitted.structuredContent.authorization.authorized,true);
+    assert.ok(["available","unavailable"].includes(permitted.structuredContent.status));
+    console.log(JSON.stringify({status:anonymousDenied?"passed":"passed_with_blocked_probe",surface:process.env.PREVIEW_OUTPUT?"local_build_output":"local_source",githubLogin:user.login,
       privateRepository:repository,revision:access.structuredContent.target.revision,readmeRead:true,
-      anonymousDenied:true,invalidTokenDenied:true,computeDenied:true,credentialReturned:false,githubWrites:0}));
+      anonymousDenied,anonymousProbe:anonymousDenied?"private_access_denied":"blocked_by_github_rate_limit",
+      invalidTokenDenied:true,unlistedComputeDenied:true,listedLeanStatusChecked:true,
+      githubIdentityVerified:true,computeStarted:false,credentialReturned:false,githubWrites:0}));
   } finally {
     if (privateServer) await new Promise(resolve => privateServer.close(resolve));
     for (const name of Object.keys(process.env)) if (!(name in originalEnv)) delete process.env[name];

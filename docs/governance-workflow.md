@@ -8,7 +8,7 @@
 
 公开层无需登录或服务密钥：添加 MCP 地址即可获取 Skill、治理方法和资源，公开仓库通过 GitHub API 匿名读取。匿名请求不借用部署方 GitHub token，也没有 Lean 计算权限。固定提交的文件和 Git 对象短时缓存、相同并发读取合并；PR 版本、分支及 CI 仍实时读取。GitHub 匿名额度按来源 IP 共享，实例内缓存和限流不能替代跨实例配额控制，细节见 [README](../README.md#构建和验证)。
 
-私有仓库优先由客户端已有 GitHub 工具或本地 checkout 读取，再通过 externalContext 传入必要的固定版本资料，无需将 GitHub 凭据交给服务。若显式提供 X-Governance-Github-Token，仅在本次请求中使用，不进入匿名共享缓存。可选 GitHub OAuth 默认仅申请公开身份及公开仓库权限，不自动获得私仓权限；每次带令牌请求复核授权及用户列表，令牌绑定具体 MCP/REST resource。部署方 GitHub token 仅供受信任维护密钥和受限 Actions 身份使用；Actions OIDC 仍只读。OAuth 未配置或故障不会阻止无凭据的公开层；主动提供的无效凭据仍拒绝，不自动降级为匿名。
+私有仓库优先由客户端已有 GitHub 工具或本地 checkout 读取，再通过 externalContext 传入必要的固定版本资料，无需将 GitHub 凭据交给服务。若显式提供 X-Governance-Github-Token，仅在本次请求中使用，不进入匿名共享缓存。连接检查及 Lean 调用通过 GitHub `/user` 实时校验账号；Lean 还需匹配部署方允许名单。部署方 GitHub token 仅供受信任维护密钥和受限 Actions 身份使用；Actions OIDC 仍只读。旧网页登录和服务令牌已移除，无效 Authorization 仍拒绝，不自动降级为匿名。
 
 Token 通过 MCP 客户端的秘密变量及请求头配置，不通过治理工具参数或服务网页输入。AI 调用 governance_check_access 可查看连接的凭据来源；传入目标后，只有实际读取元数据和根目录 Contents 成功才返回 readable。根目录验证不扩大为所有文件、PR 或 CI 都有权限，后续继续执行返回的固定版本 next。具体配置及失败处理见[客户端凭据配置](skill-client.md#私仓凭据与连接检查)。
 
@@ -104,11 +104,23 @@ externalContext 可直接作为私仓接入方式，也可在 GitHub 不可用�
 
 ## 报告与续接
 
+用户要求的验证必须在开始任务时通过 `requiredChecks` 明确声明，例如 `{"requiredChecks":["http","remote_lean"]}`。支持六个既有证据类别及 `remote_lean`；批量请求可共享要求，也可在每个目标条目独立声明。省略续接参数时保留 checkpoint 中的要求，显式改变要求会返回 `context_changed`，旧报告不能直接转移。
+
+类别要求由 `report.coverage` 对应条目满足；远程 Lean 通过独立的 `report.checks` 记录，例如：
+
+```json
+{"checks":[{"check":"remote_lean","status":"passed","summary":"指定源码已完成远程 Lean 检查","evidence":["audit/remote-lean-result.json"],"result":{"action":"check","status":"checked","executionVerified":true}}]}
+```
+
+远程要求也可报告 failed、blocked 或 not_run。passed 必须带证据引用和 check/chart 的 checked 执行结果，不能用 action=status 的配置查询代替。该结果摘要仍由调用方提交，服务不认证引用真实性；`requiredVerification.executionVerified=false`、`independentlyVerified=false` 与 `source=caller_reported` 始终保留。
+
+`reportValidation` 只描述方法产物，`requiredVerification` 描述用户声明的必跑检查，`completion` 合并方法、用户要求和项目索引检查，范围仅为 `declared_requirements_only`。方法完整但要求未完成时，顶层返回 `verification_required`（真实失败为 `verification_failed`），`next` 保留具体检查待办；远程 Lean 待办先给出安全的 status 预检，不自动启动计算。未声明用户验证且没有必跑项目索引时，方法完整只得到 `completion.status=methods_only`，不能据此宣称整个用户任务已验证。
+
 checkpoint绑定target、task、计划内全部skillVersions、libraryVersion和context，可带additionalSkills、capabilities、verificationPath、summary、findings、steps及分类coverage。任一目标、计划、上下文来源或资源版本变化，返回context_changed、previousCheckpoint、previousCoverage:unverified，不转移旧产物。
 
-record必须带checkpoint和report；其它action附report也必须带checkpoint。每个步骤记录skill、sha256、status和outputs，每个output包含name、summary和evidence。步骤不全、blocked、摘要不符或缺少具名产物时返回report_incomplete，并列出reportValidation.missing。完整自报返回caller_reported；reportValidation.executionVerified和顶层independentlyVerified仍为false。next指向首个未完成声明的技能，完整时为null。
+record必须带checkpoint和report；其它action附report也必须带checkpoint。每个步骤记录skill、sha256、status和outputs，每个output包含name、summary和evidence。步骤不全、blocked、摘要不符或缺少具名产物时返回report_incomplete，并列出reportValidation.missing。方法及已声明检查的报告均完整时返回caller_reported；reportValidation.executionVerified和顶层independentlyVerified仍为false。next先指向缺失方法，再指向尚未完成的必跑验证；为null时仍须核对completion的范围，不能自行扩大为整个产品已验证。
 
-能力来自当前声明。未报告为unreported，缺项为capability_required；整个计划合并主技能、辅助技能和选定playbook的要求。续接省略声明保留缺项，历史可用声明仍降为unreported。状态优先级为context_changed、context_required、capability_required、report_incomplete及动作状态；细节分别在verification、execution、reportValidation中保留。
+能力来自当前声明。未报告为unreported，缺项为capability_required；整个计划合并主技能、辅助技能和选定playbook的要求。续接省略声明保留缺项，历史可用声明仍降为unreported。状态优先级为context_changed、context_required、capability_required、verification_failed、verification_required、report_incomplete及动作状态；细节分别在verification、execution、requiredVerification、reportValidation中保留。
 
 HTTP请求体限制32KiB，报告最多16个步骤、每步12个产物，每个摘要1000字符、每个产物1–4个500字符证据引用。旧summary/findings仍可保存，但不足以完成最低流程。证据引用是客户端声明，服务不检查其真实性或存在性。
 

@@ -2,7 +2,7 @@
 
 技能正文及配套文件来自固定上游版本，保留原始字节。usage、任务计划及本文是本服务的独立适配合约，不能替代完整原文。用户指令、当前宿主约束和目标仓库规范始终决定授权范围。
 
-直接添加公开 MCP 地址即可读取 Skill、方法及资源，无需登录或服务密钥。公开仓库默认匿名读取，不能使用部署方的私仓凭据。私仓优先由客户端自己的已授权 GitHub 工具或固定 checkout 提供 externalContext，每次续接重新提交必要资料；GitHub 凭据可以留在客户端，传入的资料仍由服务处理。显式传入的 X-Governance-Github-Token 只用于本次读取；可选 OAuth 不申请私仓权限，也不是公开接入的前提。匿名请求不获得 Lean 计算权限。
+直接添加公开 MCP 地址即可读取 Skill、方法及资源，无需登录或服务密钥。公开仓库默认匿名读取，不能使用部署方的私仓凭据。私仓优先由客户端自己的已授权 GitHub 工具或固定 checkout 提供 externalContext，每次续接重新提交必要资料；GitHub 凭据可以留在客户端，传入的资料仍由服务处理。显式传入的 X-Governance-Github-Token 仅在本次请求中使用；身份与仓库访问分别核验，匿名请求不获得 Lean 计算权限。
 
 ## 私仓凭据与连接检查
 
@@ -18,7 +18,7 @@ env_http_headers = { "X-Governance-Github-Token" = "GOVERNANCE_CLIENT_GITHUB_TOK
 
 在启动 Codex 的进程环境或其秘密管理中提供 `GOVERNANCE_CLIENT_GITHUB_TOKEN`，重新连接 MCP；变量值由客户端解析并放入请求头。此变量位于客户端，无需设置到 Vercel。只访问公开功能时删去 env_http_headers，仅保留 url。配置字段依据 [Codex MCP 官方文档](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)；此示例针对本地 HTTP 连接，不假定远程执行环境也能读取本地秘密变量。
 
-其他能配置自定义请求头的客户端使用同一头名及其自己的秘密变量机制。仅支持 URL/OAuth、不能设置此请求头的客户端，使用自身已有 GitHub 工具读取私仓并提交 externalContext；现有 OAuth 不申请私仓权限。GitHub Token 不应配置成 bearer_token_env_var 或 `Authorization: Bearer`：Authorization 属于服务的维护密钥、服务 OAuth 令牌或受限 Actions 身份，不能将 GitHub Token 冒充服务令牌。
+其他能配置自定义请求头的客户端使用同一头名及其自己的秘密变量机制。不能设置此请求头的客户端，使用自身已有 GitHub 工具读取私仓并提交 externalContext；该模式不提供远程 Lean 身份。GitHub Token 不应配置成 bearer_token_env_var 或 `Authorization: Bearer`：Authorization 只接受维护密钥或受限 Actions 身份，不能将 GitHub Token 冒充服务令牌。旧网页登录与服务令牌入口已经移除；迁移时清除缓存的旧服务令牌后重新连接。
 
 优先使用仅选中目标仓库的 fine-grained PAT，Contents 只读；读取 PR、Actions、Checks 或 commit statuses 时才按对应 GitHub 接口要求补充读取权限。服务只发 GET，不需要 GitHub 写权限。组织的审批或 SSO 限制仍需满足；可见元数据不代表有 Contents 权限。
 
@@ -28,13 +28,19 @@ env_http_headers = { "X-Governance-Github-Token" = "GOVERNANCE_CLIENT_GITHUB_TOK
 {"name":"governance_check_access","arguments":{}}
 ```
 
-空参数只返回当前连接的凭据来源和配置方式，不访问 GitHub；status 为 configuration_only，accessVerified 为 false。再检查具体目标：
+空参数返回当前连接的凭据来源和配置方式；提供客户端 Token 时，通过 GitHub `/user` 实时校验并返回 `githubLogin`、`githubIdentityVerified=true`，无 Token 时不访问 GitHub。status 为 configuration_only，accessVerified 为 false，账号校验不等于目标仓库可读。再检查具体目标：
 
 ```json
 {"name":"governance_check_access","arguments":{"target":"owner/private"}}
 ```
 
-成功返回 readable、accessVerified=true、固定版本及 next 读取动作。验证范围为目标元数据和根目录 Contents；单个文件、PR 讨论或 CI 的额外权限仍由相应读取实际验证。失败按 diagnostics 区分过期/无效凭据、权限不足、404 不可见、限流及网络故障；不回显 Token 或上游正文。404 无法区分不存在和没有权限，不能推断目标公开性。凭据只授权仓库读取，不授予 Lean 执行权限。
+成功返回 readable、accessVerified=true、固定版本及 next 读取动作。验证范围为目标元数据和根目录 Contents；单个文件、PR 讨论或 CI 的额外权限仍由相应读取实际验证。失败按 diagnostics 区分过期/无效凭据、权限不足、404 不可见、限流及网络故障；不回显 Token 或上游正文。404 无法区分不存在和没有权限，不能推断目标公开性。
+
+Lean 调用使用同一客户端密钥头，每次通过 GitHub `/user` 重新校验当前账号，再检查部署方的 `GOVERNANCE_LEAN_ALLOWED_USERS`（忽略大小写）。仅持有仓库读取凭据不会自动获得执行权限；未列入名单、Token 失效、GitHub 无法校验、匿名及 Actions 身份均不能执行。维护密钥继续独立可用。
+
+`governance_verify_lean` 的 `action=status` 对匿名、未获准及 Actions 身份开放，不启动计算、不返回快照 ID 或允许名单。`authorization` 返回当前认证类型、是否已验证、是否获准及下一步；`runtime.check`、`runtime.chart` 分开报告运行环境是否配置，`canExecute` 同时要求获准和相应环境可用。`configured_not_probed` 只表示配置存在，不保证配额、快照权限或提供商健康。
+
+诊断码区分 `lean_authentication_required`、`lean_user_not_allowed`、`lean_read_only_identity`、`lean_credentials_invalid`、`lean_identity_unavailable`、`lean_runtime_not_configured` 和 `lean_runtime_invalid`。无效的客户端 GitHub 凭据仍可读取安全状态并显示校验失败，但不能执行；无效的 Authorization 则在服务入口返回 `service_credentials_invalid`，应先清除旧服务令牌或修正请求头。`governance_check_access.permissions` 分别展示目标仓库读取验证和 Lean 执行权限；一种权限不推导另一种权限。
 
 ## 先判断场景，再加载方法
 
@@ -61,6 +67,10 @@ Lean 提取会运行项目代码、初始化器及 `lake setup-file`；在已授
 how要求实际源码调用链和一个只读子代理；没有子代理时标明降级，不能宣称完整执行上游方法。why要求提交/PR原始记录，不能从源码编造动机。interrogate只报告实际运行证明的问题，不应用修复。创建或维护验证技能必须按真实项目方法实跑；未运行的生成物只称draft。
 
 ## 精简范围与宿主映射
+
+workflow 的 `plan.execution` 集中返回宿主执行约定：合约中递归解析、按路径去重的依赖清单（SHA-256、字节数、读取动作、依赖它的方法），当前声明的能力状态、原命令的宿主替代方式，以及不支持的专用运行时。原文和依赖仍须完整读取并校验摘要；资源在读取时执行完整性检查。
+
+这份清单只解析已审计合约中的 `readBefore`，不推断任意原文提到的技能都应触发，也不增加 `plan.steps`。已按相同摘要读取的资料可复用。`reported_available` 仅来自本次 `capabilities` 声明，不是实际探测；省略当前声明时，适配结果为 unreported，不借用旧 checkpoint 的可用性声明。缺少独立子代理、多模型或浏览器时，返回缺项和降级边界，不能把替代观察标为同等验证。
 
 当前保留65项，移除32项专用运行时、个人会话、教学及重复入口，逐项理由见 [skill-usage.md](skill-usage.md)。读取原文中的旧引用不代表被删方法仍可调用。
 

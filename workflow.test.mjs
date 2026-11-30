@@ -121,7 +121,7 @@ test("HTTP API and MCP share the plan, evidence and iteration", async t => {
 
 test("public MCP needs no login and never inherits deployment credentials or compute permissions",async t => {
   const originalEnv = {...process.env}, nativeFetch = globalThis.fetch, upstream = [];
-  for (const name of ["GOVERNANCE_GITHUB_CLIENT_ID","GOVERNANCE_GITHUB_CLIENT_SECRET","GOVERNANCE_OAUTH_SECRET","GOVERNANCE_ALLOWED_ORIGIN"]) delete process.env[name];
+  delete process.env.GOVERNANCE_ALLOWED_ORIGIN;
   process.env.GOVERNANCE_GITHUB_TOKEN = "deployment-private-credential";
   const key = randomBytes(32).toString("hex");
   process.env.GOVERNANCE_KEY_SHA256 = createHash("sha256").update(key).digest("hex");
@@ -189,12 +189,16 @@ test("public MCP needs no login and never inherits deployment credentials or com
   assert.equal(recorded.independentlyVerified,false);
   assert.equal((await (await post("workflow",{...input,action:"resume",checkpoint:recorded.checkpoint})).json()).context.source,"caller_reported");
   const lean = await rpc("tools/call",{name:"governance_verify_lean",arguments:{action:"status"}});
-  assert.equal(lean.isError,true);
-  assert.match(lean.structuredContent.error,/maintenance key/);
+  assert.ok(!lean.isError);
+  assert.equal(lean.structuredContent.authorization.code,"lean_authentication_required");
+  assert.equal(lean.structuredContent.canExecute,false);
   assert.equal(upstream.length,before,"External context and denied compute must not contact GitHub");
   assert.equal((await post("mcp",{}, {authorization:"Bearer invalid-credential"})).status,401);
-  process.env.GOVERNANCE_OAUTH_SECRET = "incomplete-optional-config";
-  assert.equal((await rpc("initialize")).protocolVersion,"2025-06-18","Optional OAuth configuration cannot block public access");
+  for(const credential of ["gov1.retired-service-token","ghp_github-token-in-wrong-header"]) {
+    const rejected = await post("mcp",{}, {authorization:`Bearer ${credential}`});
+    assert.equal(rejected.status,401);
+    assert.equal(rejected.headers.get("www-authenticate"),"Bearer");
+  }
   const browser = await post("mcp",{jsonrpc:"2.0",id:1,method:"initialize"},{origin:"https://client.example"});
   assert.equal(browser.status,200);
   assert.equal(browser.headers.get("access-control-allow-origin"),"https://client.example");
@@ -221,6 +225,8 @@ test("MCP private access validates target Contents permission, isolates connecti
     if (authorization==="Bearer expired-private-token" || revoked && authorization===`Bearer ${tokenA}`) {
       return Response.json({message:"upstream-body-must-stay-private"},{status:401});
     }
+    if(path==="/user")return Response.json({id:authorization===`Bearer ${tokenA}`?1:2,
+      login:authorization===`Bearer ${tokenA}`?"alice":"bob"});
     const repository = path.split("/").slice(2,4).join("/"), owner = repository.split("/")[0];
     if (owner!=="public" && authorization!==`Bearer ${owner==="alice"?tokenA:tokenB}` && authorization!=="Bearer metadata-only-private-token") {
       return Response.json({message:"upstream-body-must-stay-private"},{status:404});
@@ -258,7 +264,9 @@ test("MCP private access validates target Contents permission, isolates connecti
   assert.equal(configured.githubCredentialSource,"caller_header");
   assert.equal(configured.accessVerified,false);
   assert.equal(configured.credentialStored,false);
-  assert.equal(calls.length,0,"Configuration discovery must not contact GitHub");
+  assert.equal(configured.githubLogin,"alice");
+  assert.equal(configured.githubIdentityVerified,true);
+  assert.deepEqual(calls.map(call=>call.path),["/user"],"A supplied credential must verify its account");
   const results = await Promise.all([["alice/project",tokenA],["bob/project",tokenB]].map(async ([target,token]) => {
     const result = (await call("governance_check_access",{target},token)).result;
     assert.ok(!result.isError,JSON.stringify(result));
@@ -287,7 +295,8 @@ test("MCP private access validates target Contents permission, isolates connecti
   assert.equal((await call("governance_check_access",{})).result.structuredContent.githubCredentialSource,"none");
   assert.equal((await call("governance_check_access",{token:tokenA})).error.code,-32602,"Tokens are not accepted as tool arguments");
   const lean = (await call("governance_verify_lean",{action:"status"},tokenB)).result;
-  assert.equal(lean.isError,true,"Repository credentials do not grant compute access");
+  assert.equal(lean.structuredContent.canExecute,false,"Repository credentials do not grant compute access");
+  assert.equal(lean.structuredContent.authorization.code,"lean_user_not_allowed");
   const before = calls.length;
   assert.equal((await request("governance_check_access",{},"invalid token with spaces")).status,400);
   assert.equal((await request("governance_check_access",{},undefined,{authorization:`Bearer ${tokenA}`})).status,401);

@@ -401,7 +401,7 @@ Lean 的两种调用方式：
 {"name":"governance_verify_lean","arguments":{"action":"chart","source":"theorem identityProof (p : Prop) : p → p := by intro h; exact h","theorems":["identityProof"],"tactics":false}}
 ```
 
-该分支使用单独的 4.34.1 快照，每次一个完整 ASCII 定理名，源码至多 12KiB，总输出至多 256KiB，无 Mathlib、Lake 或自定义 view。`action=status` 的 `chart` 字段只读配置；未准备图表快照时返回 unavailable，调用方不得把原有检查快照当成图表环境。成功执行后 `artifacts` 的文件条目携带正文、MIME 和 SHA-256，`audit.status` 为 clean 或 findings；异常不返回可当作完成证据的图表。权限沿用维护密钥及显式允许的 OAuth 用户，匿名与 Actions 身份不可执行。
+该分支使用单独的 4.34.1 快照，每次一个完整 ASCII 定理名，源码至多 12KiB，总输出至多 256KiB，无 Mathlib、Lake 或自定义 view。`action=status` 的 `chart` 字段只读配置；未准备图表快照时返回 unavailable，调用方不得把原有检查快照当成图表环境。成功执行后 `artifacts` 的文件条目携带正文、MIME 和 SHA-256，`audit.status` 为 clean 或 findings；异常不返回可当作完成证据的图表。权限沿用维护密钥及经客户端密钥校验且显式允许的 GitHub 用户，匿名与 Actions 身份不可执行。
 
 完整项目或自定义 view 使用本地入口：
 

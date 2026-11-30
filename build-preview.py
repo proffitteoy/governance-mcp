@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 SHARED = (
     "http.mjs", "workflow.mjs", "legacy.mjs", "deployment.mjs",
-    "coordinator.mjs", "project-verification.mjs", "skills.mjs", "actions-auth.mjs", "oauth.mjs", "policy.json",
+    "coordinator.mjs", "project-verification.mjs", "skills.mjs", "actions-auth.mjs", "policy.json",
     "skill-library.json", "skill-contracts.json", "docs/skill-client.md",
     "README.md", "verify-project.mjs", "docs/governance-workflow.md", "docs/skill-usage.md",
     "docs/project-verification.md", "docs/formal-verification-feasibility.md", "docs/poteto-research.md",
@@ -70,13 +70,7 @@ def build(output):
         path.write_bytes(content)
         expected[name] = content
 
-    routes = [
-        {"src": "/\\.well-known/oauth-protected-resource(?:/api/(mcp|workflow))?",
-         "dest": "/api/oauth?route=resource&target=$1"},
-        {"src": "/\\.well-known/oauth-authorization-server", "dest": "/api/oauth?route=metadata"},
-        {"src": "/oauth/(register|authorize|callback|token)", "dest": "/api/oauth?route=$1"},
-        {"handle": "filesystem"},
-    ]
+    routes = [{"handle": "filesystem"}]
     emit("config.json", (json.dumps({"version": 3, "routes": routes}) + "\n").encode())
     revision = os.environ.get("VERCEL_GIT_COMMIT_SHA") or subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -84,7 +78,8 @@ def build(output):
         raise RuntimeError("Missing immutable build revision")
     release = dict(revision=revision, environment=os.environ.get("VERCEL_ENV", "local"))
     (output / "static").mkdir()
-    for route in ("workflow", "mcp", "oauth"):
+    emit("static/index.html", (ROOT / "index.html").read_bytes())
+    for route in ("workflow", "mcp"):
         prefix = f"functions/api/{route}.func/"
         entry = f"api/{route}.mjs"
         config = {"runtime": "nodejs24.x", "launcherType": "Nodejs",
@@ -110,9 +105,9 @@ def build(output):
 
     observed = {p.relative_to(output).as_posix(): p.read_bytes()
                 for p in output.rglob("*") if p.is_file()}
-    if observed != expected or any((output / "static").iterdir()):
+    if observed != expected:
         raise RuntimeError("Unexpected build output")
-    print(f"Verified {len(observed)} files, 3 Node functions, 0 static files")
+    print(f"Verified {len(observed)} files, 2 Node functions, 1 static file")
 
 
 if __name__ == "__main__":

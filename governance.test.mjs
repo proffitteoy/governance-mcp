@@ -826,6 +826,93 @@ test("recording checks named outputs, skill versions, blocked steps and evidence
   assert.deepEqual(changed.previousCheckpoint.steps,report.steps);
 });
 
+test("declared user verification remains pending after methods complete and survives resume",async()=> {
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"],requiredChecks:["remote_lean","http"]};
+  const start=await govern({...input,action:"start"},options);
+  const methods=start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed fixed source",evidence:["audit/source.md"]}))}));
+  const report={summary:"Methods ended; the required remote verification has not.",steps:methods,
+    coverage:[{category:"http",status:"blocked",summary:"Remote transport unavailable",evidence:[]}]};
+  const blocked=await govern({...input,action:"record",checkpoint:start.checkpoint,report},options);
+  assert.equal(blocked.reportValidation.status,"complete");
+  assert.equal(blocked.status,"verification_required");
+  assert.equal(blocked.completion.status,"blocked");
+  assert.equal(blocked.coverage.categories.http.status,"blocked");
+  assert.equal(blocked.next.check,"http");
+  const resumed=await govern({repository:state.repository,action:"resume",checkpoint:blocked.checkpoint},options);
+  assert.deepEqual(resumed.checkpoint.requiredChecks,["http","remote_lean"]);
+  assert.equal(resumed.completion.status,"blocked");
+  const http={category:"http",status:"passed",summary:"Remote HTTP observed",evidence:["audit/http.json"]};
+  const check={check:"remote_lean",status:"blocked",summary:"Lean access pending",evidence:[]};
+  const pending=await govern({...input,action:"record",checkpoint:blocked.checkpoint,report:{...report,coverage:[http],checks:[check]}},options);
+  assert.equal(pending.next.check,"remote_lean");
+  assert.equal(pending.next.preflight.arguments.action,"status");
+  assert.equal(pending.requiredVerification.executionVerified,false);
+  const record=checks=>govern({...input,action:"record",checkpoint:pending.checkpoint,report:{...report,coverage:[http],checks}},options);
+  await assert.rejects(record([{...check,status:"passed",evidence:["audit/status.json"]}]),/checked execution/);
+  await assert.rejects(record([{...check,status:"passed",evidence:["audit/status.json"],result:{action:"status",status:"checked",executionVerified:true}}]),/execution result/);
+  const passed={...check,status:"passed",evidence:["audit/remote-lean-result.json"],
+    result:{action:"check",status:"checked",executionVerified:true}};
+  const complete=await record([passed]);
+  assert.equal(complete.completion.status,"complete");
+  assert.equal(complete.completion.scope,"declared_requirements_only");
+  assert.equal(complete.reportSource,"caller_reported");
+  assert.equal(complete.requiredVerification.source,"caller_reported");
+  assert.equal(complete.independentlyVerified,false);
+  assert.equal(complete.next,null);
+  const failed=await record([{...passed,status:"failed",result:{...passed.result,status:"rejected"}}]);
+  assert.equal(failed.status,"verification_failed");
+  assert.equal(failed.completion.status,"failed");
+  assert.equal(failed.next.check,"remote_lean");
+  const dropped=await govern({...input,requiredChecks:[],action:"resume",checkpoint:complete.checkpoint},options);
+  assert.equal(dropped.status,"context_changed");
+  assert.equal(dropped.checkpoint.steps,undefined);
+  assert.equal(dropped.checkpoint.checks,undefined);
+  state.revision="c".repeat(40);
+  const changed=await govern({...input,action:"resume",checkpoint:complete.checkpoint},options);
+  assert.equal(changed.status,"context_changed");
+  assert.equal(changed.requiredVerification.status,"incomplete");
+  assert.equal(changed.checkpoint.checks,undefined);
+});
+
+test("required verification is bounded, per target, and never inferred from a method report",async()=> {
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain"};
+  for(const requiredChecks of [["remote_lean","remote_lean"],["invented"],"remote_lean",null])
+    await assert.rejects(govern({...input,requiredChecks},options),/requiredChecks/);
+  const batch=await govern({targets:[{repository:state.repository},{repository:state.repository,ref:"other",requiredChecks:["http"]}],
+    task:"explain",requiredChecks:["remote_lean"]},options);
+  assert.deepEqual(batch.results[0].checkpoint.requiredChecks,["remote_lean"]);
+  assert.deepEqual(batch.results[1].checkpoint.requiredChecks,["http"]);
+  assert.equal(batch.summary.userVerificationComplete,0);
+});
+
+test("workflow resolves one hashed host execution list without adding method steps or inventing capabilities",async()=> {
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"fix",capabilities:["command_execution","subagents"]};
+  const first=await govern({...input,action:"start"},options),adapter=first.plan.execution;
+  assert.equal(adapter.scope,"contract_dependencies_only");
+  assert.equal(adapter.libraryVersion,first.library.version);
+  assert.equal(new Set(adapter.dependencies.map(resource=>resource.path)).size,adapter.dependencies.length);
+  const paths=new Set(adapter.dependencies.map(resource=>resource.path));
+  for(const step of first.plan.steps) {
+    assert.ok(paths.has(skillCatalog.find(skill=>skill.id===step.skill).path));
+    assert.ok(step.readBefore.every(resource=>paths.has(resource.path)));
+  }
+  for(const resource of adapter.dependencies) {
+    assert.equal(readResource({path:resource.path}).sha256,resource.sha256);
+    assert.ok(resource.requiredBy.every(name=>first.plan.steps.some(step=>step.skill===name)));
+    assert.ok(["governance_get_skill","governance_read_resource"].includes(resource.readWith.tool));
+  }
+  assert.equal(adapter.mappings.find(item=>item.capability==="subagents").status,"reported_available");
+  const models=adapter.mappings.find(item=>item.capability==="multiple_models");
+  assert.equal(models.status,"unavailable");
+  assert.match(models.whenUnavailable,/one model/);
+  assert.ok(adapter.unsupported.some(item=>item.original.includes("Cursor SDK")));
+  const resumed=await govern({repository:state.repository,action:"resume",checkpoint:first.checkpoint},options);
+  assert.deepEqual(resumed.plan.steps.map(step=>step.skill),first.plan.steps.map(step=>step.skill));
+  assert.ok(resumed.plan.execution.mappings.every(item=>item.status==="unreported"),"Historical claims do not establish current host tools");
+  assert.equal(resumed.plan.execution.dependencies.length,adapter.dependencies.length);
+});
+
 test("every retained skill has an audited callable contract and all prerequisites remain readable",()=> {
   const contracts=JSON.parse(readFileSync("skill-contracts.json","utf8"));
   assert.equal(Object.keys(contracts.skills).length,65);

@@ -124,6 +124,37 @@ export function readGovernanceSkill(name,capabilities) {
     resources:{path:posix.dirname(skill.path),readWith:{tool:"governance_read_resource",arguments:{path:posix.dirname(skill.path)}}}};
 }
 
+export function resolveExecution(steps,capabilities) {
+  const dependencies=new Map(),visited=new Set();
+  const visit=(resource,requiredBy)=> {
+    const path=resource.path,key=path+"\0"+requiredBy;
+    if(visited.has(key))return;
+    visited.add(key);
+    const record=manifest.files[path]??ownedResources[path];
+    if(!record)throw new Error(`Missing contracted dependency: ${path}`);
+    let dependency=dependencies.get(path);
+    if(!dependency) {
+      dependency={path,sha256:record.sha256,bytes:record.bytes,readWith:resource.readWith,requiredBy:[],integrity:"verify_on_read"};
+      dependencies.set(path,dependency);
+    }
+    if(!dependency.requiredBy.includes(requiredBy))dependency.requiredBy.push(requiredBy);
+    const skill=skillCatalog.find(skill=>skill.path===path);
+    if(skill)for(const prerequisite of skillUsage(skill.id).readBefore)visit(prerequisite,requiredBy);
+  };
+  for(const step of steps) {
+    visit({path:skillByName(step.skill).path,readWith:step.readWith},step.skill);
+    for(const resource of step.readBefore)visit(resource,step.skill);
+  }
+  const required=[...new Set(steps.flatMap(step=>step.requirements))],available=new Set(["repository_read","history_read",...(capabilities??[])]);
+  return {scope:"contract_dependencies_only",basis:"caller_reported_capabilities",libraryVersion,
+    requirements:required.map(capability=>({capability,status:capabilities===undefined?"unreported":available.has(capability)?"reported_available":"missing"})),
+    dependencies:[...dependencies.values()],
+    mappings:contracts.hostAdapter.mappings.map(mapping=>({...mapping,required:required.includes(mapping.capability),
+      status:capabilities===undefined?"unreported":available.has(mapping.capability)?"reported_available":"unavailable"})),
+    skillLocations:contracts.hostAdapter.skillLocations,unsupported:contracts.hostAdapter.unsupported,
+    instructions:"Read each unique dependency once at its recorded hash. This is a resolved reading list, not extra method steps or execution permission. Load complete originals and follow target instructions; do not recursively trigger every skill mentioned in their prose. Missing capabilities and unsupported branches remain explicit; fallback observations cannot be labeled equivalent evidence."};
+}
+
 export const listSkillInputSchema = {type:"object",additionalProperties:false,properties:{
   query:{type:"string",maxLength:200,description:"Short situation or keywords in Chinese or English. Ranked lexical discovery, not an automatic skill choice; omit to browse."},
   phase:{enum:skillPhases,description:"Optional current work phase; use selection.useWhen/notWhen and related skills to decide what applies."},

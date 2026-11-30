@@ -34,7 +34,7 @@
 
 ### 当前执行路径：Vercel Sandbox
 
-当前采用同在 Vercel 内的 Sandbox，使用固定 Lean 快照、每任务独立 workspace、禁网和时间限制。MCP 继续由 Functions 提供，不增加外部机器或第三方执行平台。执行仅向维护密钥及显式允许的 OAuth 用户开放。
+当前采用同在 Vercel 内的 Sandbox，使用固定 Lean 快照、每任务独立 workspace、禁网和时间限制。MCP 继续由 Functions 提供，不增加外部机器或第三方执行平台。执行仅向维护密钥及经客户端密钥校验且显式允许的 GitHub 用户开放。
 
 Hobby 有 Sandbox 免费额度；达到额度后暂停创建，不是无限免费。该方案适合限量开放，容量与费用见下文。普通 Functions 不负责直接运行提交的 Lean 代码。
 
@@ -89,7 +89,7 @@ Lean 可执行 IO 和元程序，因此公共输入需要与主服务及其凭�
 - 既有任务仍由调用方执行；[http.mjs](../http.mjs) 新增可选 `governance_verify_lean`，按部署方权限配置在隔离环境中运行小文件。
 - [coordinator.mjs](../coordinator.mjs) 已发现形式验证材料并规划 `formal_verify` / `formal_maintain`；[skill-contracts.json](../skill-contracts.json) 已规定性质、代码映射、边界和破坏变体等产物。
 - [project-verification.mjs](../project-verification.mjs) 已绑定目标、companion 提交、索引和输入版本，但只接受 `caller_reported` / `ci`，执行与来源验证标志均为 false。[verify-project.mjs](../verify-project.mjs) 是调用方本地执行器。
-- [oauth.mjs](../oauth.mjs) 已提供 GitHub 数字用户 ID，可作为后续任务归属依据；同意文案已说明经管理员额外授权后可运行隔离 Lean 检查，公开登录不会自动获得执行权限。
+- [http.mjs](../http.mjs) 通过客户端密钥查询 GitHub `/user`，核验登录名与数字用户 ID；Lean 另检查执行允许名单，仓库读取凭据不会自动获得计算权限。数字 ID 可作为后续任务归属依据，目前没有持久任务记录。
 - [http.mjs](../http.mjs) 的请求体上限为 32 KiB；模型包、仓库和长日志不能无界塞进现有 JSON 请求。
 - [build-preview.py](../build-preview.py) 显式设置函数 `maxDuration: 60`。这是仓库配置，不是 Vercel 所有产品的时限。长任务应使用独立执行环境，函数接收请求并返回任务标识。
 - [pilot/fixed-task-sandbox.sh](../pilot/fixed-task-sandbox.sh) 和历史 Actions 包含隔离、资源限制和固定案例回执经验，但绑定 #231、特定运行时与 Linux 布局，不是可直接开放的通用形式验证执行器。
@@ -164,7 +164,7 @@ Lean 的成功编译不排除 `sorry` 和自定义公理，Lake 配置和元程�
 ### 需要落到现有代码的改动
 
 - `http.mjs`：加入执行工具，显式区分会消耗计算资源的提交/取消和只读查询。Actions 的现有只读身份继续不能触发执行。把认证身份安全传给执行入口；当前仅传 GitHub client 不足以做任务归属校验。
-- `oauth.mjs`：使用数字 `userId` 绑定归属，并更新登录同意说明；公开的上下文读取权限不应自动授予所有登录用户无限计算额度。先配置少量执行用户和严格额度即可试运行。
+- 身份与归属：沿用 `http.mjs` 实时核验的数字 `userId` 绑定后续任务归属；仓库读取权限不自动授予计算额度。先配置少量执行用户和严格额度即可试运行。
 - `project-verification.mjs` / `coordinator.mjs`：允许引用服务器签发的任务回执，由服务器读取并核对固定输入、性质和产物。不能只放开请求里的 `source: server_executed`，让调用方自行声明来源。
 - 执行器：按工具版本解释结果。TLC 要检查必需性质和完整消息，Z3 要绑定查询数与含义；解析错误、截断、未知和资源中止都不能转成通过。
 - `build-preview.py` 和依赖锁：只打包调用 SDK 所需代码；工具链预装在固定镜像或可信快照中，避免每次安装 Java、下载证明库。实施时解析并固定 SDK 的精确版本，验证其真实 API。
@@ -176,7 +176,7 @@ Lean 的成功编译不排除 `sorry` 和自定义公理，Lake 配置和元程�
 
 以下同时包含公开多用户和后台长任务的后续要求；当前接口为限权的同步小文件检查，不提供持久任务、主动取消或独立回执认证。
 
-- 每个任务独立 workspace、明确资源预算、有限日志和输出。服务的 GitHub、Vercel、OAuth 凭据不进入运行用户环境。受控下载依赖和执行用户代码分开，准备好环境后禁外网；TLC 首期不接受用户 Java override/class/JAR。
+- 每个任务独立 workspace、明确资源预算、有限日志和输出。服务的 GitHub、Vercel 凭据不进入运行用户环境。受控下载依赖和执行用户代码分开，准备好环境后禁外网；TLC 首期不接受用户 Java override/class/JAR。
 - microVM 保护服务宿主，但不会自动保证 VM 内任意用户构建脚本输出可信。checker 二进制与受信任收尾路径需要保护；Lean 等可执行元程序的输入应隔离构建，并由可信检查路径验证目标声明、公理和导出结果。
 - 持久化少量任务元数据和最终工件，支持提交幂等、原子预留额度、取消和重试。不要使用函数实例内存计数作为跨实例额度或任务状态。公开多用户运行前必须有原子额度控制；单用户原型可先严格限量试验。
 - Vercel SDK 支持后台命令及命令限时，命令句柄绑定原会话。短 HTTP 请求可以提交任务，但不能假定请求返回后函数还会可靠收尾。参见 [SDK](https://vercel.com/docs/sandbox/sdk/javascript)。

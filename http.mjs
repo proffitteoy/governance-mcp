@@ -3,13 +3,12 @@ import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, li
 import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, checkAccess, skillInputSchema, contextInputSchema, accessInputSchema, errorDetails } from "./coordinator.mjs";
 import { deployment } from "./deployment.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
-import { authenticateGithub, oauthChallenge } from "./oauth.mjs";
-import { verifyLean, leanInputSchema } from "./lean.mjs";
+import { verifyLean, leanPermission, leanInputSchema } from "./lean.mjs";
 
 const protocol = "2025-06-18";
 const governanceTool = {
   name:"governance_workflow",
-  description:"Start or resume a PR/repository task, or up to eight targets with separate checkpoints and coverage counts. Use externalContext to continue with caller-reported fixed revisions when GitHub access fails. Returns mandatory methods and outputs. Record versioned reports with per-check runtime/test-file preflight and distinct source, synthetic, DB, HTTP, browser and CI evidence. Read the current shared runner through plan.verification.runner.readWith, or report equivalent caller-owned preflight. The calling AI executes and saves checkpoints; method completion is not project verification.",
+  description:"Start or resume a PR/repository task, or up to eight targets with separate checkpoints. Declare the user's requiredChecks, including remote_lean or evidence categories, so completed methods cannot hide pending verification. Inspect completion, requiredVerification and next separately from reportValidation. Use externalContext for caller-reported fixed revisions when GitHub access fails. Record named method outputs and project runtime/test-file preflight with distinct evidence categories. Read the shared runner through plan.verification.runner.readWith. The calling AI executes and saves checkpoints; all report validation remains caller_reported.",
   inputSchema:governanceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
 };
@@ -21,22 +20,21 @@ const resourceTool = {name:"governance_read_resource",description:"Read a bundle
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
 const contextTool = {name:"governance_read_context",description:"Read GitHub instructions, source, patches, discussions, history and all CI metadata. Pass checkpoint expectedRevision and expectedBaseRevision. PR patch reads recheck refs and reject drift; paginate using returned next to preserve both commits. CI metadata is not behavior proof.",inputSchema:contextInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
-const accessTool = {name:"governance_check_access",description:"Check the current MCP connection's credential source. Pass a target to verify live GitHub metadata and root Contents access; an empty call reports configuration without contacting GitHub. Private repository tokens belong in the MCP client's X-Governance-Github-Token secret header, never tool arguments or chat. Returns no credentials and grants no compute or write permissions. If client headers are unavailable, use externalContext with the client's own authorized GitHub tools.",inputSchema:accessInputSchema,
+const accessTool = {name:"governance_check_access",description:"Check the current MCP connection's credential source and verify the GitHub account when a caller token is supplied. Pass a target to verify live GitHub metadata and root Contents access. Tokens belong in the MCP client's X-Governance-Github-Token secret header, never tool arguments or chat. Returns no credentials; Lean separately checks its allowed-user list. If client headers are unavailable, use externalContext with the client's own authorized GitHub tools.",inputSchema:accessInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
-const leanTool = {name:"governance_verify_lean",description:"Run Lean in an isolated Vercel Sandbox. action=check compiles a small Lean 4.36 source and audits named declarations. action=chart elaborates one fully qualified Lean 4.34.1 theorem and returns lemma/proof Mermaid charts, report.md and facts.json with content hashes; optional tactics adds tactic text. Chart findings are target-scoped and do not replace a full build. action=status reports both profiles without starting compute. Requires the maintenance key or an explicitly allowed GitHub user. No Mathlib or independent proof certification. Each execution consumes Sandbox quota.",inputSchema:leanInputSchema,
+const leanTool = {name:"governance_verify_lean",description:"Run Lean in an isolated Vercel Sandbox. action=check compiles a small Lean 4.36 source and audits named declarations. action=chart elaborates one fully qualified Lean 4.34.1 theorem and returns hashed Mermaid charts, report.md and facts.json; optional tactics adds tactic text. Chart findings are target-scoped. Public action=status reports safe profiles, authentication diagnostics, runtime readiness and canExecute without starting compute; status does not satisfy a required remote execution. Check/chart require the maintenance key or an explicitly allowed GitHub user. No Mathlib or independent proof certification. Each execution consumes Sandbox quota.",inputSchema:leanInputSchema,
   annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}};
 const tools = new Map([[governanceTool.name,[governanceTool,govern]],
   [catalogTool.name,[catalogTool,listSkills]],[skillTool.name,[skillTool,getSkill]],
   [resourceTool.name,[resourceTool,readResource]],[contextTool.name,[contextTool,readContext]],[accessTool.name,[accessTool,checkAccess]],
   [leanTool.name,[leanTool,verifyLean]]]);
 const legacyNames = ["registration_workflow","application_draft_clear_workflow"];
-async function authenticated(header, path) {
+async function authenticated(header) {
   if (header === undefined) return {kind:"anonymous"};
   const expected = process.env.GOVERNANCE_KEY_SHA256;
   if (typeof header !== "string" || !/^Bearer [^\s]{16,16384}$/.test(header)) return null;
   if (/^[a-f0-9]{64}$/.test(expected ?? "") && header.length <= 519 &&
       timingSafeEqual(Buffer.from(expected,"hex"),createHash("sha256").update(header.slice(7)).digest())) return {kind:"key"};
-  if (header.slice(7).startsWith("gov1.")) return authenticateGithub(header.slice(7),path);
   return await authenticateActions(header.slice(7)) ? {kind:"actions"} : null;
 }
 async function rpc(body, options) {
@@ -64,7 +62,24 @@ async function rpc(body, options) {
   else if (method === "tools/call" && (tools.has(params?.name) || legacyNames.includes(params?.name))) {
     try {
       const selected=tools.get(params.name) ?? (await import("./legacy.mjs")).legacyTools.get(params.name);
+      if (options.githubCredentialSource === "caller_header" && (params.name === accessTool.name ||
+          params.name === leanTool.name && options.identity.kind === "anonymous")) {
+        try {
+          const user = await options.github("user");
+          if (!Number.isSafeInteger(user?.id) || user.id <= 0 || typeof user.login !== "string" ||
+              !/^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(user.login)) {
+            throw new GovernanceError("GitHub returned an invalid account identity.",502);
+          }
+          options = {...options,githubLogin:user.login,
+            identity:options.identity.kind === "anonymous" ? {kind:"github",login:user.login,userId:user.id} : options.identity};
+        } catch(error) {
+          if(params.name!==leanTool.name)throw error;
+          options={...options,authenticationError:{code:error.diagnostics?.code??"github_invalid_identity"}};
+        }
+      }
       const data = await selected[1](params.arguments,options);
+      if(params.name===accessTool.name) data.permissions={repositoryRead:{verified:data.accessVerified,scope:data.scope??"not_checked"},
+        lean:leanPermission(options)};
       result = {content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
     }
     catch (error) {
@@ -99,11 +114,12 @@ export function endpoint(mcp) {
         return send(204);
       }
     }
-    const path = mcp ? "/api/mcp" : "/api/workflow";
     let identity;
     try {
-      identity = await authenticated(req.headers.authorization,path);
-      if (!identity) {res.setHeader("WWW-Authenticate",oauthChallenge(path));return send(401);}
+      identity = await authenticated(req.headers.authorization);
+      if (!identity) {res.setHeader("WWW-Authenticate","Bearer");return send(401,{error:"Service credentials were rejected.",
+        diagnostics:{code:"service_credentials_invalid",authentication:{type:"unrecognized_bearer",verified:false},
+          next:{action:"configure_client_credentials",message:"Use the GitHub token header for user access; remove cached legacy service tokens. Public status needs no Authorization header."}}});}
     } catch {return send(503,{error:"Authentication unavailable"});}
     if (req.method !== "POST") { res.setHeader("Allow","POST"); return send(405); }
     if (mcp && req.headers["mcp-protocol-version"] && req.headers["mcp-protocol-version"] !== protocol) return send(400);
@@ -128,15 +144,16 @@ export function endpoint(mcp) {
         const read = mcp && body?.method === "tools/call" && [catalogTool.name,skillTool.name,resourceTool.name,contextTool.name,accessTool.name].includes(body.params?.name) ||
           ["inspect","start","resume","status"].includes(request?.action ?? "inspect") && (!mcp ||
           (body?.method === "tools/call" && body.params?.name === governanceTool.name));
-        if (!metadata && !read) return send(403,{error:"Actions identity is read-only"});
+        const leanStatus=mcp && body?.method==="tools/call" && body.params?.name===leanTool.name && body.params.arguments?.action==="status";
+        if (!metadata && !read && !leanStatus) return send(403,{error:"Actions identity is read-only",
+          diagnostics:{code:"read_only_identity",authentication:{type:"actions",verified:true},next:{action:"configure_client_credentials"}}});
       }
       const suppliedToken = req.headers["x-governance-github-token"];
       const token = suppliedToken ??
-        (identity.kind === "github" ? identity.githubToken :
-          ["key","actions"].includes(identity.kind) ? process.env.GOVERNANCE_GITHUB_TOKEN : undefined);
+        (["key","actions"].includes(identity.kind) ? process.env.GOVERNANCE_GITHUB_TOKEN : undefined);
       if (token !== undefined && (typeof token !== "string" || !/^[^\s]{16,1024}$/.test(token))) return send(400);
       // Explicit null prevents githubClient's maintenance default from leaking to public callers.
-      const githubCredentialSource = suppliedToken!==undefined ? "caller_header" : identity.kind==="github" ? "github_oauth" : token!==undefined ? "deployment" : "none";
+      const githubCredentialSource = suppliedToken!==undefined ? "caller_header" : token!==undefined ? "deployment" : "none";
       const options = {github:githubClient(token ?? null),identity,githubCredentialSource,vercelOidcToken:req.headers["x-vercel-oidc-token"]};
       if (!mcp) return send(200,body && (Object.hasOwn(body,"action") || typeof body.target === "string" || body.repository !== undefined || body.targets!==undefined) ? await govern(body,options) :
         (await import("./legacy.mjs")).legacyRest(body));
