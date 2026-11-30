@@ -221,6 +221,8 @@ test("MCP private access validates target Contents permission, isolates connecti
     if (authorization==="Bearer expired-private-token" || revoked && authorization===`Bearer ${tokenA}`) {
       return Response.json({message:"upstream-body-must-stay-private"},{status:401});
     }
+    if(path==="/user")return Response.json({id:authorization===`Bearer ${tokenA}`?1:2,
+      login:authorization===`Bearer ${tokenA}`?"alice":"bob"});
     const repository = path.split("/").slice(2,4).join("/"), owner = repository.split("/")[0];
     if (owner!=="public" && authorization!==`Bearer ${owner==="alice"?tokenA:tokenB}` && authorization!=="Bearer metadata-only-private-token") {
       return Response.json({message:"upstream-body-must-stay-private"},{status:404});
@@ -258,7 +260,9 @@ test("MCP private access validates target Contents permission, isolates connecti
   assert.equal(configured.githubCredentialSource,"caller_header");
   assert.equal(configured.accessVerified,false);
   assert.equal(configured.credentialStored,false);
-  assert.equal(calls.length,0,"Configuration discovery must not contact GitHub");
+  assert.equal(configured.githubLogin,"alice");
+  assert.equal(configured.githubIdentityVerified,true);
+  assert.deepEqual(calls.map(call=>call.path),["/user"],"A supplied credential must verify its account");
   const results = await Promise.all([["alice/project",tokenA],["bob/project",tokenB]].map(async ([target,token]) => {
     const result = (await call("governance_check_access",{target},token)).result;
     assert.ok(!result.isError,JSON.stringify(result));

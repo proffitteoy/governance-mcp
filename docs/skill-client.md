@@ -28,13 +28,15 @@ env_http_headers = { "X-Governance-Github-Token" = "GOVERNANCE_CLIENT_GITHUB_TOK
 {"name":"governance_check_access","arguments":{}}
 ```
 
-空参数只返回当前连接的凭据来源和配置方式，不访问 GitHub；status 为 configuration_only，accessVerified 为 false。再检查具体目标：
+空参数返回当前连接的凭据来源和配置方式；提供客户端 Token 时，通过 GitHub `/user` 实时校验并返回 `githubLogin`、`githubIdentityVerified=true`，无 Token 时不访问 GitHub。status 为 configuration_only，accessVerified 为 false，账号校验不等于目标仓库可读。再检查具体目标：
 
 ```json
 {"name":"governance_check_access","arguments":{"target":"owner/private"}}
 ```
 
-成功返回 readable、accessVerified=true、固定版本及 next 读取动作。验证范围为目标元数据和根目录 Contents；单个文件、PR 讨论或 CI 的额外权限仍由相应读取实际验证。失败按 diagnostics 区分过期/无效凭据、权限不足、404 不可见、限流及网络故障；不回显 Token 或上游正文。404 无法区分不存在和没有权限，不能推断目标公开性。凭据只授权仓库读取，不授予 Lean 执行权限。
+成功返回 readable、accessVerified=true、固定版本及 next 读取动作。验证范围为目标元数据和根目录 Contents；单个文件、PR 讨论或 CI 的额外权限仍由相应读取实际验证。失败按 diagnostics 区分过期/无效凭据、权限不足、404 不可见、限流及网络故障；不回显 Token 或上游正文。404 无法区分不存在和没有权限，不能推断目标公开性。
+
+Lean 调用使用同一客户端密钥头，每次通过 GitHub `/user` 重新校验当前账号，再检查部署方的 `GOVERNANCE_LEAN_ALLOWED_USERS`（忽略大小写）。仅持有仓库读取凭据不会自动获得执行权限；未列入名单、Token 失效、GitHub 无法校验、匿名及 Actions 身份均不能执行。维护密钥继续独立可用。先调用 `governance_verify_lean` 的 `action=status` 检查权限和配置，不启动计算。
 
 ## 先判断场景，再加载方法
 

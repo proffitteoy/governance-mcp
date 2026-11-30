@@ -21,7 +21,7 @@ const resourceTool = {name:"governance_read_resource",description:"Read a bundle
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
 const contextTool = {name:"governance_read_context",description:"Read GitHub instructions, source, patches, discussions, history and all CI metadata. Pass checkpoint expectedRevision and expectedBaseRevision. PR patch reads recheck refs and reject drift; paginate using returned next to preserve both commits. CI metadata is not behavior proof.",inputSchema:contextInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
-const accessTool = {name:"governance_check_access",description:"Check the current MCP connection's credential source. Pass a target to verify live GitHub metadata and root Contents access; an empty call reports configuration without contacting GitHub. Private repository tokens belong in the MCP client's X-Governance-Github-Token secret header, never tool arguments or chat. Returns no credentials and grants no compute or write permissions. If client headers are unavailable, use externalContext with the client's own authorized GitHub tools.",inputSchema:accessInputSchema,
+const accessTool = {name:"governance_check_access",description:"Check the current MCP connection's credential source and verify the GitHub account when a caller token is supplied. Pass a target to verify live GitHub metadata and root Contents access. Tokens belong in the MCP client's X-Governance-Github-Token secret header, never tool arguments or chat. Returns no credentials; Lean separately checks its allowed-user list. If client headers are unavailable, use externalContext with the client's own authorized GitHub tools.",inputSchema:accessInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
 const leanTool = {name:"governance_verify_lean",description:"Run Lean in an isolated Vercel Sandbox. action=check compiles a small Lean 4.36 source and audits named declarations. action=chart elaborates one fully qualified Lean 4.34.1 theorem and returns lemma/proof Mermaid charts, report.md and facts.json with content hashes; optional tactics adds tactic text. Chart findings are target-scoped and do not replace a full build. action=status reports both profiles without starting compute. Requires the maintenance key or an explicitly allowed GitHub user. No Mathlib or independent proof certification. Each execution consumes Sandbox quota.",inputSchema:leanInputSchema,
   annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}};
@@ -64,6 +64,16 @@ async function rpc(body, options) {
   else if (method === "tools/call" && (tools.has(params?.name) || legacyNames.includes(params?.name))) {
     try {
       const selected=tools.get(params.name) ?? (await import("./legacy.mjs")).legacyTools.get(params.name);
+      if (options.githubCredentialSource === "caller_header" && (params.name === accessTool.name ||
+          params.name === leanTool.name && options.identity.kind === "anonymous")) {
+        const user = await options.github("user");
+        if (!Number.isSafeInteger(user?.id) || user.id <= 0 || typeof user.login !== "string" ||
+            !/^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(user.login)) {
+          throw new GovernanceError("GitHub returned an invalid account identity.",502);
+        }
+        options = {...options,githubLogin:user.login,
+          identity:options.identity.kind === "anonymous" ? {kind:"github",login:user.login,userId:user.id} : options.identity};
+      }
       const data = await selected[1](params.arguments,options);
       result = {content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
     }

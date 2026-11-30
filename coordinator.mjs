@@ -336,9 +336,10 @@ function pageRequest(input) {
   return {page,limit};
 }
 
-export async function checkAccess(input = {},{github=githubClient(null),identity,githubCredentialSource="none"} = {}) {
+export async function checkAccess(input = {},{github=githubClient(null),identity,githubCredentialSource="none",githubLogin} = {}) {
   fields(input,Object.keys(targetProperties));
   const result = {serviceIdentity:identity?.kind ?? "anonymous",githubCredentialSource,
+    githubIdentityVerified:githubLogin!==undefined,...(githubLogin!==undefined?{githubLogin}:{}),
     publicAccess:true,externalContextSupported:true,credentialStored:false,
     tokenConfiguration:{header:"X-Governance-Github-Token",location:"mcp_client_secret_or_environment",
       instructions:"Configure this header in the MCP client. Never put a token in tool arguments, target URLs, chat messages or checkpoints. Clients without custom headers can read private context with their own authorized tools and pass externalContext."}};

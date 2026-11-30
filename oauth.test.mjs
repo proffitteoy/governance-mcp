@@ -47,6 +47,7 @@ test("GitHub OAuth discovery, consent, PKCE, serverless grants and caller permis
       return Response.json({access_token:githubToken,token_type:"bearer",scope:"",expires_in:upstreamExpiresIn});
     }
     if (String(url) === "https://api.github.com/user") {
+      if(options.headers.authorization==="Bearer separate-private-read-token")return Response.json({id:43,login:"private-user"});
       assert.equal(options.headers.authorization,`Bearer ${githubToken}`);
       if (unavailable) return Response.json({message:"Unavailable"},{status:502});
       return revoked ? Response.json({message:"Bad credentials"},{status:401}) : Response.json({id:42,login:"test-user"});
