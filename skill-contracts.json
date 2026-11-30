@@ -2560,24 +2560,24 @@
         "reproduction_command": "固定输入和工具版本、使用新out目录的重跑命令；声明是否使用replay或自定义extractor"
       },
       "requirements": [
-        "repository_read",
-        "command_execution"
+        "repository_read"
       ],
       "procedure": [
         "先选择TLA+或Lean分支；TLA+在隔离scratch目录写spec/config/view，不弱化性质；Lean读取项目toolchain、依赖和目标定理，不为画图修改版本。",
-        "保持运行入口和全部相对依赖目录；Lean分支先读scripts/lean/run.ts及toolchain.ts，核对4.34.1工具链，在项目副本或已授权的隔离环境执行。",
+        "基础库单文件可先查询governance_verify_lean action=status的chart配置，再以action=chart提交source和一个完整定理名，读取具名图表、报告及facts摘要；完整项目、自定义view和TLA+分支另需command_execution，在隔离环境保留完整相对依赖目录执行脚本。",
         "执行statechart脚本并保留退出码和原始产物；TLA+读取规则未检查项、状态边界及最短反例；Lean读取report.md、facts.json、公理、诊断及图省略项。",
         "向读者展示所选分支的Mermaid和具体发现；TLA+重放真实代码反例；Lean另行记录独立build和公理审计，图表通过不替代验证门禁。"
       ],
       "mode": "workspace_write",
       "caveats": [
         "POSIX可用pstack/skills/statechart/scripts/statechart包装器；原生Windows按正文使用支持TypeScript的Node。保留完整相对依赖目录，不能只下载statechart.ts。",
-        "TLA+运行需Java、TLC和TS运行时；首次mise安装需网络。Lean只支持4.34.1，与governance_verify_lean的4.36.0不同，不得自动降级项目或替换Sandbox工具链；Windows需已有Lean及Lake或显式LEAN_SYSROOT。",
+        "TLA+及本地Lean需command_execution和各自工具链；远程chart仅需已有执行授权，使用独立4.34.1快照；check使用4.36.0，不为画图改项目pin。",
         "Lean命令运行项目元程序、初始化器及lake setup-file，可能写.lake和lake-manifest.json；不受信任项目须在隔离环境运行，out使用项目外的新目录。module-header文件不受支持。",
         "Lean退出0仅表示目标定理的图表审计无发现，1表示审计发现，2表示参数、工具链或内部检查错误；取消为130/143。其他声明的错误可能被忽略，仍须独立build和公理核验，不构成对抗性证明认证。",
         "STATECHART_LEAN_REPLAY及STATECHART_LEAN_EXTRACT_CMD可注入facts；可信运行须清除这两项并记录实际命令。replay和自定义extractor只作夹具或明确标注来源的解释，不能冒称本次真实Lean编译。",
         "Lean的--view不能隐藏目标、sorry、失败步骤、native code、自定义公理及受污染依赖；term-mode可能不生成proof.mmd或仅显示部分证明树。",
-        "仅图片渲染分支必读pstack/skills/statechart/references/render.md并按其使用Pele，缺工具诚实报未渲染。"
+        "仅图片渲染分支必读pstack/skills/statechart/references/render.md并按其使用Pele，缺工具诚实报未渲染。",
+        "远程chart每次仅一个完整ASCII定理名、12KiB基础库源码，无Mathlib/Lake/view；返回最多256KiB的具名Mermaid、report和facts，异常保持incomplete；status只报配置，不探测或启动VM。"
       ],
       "selection": {
         "useWhen": "已有TLA+模型，需要TLC结果、反例和Mermaid状态图；或已有Lean 4.34.1定理，需要依赖图、证明树和未证明路径的解释时。",

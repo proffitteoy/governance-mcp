@@ -4,14 +4,14 @@ import { createHash,randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { verifyLean,analyzeLean,prepareLean,leanVersion } from "./lean.mjs";
+import { verifyLean,analyzeLean,analyzeLeanChart,prepareLean,leanVersion,leanChartVersion } from "./lean.mjs";
 
 const source = "theorem identity (p : Prop) : p → p := fun h => h";
 const input = {source,theorems:["identity"]};
 const env = {GOVERNANCE_LEAN_SNAPSHOT_ID:"snap_synthetic",GOVERNANCE_LEAN_ALLOWED_USERS:"proffitteoy"};
 const version = `Lean (version ${leanVersion}, x86_64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)`;
 
-function provider(result={exitCode:0,reason:null,stdout:"'identity' does not depend on any axioms\n",stderr:""}) {
+function provider(result={exitCode:0,reason:null,stdout:"'identity' does not depend on any axioms\n",stderr:""},reportedVersion=version) {
   const state={created:[],commands:[],files:[],stops:0};
   state.create = async options => {
     state.created.push(options);
@@ -19,7 +19,7 @@ function provider(result={exitCode:0,reason:null,stdout:"'identity' does not dep
       runCommand:async command => {
         state.commands.push(command);
         if (state.fail) throw Error("synthetic provider token: never expose");
-        return {exitCode:0,stdout:async()=>state.commands.length===1 ? version : JSON.stringify(result)};
+        return {exitCode:0,stdout:async()=>state.commands.length===1 ? reportedVersion : JSON.stringify(result)};
       },
       writeFiles:async files => {state.files=files;},
       stop:async()=>{state.stops++;if(state.failStop)throw Error("stop failed");},
@@ -54,6 +54,82 @@ test("Lean output distinguishes extra axioms, unfinished proofs, errors and inco
   assert.equal(classify("'identity' does not depend on any axioms\n",0,"output_limit").status,"incomplete");
   assert.equal(classify("").status,"incomplete");
   assert.equal(classify("'identity' does not depend on any axioms\n'identity' does not depend on any axioms\n").status,"incomplete");
+});
+
+const chartEnv={...env,GOVERNANCE_LEAN_CHART_SNAPSHOT_ID:"snap_chart_synthetic"};
+const chartVersion=`Lean (version ${leanChartVersion}, x86_64-unknown-linux-gnu, commit 5045d0056413266e57c625dcd7c365b10e377c52, Release)`;
+function chartResult(exitCode=0) {
+  return {exitCode,reason:null,stderr:"",stdout:JSON.stringify({target:"identity",lean:`v${leanChartVersion}`,exitCode,
+    artifacts:{"lemmas.mmd":"flowchart TD\n  identity[Identity]","proof.mmd":"flowchart TD\n  proof[Proven]",
+      "report.md":exitCode?"Audit findings":"Closed proof",
+      "facts.json":JSON.stringify({format:1,target:"identity",lean:`v${leanChartVersion}`,axioms:exitCode?["sorryAx"]:[]})}})};
+}
+
+test("remote Lean charts use a separate pinned VM and return hashed named artifacts",async()=> {
+  const state=provider(chartResult(),chartVersion);
+  const result=await verifyLean({...input,action:"chart",tactics:true},{env:chartEnv,identity:{kind:"key"},createSandbox:state.create});
+  assert.equal(result.status,"checked");
+  assert.equal(result.audit.status,"clean");
+  assert.equal(result.profile.leanVersion,"4.34.1");
+  assert.equal(result.profile.maxTheorems,1);
+  assert.equal(result.evidence.executionVerified,true);
+  assert.equal(result.evidence.independentlyVerified,false);
+  assert.match(result.evidence.runtimeSha256,/^[a-f0-9]{64}$/);
+  assert.equal(state.created[0].source.snapshotId,chartEnv.GOVERNANCE_LEAN_CHART_SNAPSHOT_ID);
+  assert.equal(state.created[0].networkPolicy,"deny-all");
+  assert.deepEqual(state.created[0].env,{});
+  assert.equal(state.commands[0].cmd,"/opt/lean-chart/bin/lean");
+  assert.deepEqual(state.commands[1].args,["/vercel/sandbox/lean-check.py","--chart","identity","--tactics"]);
+  assert.equal(state.files[0].content.toString(),source,"chart the submitted file without appending diagnostic commands");
+  assert.ok(state.files.some(file=>file.path.endsWith("/Extract.lean")));
+  assert.ok(state.files.some(file=>file.path.endsWith("/pilot/lean-chart.mjs")));
+  assert.equal(state.stops,1);
+  for(const [name,artifact] of Object.entries(result.artifacts)) {
+    assert.equal(artifact.sha256,createHash("sha256").update(artifact.content).digest("hex"),name);
+  }
+  const findings=provider(chartResult(1),chartVersion);
+  const rejected=await verifyLean({...input,action:"chart"},{env:chartEnv,identity:{kind:"key"},createSandbox:findings.create});
+  assert.equal(rejected.status,"rejected");
+  assert.equal(rejected.audit.status,"findings");
+  assert.ok(rejected.artifacts["report.md"]);
+});
+
+test("chart input, missing configuration, wrong runtime and corrupt artifacts cannot claim success",async()=> {
+  const state=provider(chartResult(),chartVersion),options={env:chartEnv,identity:{kind:"key"},createSandbox:state.create};
+  for(const value of [{...input,action:"chart",theorems:["a","b"]},{...input,tactics:true},
+    {...input,action:"chart",tactics:"yes"},{...input,action:"chart",view:"arbitrary.mjs"}])
+    await assert.rejects(verifyLean(value,options),TypeError);
+  const status=await verifyLean({action:"status"},options);
+  assert.equal(status.chart.status,"available");
+  assert.equal(status.chart.profile.leanVersion,"4.34.1");
+  assert.equal((await verifyLean({...input,action:"chart"},{...options,env})).status,"unavailable");
+  assert.equal(state.created.length,0);
+  const wrong=provider(chartResult());
+  assert.equal((await verifyLean({...input,action:"chart"},{...options,createSandbox:wrong.create})).status,"incomplete");
+  assert.equal(wrong.files.length,0);
+  assert.equal(wrong.stops,1);
+  const tampered=chartResult();
+  const parsed=JSON.parse(tampered.stdout);delete parsed.artifacts["facts.json"];tampered.stdout=JSON.stringify(parsed);
+  const broken=provider(tampered,chartVersion);
+  const result=await verifyLean({...input,action:"chart"},{...options,createSandbox:broken.create});
+  assert.equal(result.status,"incomplete");
+  assert.equal(result.artifacts,undefined);
+  assert.equal(broken.stops,1);
+  for(const reason of ["timeout","output_limit","resource_limit"])
+    assert.equal(analyzeLeanChart({...chartResult(),reason},"identity").status,"incomplete");
+  assert.equal(analyzeLeanChart({...chartResult(),exitCode:2},"identity").status,"incomplete");
+});
+
+test("chart preparation pins its own archive and does not replace the checker runtime",async()=> {
+  const calls=[];
+  const result=await prepareLean({chart:true,createSandbox:async()=>({
+    runCommand:async command=>{calls.push(command);return {exitCode:0};},
+    update:async options=>calls.push(options),snapshot:async()=>({snapshotId:"snap_chart"}),stop:async()=>calls.push("stop"),
+  })});
+  assert.equal(result.leanVersion,"4.34.1");
+  assert.match(calls[0].args[1],/47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4/);
+  assert.match(calls[0].args[1],/\/opt\/lean-chart/);
+  assert.deepEqual(calls[1],{networkPolicy:"deny-all"});
 });
 
 test("Lean runs only inside a bounded credential-free Vercel VM and always stops it",async()=> {
@@ -121,11 +197,14 @@ test("request workload identity is scoped to provider access and never enters th
 test("authenticated MCP exposes Lean configuration without executing a VM",async t=> {
   const key=randomBytes(32).toString("hex"),oldKey=process.env.GOVERNANCE_KEY_SHA256;
   const oldSnapshot=process.env.GOVERNANCE_LEAN_SNAPSHOT_ID;
+  const oldChartSnapshot=process.env.GOVERNANCE_LEAN_CHART_SNAPSHOT_ID;
   process.env.GOVERNANCE_KEY_SHA256=createHash("sha256").update(key).digest("hex");
   process.env.GOVERNANCE_LEAN_SNAPSHOT_ID="snap_http_fixture";
+  process.env.GOVERNANCE_LEAN_CHART_SNAPSHOT_ID="snap_http_chart_fixture";
   t.after(()=>{
     if(oldKey===undefined)delete process.env.GOVERNANCE_KEY_SHA256;else process.env.GOVERNANCE_KEY_SHA256=oldKey;
     if(oldSnapshot===undefined)delete process.env.GOVERNANCE_LEAN_SNAPSHOT_ID;else process.env.GOVERNANCE_LEAN_SNAPSHOT_ID=oldSnapshot;
+    if(oldChartSnapshot===undefined)delete process.env.GOVERNANCE_LEAN_CHART_SNAPSHOT_ID;else process.env.GOVERNANCE_LEAN_CHART_SNAPSHOT_ID=oldChartSnapshot;
   });
   const path=process.env.PREVIEW_OUTPUT ? `${process.env.PREVIEW_OUTPUT}/functions/api/mcp.func/api/mcp.mjs` : "api/mcp.mjs";
   const handler=(await import(pathToFileURL(resolve(path)))).default;
@@ -138,7 +217,10 @@ test("authenticated MCP exposes Lean configuration without executing a VM",async
   })).json();
   const catalog=await rpc("tools/list",{});
   assert.equal(catalog.result.tools.find(tool=>tool.name==="governance_verify_lean").annotations.readOnlyHint,false);
+  assert.ok(catalog.result.tools.find(tool=>tool.name==="governance_verify_lean").inputSchema.properties.action.enum.includes("chart"));
   const status=await rpc("tools/call",{name:"governance_verify_lean",arguments:{action:"status"}});
   assert.equal(status.result.structuredContent.status,"available");
   assert.equal(status.result.structuredContent.readiness,"configured_not_probed");
+  assert.equal(status.result.structuredContent.chart.status,"available");
+  assert.equal(status.result.structuredContent.chart.profile.leanVersion,"4.34.1");
 });
