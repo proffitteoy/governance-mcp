@@ -218,3 +218,30 @@ workflow.mjs 用三个硬编码路径构造 catalog；getSkill 的 name enum 来
 - 已完成：来源、用途、依赖和接入判断的报告；当前实现与原版正文的差异核查。
 - 未完成：新增能力的服务接入、Codex/MCP 宿主适配、配套脚本的完整运行测试，以及扩展后的生产验收。本轮没有安装 npm 扫描器、Java/TLC、Bun、Cursor SDK，没有启动云 agent、hook、自动化或对外发消息。
 - 研究阶段仅新增本报告及忽略目录中的研究材料，没有修改服务实现或进行 GitHub 写操作。后续接入实现属于本次重做，状态以治理流程及实际验收结果为准。
+
+## 2026-11-30：吸收 Lean statechart
+
+[cursor/plugins PR #1366](https://github.com/cursor/plugins/pull/1366) 已于 2026-11-29 合并。本次将所选 pstack 资源固定到 PR head `913efebac5e15f9dfb53407b24473275efa72d26`（0.15.49）；与旧 pin 比较，pstack 的差异均来自该 PR。更新 9 份已有文件，新增 88 份 Lean 提取器、编译管线、测试与语料，完整资源包共 655 份，仍为 65 项技能。没有恢复已删除的 poteto-help，也未导入重复的 Claude Code harness。所有导入文件核对 Git blob，继续保留上游原始字节与 MIT 许可证。
+
+采用其定理依赖图、证明树、未证明路径和公理审计，补齐本服务的搜索词、双分支输入和产物合约、形式验证任务的条件提示及客户端示例。保留现有报告产物名称，按 TLA+/Lean 分支说明含义；Lean 的状态反例重放注明不适用，另记独立构建和公理检查。实际调用见[技能指南](skill-usage.md#pstackstatechart)。
+
+上游只支持 Lean 4.34.1；现有 Sandbox 检查为 4.36.0，两者分别固定，不为画图降级项目。Lean 提取会运行项目代码及初始化器，使用项目副本或隔离环境。源码中存在 `STATECHART_LEAN_REPLAY` 和 `STATECHART_LEAN_EXTRACT_CMD` 注入入口，真实编译须清除；回放事实和自定义提取结果必须标明来源。上游允许忽略无关声明的错误，审计通过只针对目标定理，不能代替完整 build、公理核验或独立证明认证。
+
+本地验证：
+
+- 变更前服务测试 78 项通过，变更后 79 项通过；新增用例检查 Lean 资源可读、调用合约和版本边界，现有发现测试增加中文证明树、英文依赖图和 TLC 查询。
+- 上游 Lean 依赖、公理一致性、证明块与 view 测试 26 项通过；适用于原生 Windows 的 CLI 子集 13 项通过，包含全部 10 组语料回放、参数拒绝、AbortSignal 和 view 隐藏 sorry 的拒绝检查。回放通过不表示本次运行了 Lean 提取器。
+- 离线构建校验 2077 个文件、3 个 Node Function；设置 `PREVIEW_OUTPUT` 后服务套件仍为 79 项通过，`git diff --check` 通过。打包校验覆盖新增资源的摘要与完整目录。
+- 完整上游套件在 Windows 尝试后未通过：POSIX/shebang 调用出现 `spawn EFTYPE`，信号测试超时后中止。本次没有安装渲染测试依赖，没有完成 POSIX、真实 Lean 4.34.1 提取或 Pele 渲染验收。没有部署，也没有 GitHub 写操作；读取 PR 使用主账号 `proffitteoy` 的连接。
+
+原始日志和导入前备份位于 Git 忽略目录 `.verification/statechart-lean-20261130/`，不随 checkout 分发。以上仅为本次本地接入记录，不更新本文件此前的历史研究结论。
+
+PR 在最新 main `063414c` 的隔离工作树重新验证，保留主分支后续的 OAuth、私仓访问和自有文档资源改动：服务测试 82 项通过，离线构建校验 2098 个文件。CI 增加不依赖 Lean 安装及渲染依赖的管线和 CLI 测试，在 Linux 运行完整 CLI 用例；真实 Lean 4.34.1 提取和 Pele 渲染仍不在本次验收范围内。
+
+### 远程 MCP 执行接入
+
+后续补齐 `governance_verify_lean action=chart`，已不止分发技能原文。Functions 选择独立 4.34.1 快照，上传按摘要核对的固定管线，由降权 supervisor 在断网 VM 中执行，再返回依赖图、可用时的证明树、审计报告和 facts。调用方无需本地 Lean 或命令能力；TLA+、完整项目依赖和自定义 view 仍使用本地路径。
+
+预编译提取器解决受限环境反复编译的内存开销；原生链接保留解释器符号，源摘要绑定快照，资源限制和 VM 收尾分别检查。八类真实 MCP/Sandbox 用例及匿名拒绝已通过，具体证据范围、资源界限和未覆盖项见[远程验收记录](formal-verification-feasibility.md#结论)。这些运行取代上一段“未做真实提取”的早期接入状态，仍未验证独立内核重放或 Pele 渲染。
+
+实际 Vercel 预览还通过正常证明、sorry 和匿名拒绝三项检查，证明 Functions 到 Sandbox 的远程调用已接通。临时测试身份和保护绕过已撤销，调试快照已清理；仅保留通过验收的图表快照，并限于本 PR 的预览分支配置，未改生产设置。

@@ -1053,7 +1053,8 @@
       "mode": "workspace_write",
       "caveats": [
         "TLA+分支必读pstack/skills/statechart/SKILL.md，生成技能只引用statechart名称，不复制其随版本变化的命令。",
-        "不擅自修改产品以消除发现；安装与网络能力属于具体所选工具的运行前置。"
+        "不擅自修改产品以消除发现；安装与网络能力属于具体所选工具的运行前置。",
+        "已选Lean 4.34.1定理且需要解释依赖或证明树时可另用statechart；其他版本不为图表改pin，图表不替代项目验证门禁。"
       ],
       "selection": {
         "useWhen": "并发、重试、状态机、解析器或unsafe区域有高风险性质，需要建立可执行的项目形式验证方法时。",
@@ -1076,7 +1077,7 @@
           },
           {
             "skill": "pstack/statechart",
-            "when": "选定TLA+后需要实际运行TLC、读取状态路径及反例时。"
+            "when": "已选TLA+模型需TLC反例，或已选Lean 4.34.1定理需依赖与证明树解释时。"
           }
         ]
       }
@@ -1382,7 +1383,8 @@
       "caveats": [
         "readBefore以动态发现的项目SKILL、模型和性质为准；不存在时指向create-formal-verification-skill。",
         "TLA+分支读取pstack/skills/statechart/SKILL.md。",
-        "只改验证，不因结果失败而弱化性质或擅自修产品。"
+        "只改验证，不因结果失败而弱化性质或擅自修产品。",
+        "已选Lean 4.34.1定理且需要解释依赖或证明树时可另用statechart；其他版本不为图表改pin，图表不替代项目验证门禁。"
       ],
       "selection": {
         "useWhen": "代码变化后，已有项目形式验证技能、模型、性质或sync commit需要与真实实现重新核对时。",
@@ -1404,7 +1406,7 @@
           },
           {
             "skill": "pstack/statechart",
-            "when": "维护对象是TLA+，需要运行TLC和查看反例路径时。"
+            "when": "已选TLA+模型需TLC反例，或已选Lean 4.34.1定理需依赖与证明树解释时。"
           }
         ]
       }
@@ -2542,41 +2544,44 @@
     },
     "pstack/statechart": {
       "inputs": [
-        "TLA+ spec、config及读者关心的性质",
-        "将模型变量映射为用户词语的view模块"
+        "TLA+ spec、config及读者关心的性质；或Lean 4.34.1文件、目标定理和固定项目依赖",
+        "可选view模块：TLA+状态词语或Lean依赖、证明分支的读者语言"
       ],
       "readBefore": [
         "pstack/skills/statechart/scripts/statechart.ts"
       ],
       "outputs": {
-        "model": "反映真实承诺和代码原子性的TLA+模型及config",
-        "scope_limits": "状态界限、约束、对称和模型省略部分",
-        "checker_report": "原始TLC结果和未检查规则",
-        "statechart": "chart.mmd或超过预算时仅保留反例路径的说明",
-        "counterexample_paths": "每个规则的最短破坏路径和普通语言含义",
-        "real_code_replay": "代码模型的每条反例在真实代码逐步重放的结果",
-        "reproduction_command": "固定工具版本及使用新out目录的重跑命令"
+        "model": "TLA+模型及config，或Lean文件、目标完整定理名及项目版本；绑定实际输入摘要",
+        "scope_limits": "所选分支、工具版本、模型边界或证明树省略部分、图预算及view隐藏项；Lean注明仅解释指定定理",
+        "checker_report": "TLA+原始TLC结果和未检查规则；Lean的report.md、facts.json、公理、目标诊断和退出判定",
+        "statechart": "TLA+的chart.mmd或预算说明；Lean的lemmas.mmd及可用时的proof.mmd，明确未生成的原因",
+        "counterexample_paths": "TLA+每条最短反例及规则含义；Lean每条未证明依赖路径、sorry、失败步骤、native code或自定义公理，无发现时明确记录",
+        "real_code_replay": "TLA+代码模型反例的真实代码逐步重放；Lean不产生状态反例，此项注明不适用且另列独立build和公理检查结果",
+        "reproduction_command": "固定输入和工具版本、使用新out目录的重跑命令；声明是否使用replay或自定义extractor"
       },
       "requirements": [
-        "repository_read",
-        "command_execution"
+        "repository_read"
       ],
       "procedure": [
-        "在隔离scratch目录写spec/config/view，不弱化性质。",
-        "保持运行入口和全部相对依赖目录，执行statechart脚本。",
-        "阅读完整报告、规则未检查项、状态界限及每条最短反例。",
-        "向读者展示Mermaid及规则含义，并重放实际代码反例。"
+        "先选择TLA+或Lean分支；TLA+在隔离scratch目录写spec/config/view，不弱化性质；Lean读取项目toolchain、依赖和目标定理，不为画图修改版本。",
+        "基础库单文件可先查询governance_verify_lean action=status的chart配置，再以action=chart提交source和一个完整定理名，读取具名图表、报告及facts摘要；完整项目、自定义view和TLA+分支另需command_execution，在隔离环境保留完整相对依赖目录执行脚本。",
+        "执行statechart脚本并保留退出码和原始产物；TLA+读取规则未检查项、状态边界及最短反例；Lean读取report.md、facts.json、公理、诊断及图省略项。",
+        "向读者展示所选分支的Mermaid和具体发现；TLA+重放真实代码反例；Lean另行记录独立build和公理审计，图表通过不替代验证门禁。"
       ],
       "mode": "workspace_write",
       "caveats": [
-        "POSIX可用pstack/skills/statechart/scripts/statechart包装器；原生Windows按正文使用支持TypeScript的Node。",
-        "scripts/statechart.ts的相对import及子进程运行所需脚本必须随完整运行目录保留，不能只下载此单文件。",
-        "实际运行需Java、TLC和TS运行时；首次mise安装需网络。",
-        "仅图片渲染分支必读pstack/skills/statechart/references/render.md并按其使用Pele，缺工具诚实报未渲染。"
+        "POSIX可用pstack/skills/statechart/scripts/statechart包装器；原生Windows按正文使用支持TypeScript的Node。保留完整相对依赖目录，不能只下载statechart.ts。",
+        "TLA+及本地Lean需command_execution和各自工具链；远程chart仅需已有执行授权，使用独立4.34.1快照；check使用4.36.0，不为画图改项目pin。",
+        "Lean命令运行项目元程序、初始化器及lake setup-file，可能写.lake和lake-manifest.json；不受信任项目须在隔离环境运行，out使用项目外的新目录。module-header文件不受支持。",
+        "Lean退出0仅表示目标定理的图表审计无发现，1表示审计发现，2表示参数、工具链或内部检查错误；取消为130/143。其他声明的错误可能被忽略，仍须独立build和公理核验，不构成对抗性证明认证。",
+        "STATECHART_LEAN_REPLAY及STATECHART_LEAN_EXTRACT_CMD可注入facts；可信运行须清除这两项并记录实际命令。replay和自定义extractor只作夹具或明确标注来源的解释，不能冒称本次真实Lean编译。",
+        "Lean的--view不能隐藏目标、sorry、失败步骤、native code、自定义公理及受污染依赖；term-mode可能不生成proof.mmd或仅显示部分证明树。",
+        "仅图片渲染分支必读pstack/skills/statechart/references/render.md并按其使用Pele，缺工具诚实报未渲染。",
+        "远程chart每次仅一个完整ASCII定理名、12KiB基础库源码，无Mathlib/Lake/view；返回最多256KiB的具名Mermaid、report和facts，异常保持incomplete；status只报配置，不探测或启动VM。"
       ],
       "selection": {
-        "useWhen": "已有或选定TLA+模型，需要运行TLC、查看规则破坏路径、反例和Mermaid状态图时。",
-        "notWhen": "普通概念示意图无需模型检查；尚未选择验证目标和工具时先用create-formal-verification-skill。",
+        "useWhen": "已有TLA+模型，需要TLC结果、反例和Mermaid状态图；或已有Lean 4.34.1定理，需要依赖图、证明树和未证明路径的解释时。",
+        "notWhen": "普通示意图无需模型检查；Lean图表不能替代独立build、公理核验或governance_verify_lean。其他Lean版本暂不适用；尚未确定验证目标时先用create-formal-verification-skill。",
         "phases": [
           "verify"
         ],
@@ -2587,7 +2592,14 @@
           "模型检查",
           "反例路径",
           "statechart",
-          "model checking"
+          "model checking",
+          "Lean",
+          "Lean 4",
+          "证明树",
+          "定理依赖图",
+          "公理审计",
+          "proof tree",
+          "lemma dependencies"
         ],
         "related": [
           {
@@ -3322,7 +3334,7 @@
       "conditional": [
         {
           "skill": "pstack/statechart",
-          "when": "选定TLA+模型后，运行TLC并读取每项结果与反例",
+          "when": "选定TLA+模型需TLC结果与反例，或选定Lean 4.34.1定理且需要依赖图及证明树解释时",
           "after": "$selected"
         }
       ]
@@ -3336,7 +3348,7 @@
       "conditional": [
         {
           "skill": "pstack/statechart",
-          "when": "目标项目使用TLA+模型，需运行TLC并读取每项结果与反例",
+          "when": "选定TLA+模型需TLC结果与反例，或选定Lean 4.34.1定理且需要依赖图及证明树解释时",
           "after": "$selected"
         }
       ]

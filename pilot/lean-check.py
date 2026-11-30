@@ -6,7 +6,9 @@ from pathlib import Path
 import resource
 import selectors
 import signal
+import shutil
 import subprocess
+import sys
 import time
 
 
@@ -24,7 +26,21 @@ def confined_user():
     os.setuid(65534)
 
 
-def check(lean=Path("/opt/lean/bin/lean"), work=Path("/vercel/sandbox")):
+def chart_memory_bytes():
+    total = 0
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = dict(line.split(":", 1) for line in (entry / "status").read_text().splitlines() if ":" in line)
+            if fields.get("Uid", "").split()[:1] == ["65534"]:
+                total += int(fields.get("VmRSS", "0").split()[0]) * 1024
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            pass
+    return total
+
+
+def check(lean=Path("/opt/lean/bin/lean"), work=Path("/vercel/sandbox"), chart_theorem=None, tactics=False):
     if os.geteuid() != 0:
         raise RuntimeError("The trusted supervisor must start as root")
     work.chmod(0o755)
@@ -32,6 +48,22 @@ def check(lean=Path("/opt/lean/bin/lean"), work=Path("/vercel/sandbox")):
     os.chown(source, 0, 0)
     source.chmod(0o644)
     command = [str(lean), "--memory=768", "--threads=1", "--timeout=2000000", str(source)]
+    output_limit = 16384
+    if chart_theorem is not None:
+        # The request never supplies an executable, path, view module or environment.
+        for directory in (work / "pilot", work / "pstack"):
+            for path in [directory, *directory.rglob("*")]:
+                if path.is_symlink():
+                    raise RuntimeError("Chart runtime must not contain symlinks")
+                os.chown(path, 0, 0)
+                path.chmod(0o755 if path.is_dir() else 0o644)
+        node = shutil.which("node")
+        if not node:
+            raise RuntimeError("Chart runtime needs Node")
+        command = [node, "--max-old-space-size=256", str(work / "pilot/lean-chart.mjs"), chart_theorem]
+        if tactics:
+            command.append("--tactics")
+        output_limit = 262144
     task = subprocess.Popen(command, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, start_new_session=True, preexec_fn=confined_user,
                             env={"PATH": "/usr/bin:/bin", "HOME": "/tmp", "TMPDIR": "/tmp"})
@@ -43,6 +75,9 @@ def check(lean=Path("/opt/lean/bin/lean"), work=Path("/vercel/sandbox")):
             for stream in streams:
                 poll.register(stream, selectors.EVENT_READ)
             while poll.get_map():
+                if chart_theorem is not None and chart_memory_bytes() > 1536 * 1024 * 1024:
+                    reason = "resource_limit"
+                    break
                 if time.monotonic() >= deadline:
                     reason = "timeout"
                     break
@@ -51,7 +86,7 @@ def check(lean=Path("/opt/lean/bin/lean"), work=Path("/vercel/sandbox")):
                     if not data:
                         poll.unregister(event.fileobj)
                         continue
-                    remaining = 16384 - sum(len(value) for value in streams.values())
+                    remaining = output_limit - sum(len(value) for value in streams.values())
                     streams[event.fileobj].extend(data[:remaining])
                     if len(data) > remaining:
                         reason = "output_limit"
@@ -80,4 +115,10 @@ def check(lean=Path("/opt/lean/bin/lean"), work=Path("/vercel/sandbox")):
 
 
 if __name__ == "__main__":
-    print(json.dumps(check()))
+    if len(sys.argv) == 1:
+        result = check()
+    elif len(sys.argv) in (3, 4) and sys.argv[1] == "--chart" and (len(sys.argv) == 3 or sys.argv[3] == "--tactics"):
+        result = check(chart_theorem=sys.argv[2], tactics=len(sys.argv) == 4)
+    else:
+        raise RuntimeError("Invalid supervisor arguments")
+    print(json.dumps(result))

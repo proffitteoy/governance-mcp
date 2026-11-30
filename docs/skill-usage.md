@@ -1,6 +1,6 @@
 # 技能调用与最低产物
 
-本次逐项核对固定版本的97项原文，保留65项（41个操作技能、24条原则），删除32项及其独占资源。当前资源包是按治理用途选取的567份上游文件，保留文件的原始字节与许可证；不是上游完整插件安装。
+本次逐项核对固定版本的97项原文，保留65项（41个操作技能、24条原则），删除32项及其独占资源。当前资源包是按治理用途选取的655份上游文件，保留文件的原始字节与许可证；不是上游完整插件安装。2026-11-30 将 pstack 固定至 0.15.49，吸收 [PR #1366](https://github.com/cursor/plugins/pull/1366) 的 Lean statechart 配套程序及回归语料，技能数量不变。
 
 唯一的可执行配置是 [skill-contracts.json](../skill-contracts.json)：每项适用条件、输入、必读资源、步骤、能力、具名产物、限制及任务最小顺序都由它提供。本文是对该配置和原文审计的说明，不能替代完整SKILL.md。原文身份见 [skill-library.json](../skill-library.json)。
 
@@ -293,7 +293,7 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 - 配套必读：无额外文件。
 - 调用：从源码而非容易证明的玩具目标选择性质。 按问题选择模型检查器、代码级验证器或证明工具。 将每一步验证映射回代码并写可重跑技能。 实际破坏受保护性质并确认检查失败，撤销变体再复查。 交付性质、边界、反例和运行命令。
 - 最低产物：`formal_target_selection`：从危害和普通测试盲区选择最值得验证的目标；`formal_property`：一句普通语言性质及破坏危害；`tool_choice`：工具、可重现版本及选择理由；`code_mapping`：每个模型或证明步骤对应真实代码及原子性；`scope_limits`：界限、假设和未覆盖部分；`generated_skill`：实际命令、覆盖记录及sync commit齐全的项目技能；`mutation_evidence`：真实产品代码的临时破坏变体被检查捕获，撤销后恢复；`verification_verdict`：真实运行结果及反例，不能将有限模型通过写为全系统证明。
-- 限制：TLA+分支必读pstack/skills/statechart/SKILL.md，生成技能只引用statechart名称，不复制其随版本变化的命令。 不擅自修改产品以消除发现；安装与网络能力属于具体所选工具的运行前置。
+- 限制：TLA+分支必读pstack/skills/statechart/SKILL.md，生成技能只引用statechart名称，不复制其随版本变化的命令。 不擅自修改产品以消除发现；安装与网络能力属于具体所选工具的运行前置。 已选 Lean 4.34.1 定理且需要解释依赖或证明树时可另用 statechart；其他版本不为图表改 pin，图表不替代项目验证门禁。
 
 ### pstack/create-verification-skill
 
@@ -347,7 +347,7 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 - 配套必读：无额外文件。
 - 调用：定位所有实际检查，记录旧同步提交及覆盖范围。 修改前先运行一次旧检查。 审读所有覆盖代码变更并分类，再从源码更新模型或性质。 重跑；通过则做破坏变体，失败则在真实代码重放反例。 更新项目验证技能并按下一位代理方式重跑，独立交付验证变更。
 - 最低产物：`covered_changes`：逐提交审读被覆盖及新共享状态路径的变化；`change_classification`：无影响、描述漂移、故意改变承诺或潜在真实bug；`verification_updates`：从源码推导的验证更新和承诺变化的原始证据；`mutation_evidence`：更新后的验证仍能捕获真实破坏；`counterexamples`：反例逐步在实际代码重放，分清模型错误和产品bug；`maintenance_outcome`：in_sync、updated、bug或blocked，可updated且bug；`sync_revision`：实际已检查版本，blocked不向前推进。
-- 限制：readBefore以动态发现的项目SKILL、模型和性质为准；不存在时指向create-formal-verification-skill。 TLA+分支读取pstack/skills/statechart/SKILL.md。 只改验证，不因结果失败而弱化性质或擅自修产品。
+- 限制：readBefore以动态发现的项目SKILL、模型和性质为准；不存在时指向create-formal-verification-skill。 TLA+分支读取pstack/skills/statechart/SKILL.md。 只改验证，不因结果失败而弱化性质或擅自修产品。 已选 Lean 4.34.1 定理且需要解释依赖或证明树时可另用 statechart；其他版本不为图表改 pin，图表不替代项目验证门禁。
 
 ### pstack/maintain-verification-skill
 
@@ -387,12 +387,35 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 
 ### pstack/statechart
 
-- 输入：TLA+ spec、config及读者关心的性质；将模型变量映射为用户词语的view模块。
-- 能力：repository_read、command_execution；执行边界：workspace_write。
+- 输入：TLA+ spec、config及性质；或 Lean 4.34.1 文件、目标定理及固定项目依赖。可选 view 将状态、定理和分支改为读者语言。
+- 能力：repository_read；TLA+ 和本地 Lean 分支另需 command_execution，远程图表需已有 Lean 执行授权；执行边界：workspace_write（远程写入仅在隔离 VM）。
 - 配套必读：[pstack/skills/statechart/scripts/statechart.ts](../pstack/skills/statechart/scripts/statechart.ts)。
-- 调用：在隔离scratch目录写spec/config/view，不弱化性质。 保持运行入口和全部相对依赖目录，执行statechart脚本。 阅读完整报告、规则未检查项、状态界限及每条最短反例。 向读者展示Mermaid及规则含义，并重放实际代码反例。
-- 最低产物：`model`：反映真实承诺和代码原子性的TLA+模型及config；`scope_limits`：状态界限、约束、对称和模型省略部分；`checker_report`：原始TLC结果和未检查规则；`statechart`：chart.mmd或超过预算时仅保留反例路径的说明；`counterexample_paths`：每个规则的最短破坏路径和普通语言含义；`real_code_replay`：代码模型的每条反例在真实代码逐步重放的结果；`reproduction_command`：固定工具版本及使用新out目录的重跑命令。
-- 限制：POSIX可用pstack/skills/statechart/scripts/statechart包装器；原生Windows按正文使用支持TypeScript的Node。 scripts/statechart.ts的相对import及子进程运行所需脚本必须随完整运行目录保留，不能只下载此单文件。 实际运行需Java、TLC和TS运行时；首次mise安装需网络。 仅图片渲染分支必读pstack/skills/statechart/references/render.md并按其使用Pele，缺工具诚实报未渲染。
+- 调用：保持完整脚本目录。TLA+ 在隔离 scratch 写模型和 config，运行 TLC，读取所有结果及未检查项，并在真实代码重放反例。Lean 先读 [run.ts](../pstack/skills/statechart/scripts/lean/run.ts) 与 [toolchain.ts](../pstack/skills/statechart/scripts/lean/toolchain.ts)，核对项目和实际二进制均为 4.34.1，在项目副本或隔离环境生成图表。
+- 最低产物沿用同一组名称，按分支解释：`model` 为输入及摘要；`scope_limits` 为工具版本、模型边界或图省略项；`checker_report` 为 TLC 原始结果或 Lean 的 `report.md`、`facts.json`、公理与诊断；`statechart` 为实际生成的 Mermaid；`counterexample_paths` 为 TLA+ 反例或 Lean 未证明依赖路径，无发现须明确记录；`real_code_replay` 为 TLA+ 真实重放，Lean 注明状态反例不适用并另记独立 build、公理核验结果；`reproduction_command` 为固定版本、新输出目录及是否注入 facts 的命令记录。
+
+Lean 的两种调用方式：
+
+基础库单文件也可直接远程运行，无需下载程序或安装 Lean：
+
+```json
+{"name":"governance_verify_lean","arguments":{"action":"chart","source":"theorem identityProof (p : Prop) : p → p := by intro h; exact h","theorems":["identityProof"],"tactics":false}}
+```
+
+该分支使用单独的 4.34.1 快照，每次一个完整 ASCII 定理名，源码至多 12KiB，总输出至多 256KiB，无 Mathlib、Lake 或自定义 view。`action=status` 的 `chart` 字段只读配置；未准备图表快照时返回 unavailable，调用方不得把原有检查快照当成图表环境。成功执行后 `artifacts` 的文件条目携带正文、MIME 和 SHA-256，`audit.status` 为 clean 或 findings；异常不返回可当作完成证据的图表。权限沿用维护密钥及显式允许的 OAuth 用户，匿名与 Actions 身份不可执行。
+
+完整项目或自定义 view 使用本地入口：
+
+```powershell
+Remove-Item Env:STATECHART_LEAN_REPLAY, Env:STATECHART_LEAN_EXTRACT_CMD -ErrorAction SilentlyContinue
+$env:LEAN_SYSROOT = 'C:\tools\lean-4.34.1'
+node 'C:\skills\statechart\scripts\statechart.ts' 'C:\scratch\proof-copy\Main.lean' MyNamespace.theoremName --out 'C:\scratch\new-proof-chart'
+```
+
+按实际路径替换，输出目录须新建或为空。可加 `--view FILE` 改读者措辞、`--tactics` 显示战术行。默认产生 `lemmas.mmd`、`report.md`、`facts.json`，有可提取的战术证明时另有 `proof.mmd`；term-mode 的树可能不生成或仅覆盖部分证明。view 不能隐藏目标、sorry、失败步骤、native code、自定义公理及被污染的依赖。
+
+Lean 退出 0 表示指定定理的图表审计无发现，1 为审计发现，2 为参数、版本或内部检查错误，取消为 130/143。审计只看目标，可能忽略其他声明的编译错误，仍须独立 build 和公理核验；本地使用 `STATECHART_LEAN_REPLAY` 或 `STATECHART_LEAN_EXTRACT_CMD` 的结果必须标明来源，不作为本次真实 Lean 编译证据。远程 chart 不接受这类注入；原有远程 check 使用 4.36.0，两种固定版本不可互换，也不为画图更改项目 pin。
+
+Lean 提取会运行元程序、初始化器及 `lake setup-file`，可能写 `.lake/` 和 `lake-manifest.json`；不受信任项目在隔离环境执行。Windows 的 mise 自动安装不受此版本支持，需已有 Lean/Lake 或显式 `LEAN_SYSROOT`。TLA+ 仍需 Java、TLC 和 TypeScript 运行时。图片渲染按 [render.md](../pstack/skills/statechart/references/render.md) 使用 Pele；缺工具应记录未渲染。
 
 ### pstack/swarm
 

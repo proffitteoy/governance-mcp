@@ -46,11 +46,15 @@ how用于当前源码机制，why用于历史动机；verify-this核验明确主
 
 phase值为understand（理解）、design（设计）、implement（实现）、verify（验证）、review（审查）、deliver（交付）。阶段不确定时省略，按完整适用条件选择。命中后必须用governance_get_skill读取原文和前置资料，不能把目录描述或搜索结果当成执行步骤。
 
+`pstack/statechart` 同时覆盖 TLA+ 模型和 Lean 4.34.1 定理。对 12KiB 以内、仅依赖基础库的单文件，已获执行授权的客户端可直接调用 `governance_verify_lean` 的 `action=chart`，由服务返回依赖图、可用时的证明树、`report.md` 和 `facts.json`，无需本地命令能力。先用 `action=status` 的 `chart` 字段确认是否配置；该读取不启动 VM。完整项目、Mathlib 或自定义 view 仍由调用方在隔离环境运行。原有 `action=check` 继续使用 4.36.0，图表使用独立的 4.34.1，不为画图修改项目 pin。图表仅审计目标定理，不能替代整个项目的独立 build 和公理核验。
+
+Lean 提取会运行项目代码、初始化器及 `lake setup-file`；在已授权的项目副本或隔离环境执行，将 `--out` 指向项目外的新目录。真实编译前清除 `STATECHART_LEAN_REPLAY` 和 `STATECHART_LEAN_EXTRACT_CMD`；使用这些注入入口得到的图必须标注来源，不能作为本次真实编译证据。完整调用示例见[技能指南](skill-usage.md#pstackstatechart)。
+
 ## 读取计划及完整方法
 
 提交明确task后，按plan.steps读取/启动每个readWith，完整读取readBefore；每个方法需要哪些输入、如何执行、必须形成哪些产物，以governance_get_skill返回的usage为准。routing.primarySkill是主方法。辅助TDD、测量、模型检查及表面控制嵌入主playbook的相应阶段，不先将辅助技能完整执行完才开始主流程。
 
-原文中的相对路径用governance_read_resource，传原样path及正文文件relativeTo；文本和目录按nextOffset读完。把运行脚本下载到客户端时保持完整相对依赖目录、可执行模式，并核对摘要。服务只分发文件，程序由客户端实际环境运行。
+原文中的相对路径用governance_read_resource，传原样path及正文文件relativeTo；文本和目录按nextOffset读完。把运行脚本下载到客户端时保持完整相对依赖目录、可执行模式，并核对摘要。读取资源只分发文件；明确调用已授权的 governance_verify_lean 才会启动远程计算。
 
 本文及自有治理说明也通过相同接口分发：先读取 `governance` 目录，或用 `{"path":"governance-workflow.md#上下文失败与外部续接","relativeTo":"governance/client.md"}` 跟随本文链接。返回的 path/uri 是后续读取与相对引用的依据；分页、SHA-256 及 libraryVersion 同样适用。自有文本按 LF 换行归一化后分发和计算摘要，Windows 与 Linux 读取相同提交得到相同身份；上游固定资源仍保留原始字节。resources/list 同时列出这些自有说明、README、调用合约、来源清单及共享执行器。仅分发明确列出的文件；研究说明中标注为本机忽略目录的工件需由其持有者提供，不会发布到服务。
 

@@ -310,7 +310,7 @@ test("reports require a checkpoint and cannot transfer coverage to a changed PR 
 test("the curated source pack retains selected original bytes, licenses and verification gates",()=> {
   const manifest=JSON.parse(readFileSync("skill-library.json","utf8"));
   assert.equal(Object.keys(manifest.sources).length,4);
-  assert.equal(Object.keys(manifest.files).length,567);
+  assert.equal(Object.keys(manifest.files).length,655);
   for(const [path,record] of Object.entries(manifest.files)) {
     const plugin=path.split("/")[0],local=`${manifest.sources[plugin].directory}/${path.slice(plugin.length+1)}`;
     const bytes=readFileSync(local);
@@ -328,7 +328,7 @@ test("the curated source pack retains selected original bytes, licenses and veri
   assert.match(maintain.content,/4\. \*\*Live pass/);
   assert.match(maintain.content,/6\. \*\*Ship or stop/);
   assert.doesNotMatch(maintain.content,/Apply to ongoing repository governance/);
-  assert.equal(maintain.source.revision,"b1fbf4b60ac6813b4583ccc356850dafcf492665");
+  assert.equal(maintain.source.revision,"913efebac5e15f9dfb53407b24473275efa72d26");
 });
 
 test("discovery is searchable, paginated, qualified and keeps runtime setup distinct",()=> {
@@ -396,6 +396,9 @@ test("situation discovery separates neighbouring methods in Chinese and English"
     ["已有验证","verify","pstack/maintain-verification-skill"],
     ["建立形式验证","verify","pstack/create-formal-verification-skill"],
     ["模型漂移","verify","pstack/maintain-formal-verification-skill"],
+    ["证明树","verify","pstack/statechart"],
+    ["lemma dependencies","verify","pstack/statechart"],
+    ["TLC","verify","pstack/statechart"],
     ["CI失败","implement","cursor-team-kit/fix-ci"],
     ["帮我看看CI失败","implement","cursor-team-kit/fix-ci"],
     ["CI 失败","implement","cursor-team-kit/fix-ci"],
@@ -444,6 +447,22 @@ test("ranked search remains deterministic, paginated and validates phase filters
   assert.ok(skillCatalog.every(s=>!Object.hasOwn(s,"match")),"query scores must not mutate the shared catalog");
   assert.throws(()=>listSkills({phase:"unknown"}));
   assert.throws(()=>listSkills({phase:["review"]}));
+});
+
+test("Lean statechart discovery exposes its complete interpreter pack and separate verification boundary",()=> {
+  const skill=getSkill({name:"pstack/statechart"});
+  assert.equal(skill.source.version,"0.15.49");
+  assert.match(skill.content,/FILE\.lean THEOREM/);
+  assert.match(skill.usage.caveats.join("\n"),/4\.34\.1.*4\.36\.0/);
+  assert.match(skill.usage.caveats.join("\n"),/STATECHART_LEAN_REPLAY.*STATECHART_LEAN_EXTRACT_CMD/);
+  assert.match(skill.usage.outputs.real_code_replay,/Lean不产生状态反例/);
+  for(const path of ["scripts/lean/Extract.lean","scripts/lean/run.ts","scripts/lean/toolchain.ts",
+    "scripts/lean/pipeline.ts","scripts/lean/frontends/facts.ts","scripts/lean/passes/check.ts",
+    "scripts/test/lean-corpus/WithSorry/facts.json"]) {
+    const resource=readResource({path,relativeTo:skill.path,limit:997});
+    assert.equal(resource.type,"file",path);
+    assert.ok(resource.sha256 && resource.content,path);
+  }
 });
 
 test("relative playbooks, templates, scripts, images and long resources are readable without executing them",()=> {
