@@ -97,7 +97,8 @@ export async function verifyLean(input, {identity,vercelOidcToken,createSandbox,
   const chart=input.action==="chart",snapshotId=chart?chartSnapshot:checkSnapshot;
   const checkProfile = {provider:"vercel_sandbox",leanVersion,mathlib:false,maxSourceBytes:12288,maxTheorems:8,
     timeoutSeconds:25,memoryMB:768,allowedAxioms:[...allowedAxioms]};
-  const chartProfile={...checkProfile,leanVersion:leanChartVersion,maxTheorems:1,maxOutputBytes:262144,scope:"target_theorem_chart_audit"};
+  const chartProfile={...checkProfile,leanVersion:leanChartVersion,memoryMB:1536,memoryEnforcement:"supervisor_rss_poll",vmMemoryMB:2048,
+    maxTheorems:1,maxOutputBytes:262144,scope:"target_theorem_chart_audit"};
   const profile=chart?chartProfile:checkProfile;
   if(input.action==="status") return {status:checkSnapshot?"available":"unavailable",profile,readiness:"configured_not_probed",
     chart:{status:chartSnapshot?"available":"unavailable",profile:chartProfile,readiness:"configured_not_probed"}};
@@ -186,7 +187,7 @@ export async function prepareLean({createSandbox,chart=false} = {}) {
   const version=chart?leanChartVersion:leanVersion,directory=chart?"/opt/lean-chart":"/opt/lean";
   const archiveSha=chart?"47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4":"2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb";
   try {
-    sandbox = await create({resources:{vcpus:1},timeout:600000,persistent:false,env:{}});
+    sandbox = await create({resources:{vcpus:chart?2:1},timeout:600000,persistent:false,env:{}});
     const setup = await sandbox.runCommand({cmd:"bash",sudo:true,args:["-ec",`
 apt-get update -qq
 apt-get install -y --no-install-recommends curl ca-certificates zstd
@@ -200,6 +201,19 @@ rm /tmp/governance-lean.tar.zst
 ${directory}/bin/lean --version
 `],timeoutMs:540000});
     if (setup.exitCode !== 0) throw Error("Lean environment preparation failed; no snapshot was saved.");
+    if(chart) {
+      const extractor=chartRuntimeFiles().files.find(file=>file.path.endsWith("/Extract.lean"));
+      await sandbox.writeFiles([{path:"/opt/lean-chart/Extract.lean",content:extractor.content}]);
+      const compiled=await sandbox.runCommand({cmd:"bash",sudo:true,args:["-ec",`
+cd /opt/lean-chart
+bin/lean --threads=1 -c Extract.c Extract.lean
+bin/leanc -O2 -rdynamic -o bin/governance-extract Extract.c
+sha256sum Extract.lean | cut -d ' ' -f 1 > extractor.sha256
+chown -R 0:0 /opt/lean-chart
+chmod -R go-w /opt/lean-chart
+`],timeoutMs:180000});
+      if(compiled.exitCode!==0) throw Error("Lean chart extractor compilation failed; no snapshot was saved.");
+    }
     await sandbox.update({networkPolicy:"deny-all"});
     const snapshot = await sandbox.snapshot({expiration:30*24*60*60*1000});
     snapshotted = true;

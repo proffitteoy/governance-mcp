@@ -71,6 +71,7 @@ test("remote Lean charts use a separate pinned VM and return hashed named artifa
   assert.equal(result.status,"checked");
   assert.equal(result.audit.status,"clean");
   assert.equal(result.profile.leanVersion,"4.34.1");
+  assert.equal(result.profile.memoryMB,1536);
   assert.equal(result.profile.maxTheorems,1);
   assert.equal(result.evidence.executionVerified,true);
   assert.equal(result.evidence.independentlyVerified,false);
@@ -121,15 +122,19 @@ test("chart input, missing configuration, wrong runtime and corrupt artifacts ca
 });
 
 test("chart preparation pins its own archive and does not replace the checker runtime",async()=> {
-  const calls=[];
-  const result=await prepareLean({chart:true,createSandbox:async()=>({
+  const calls=[],writes=[];
+  const result=await prepareLean({chart:true,createSandbox:async options=>({
     runCommand:async command=>{calls.push(command);return {exitCode:0};},
+    writeFiles:async files=>writes.push(...files),
     update:async options=>calls.push(options),snapshot:async()=>({snapshotId:"snap_chart"}),stop:async()=>calls.push("stop"),
   })});
   assert.equal(result.leanVersion,"4.34.1");
   assert.match(calls[0].args[1],/47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4/);
   assert.match(calls[0].args[1],/\/opt\/lean-chart/);
-  assert.deepEqual(calls[1],{networkPolicy:"deny-all"});
+  assert.match(calls[1].args[1],/bin\/leanc/);
+  assert.match(calls[1].args[1],/extractor\.sha256/);
+  assert.ok(writes.some(file=>file.path==="/opt/lean-chart/Extract.lean"));
+  assert.deepEqual(calls[2],{networkPolicy:"deny-all"});
 });
 
 test("Lean runs only inside a bounded credential-free Vercel VM and always stops it",async()=> {

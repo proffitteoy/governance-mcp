@@ -26,6 +26,20 @@ def confined_user():
     os.setuid(65534)
 
 
+def chart_memory_bytes():
+    total = 0
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = dict(line.split(":", 1) for line in (entry / "status").read_text().splitlines() if ":" in line)
+            if fields.get("Uid", "").split()[:1] == ["65534"]:
+                total += int(fields.get("VmRSS", "0").split()[0]) * 1024
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            pass
+    return total
+
+
 def check(lean=Path("/opt/lean/bin/lean"), work=Path("/vercel/sandbox"), chart_theorem=None, tactics=False):
     if os.geteuid() != 0:
         raise RuntimeError("The trusted supervisor must start as root")
@@ -61,6 +75,9 @@ def check(lean=Path("/opt/lean/bin/lean"), work=Path("/vercel/sandbox"), chart_t
             for stream in streams:
                 poll.register(stream, selectors.EVENT_READ)
             while poll.get_map():
+                if chart_theorem is not None and chart_memory_bytes() > 1536 * 1024 * 1024:
+                    reason = "resource_limit"
+                    break
                 if time.monotonic() >= deadline:
                     reason = "timeout"
                     break
