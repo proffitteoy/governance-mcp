@@ -121,7 +121,7 @@ test("HTTP API and MCP share the plan, evidence and iteration", async t => {
 
 test("public MCP needs no login and never inherits deployment credentials or compute permissions",async t => {
   const originalEnv = {...process.env}, nativeFetch = globalThis.fetch, upstream = [];
-  for (const name of ["GOVERNANCE_GITHUB_CLIENT_ID","GOVERNANCE_GITHUB_CLIENT_SECRET","GOVERNANCE_OAUTH_SECRET","GOVERNANCE_ALLOWED_ORIGIN"]) delete process.env[name];
+  delete process.env.GOVERNANCE_ALLOWED_ORIGIN;
   process.env.GOVERNANCE_GITHUB_TOKEN = "deployment-private-credential";
   const key = randomBytes(32).toString("hex");
   process.env.GOVERNANCE_KEY_SHA256 = createHash("sha256").update(key).digest("hex");
@@ -193,8 +193,11 @@ test("public MCP needs no login and never inherits deployment credentials or com
   assert.match(lean.structuredContent.error,/maintenance key/);
   assert.equal(upstream.length,before,"External context and denied compute must not contact GitHub");
   assert.equal((await post("mcp",{}, {authorization:"Bearer invalid-credential"})).status,401);
-  process.env.GOVERNANCE_OAUTH_SECRET = "incomplete-optional-config";
-  assert.equal((await rpc("initialize")).protocolVersion,"2025-06-18","Optional OAuth configuration cannot block public access");
+  for(const credential of ["gov1.retired-service-token","ghp_github-token-in-wrong-header"]) {
+    const rejected = await post("mcp",{}, {authorization:`Bearer ${credential}`});
+    assert.equal(rejected.status,401);
+    assert.equal(rejected.headers.get("www-authenticate"),"Bearer");
+  }
   const browser = await post("mcp",{jsonrpc:"2.0",id:1,method:"initialize"},{origin:"https://client.example"});
   assert.equal(browser.status,200);
   assert.equal(browser.headers.get("access-control-allow-origin"),"https://client.example");

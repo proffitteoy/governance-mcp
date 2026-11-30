@@ -3,7 +3,6 @@ import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, li
 import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, checkAccess, skillInputSchema, contextInputSchema, accessInputSchema, errorDetails } from "./coordinator.mjs";
 import { deployment } from "./deployment.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
-import { authenticateGithub, oauthChallenge } from "./oauth.mjs";
 import { verifyLean, leanInputSchema } from "./lean.mjs";
 
 const protocol = "2025-06-18";
@@ -30,13 +29,12 @@ const tools = new Map([[governanceTool.name,[governanceTool,govern]],
   [resourceTool.name,[resourceTool,readResource]],[contextTool.name,[contextTool,readContext]],[accessTool.name,[accessTool,checkAccess]],
   [leanTool.name,[leanTool,verifyLean]]]);
 const legacyNames = ["registration_workflow","application_draft_clear_workflow"];
-async function authenticated(header, path) {
+async function authenticated(header) {
   if (header === undefined) return {kind:"anonymous"};
   const expected = process.env.GOVERNANCE_KEY_SHA256;
   if (typeof header !== "string" || !/^Bearer [^\s]{16,16384}$/.test(header)) return null;
   if (/^[a-f0-9]{64}$/.test(expected ?? "") && header.length <= 519 &&
       timingSafeEqual(Buffer.from(expected,"hex"),createHash("sha256").update(header.slice(7)).digest())) return {kind:"key"};
-  if (header.slice(7).startsWith("gov1.")) return authenticateGithub(header.slice(7),path);
   return await authenticateActions(header.slice(7)) ? {kind:"actions"} : null;
 }
 async function rpc(body, options) {
@@ -109,11 +107,10 @@ export function endpoint(mcp) {
         return send(204);
       }
     }
-    const path = mcp ? "/api/mcp" : "/api/workflow";
     let identity;
     try {
-      identity = await authenticated(req.headers.authorization,path);
-      if (!identity) {res.setHeader("WWW-Authenticate",oauthChallenge(path));return send(401);}
+      identity = await authenticated(req.headers.authorization);
+      if (!identity) {res.setHeader("WWW-Authenticate","Bearer");return send(401);}
     } catch {return send(503,{error:"Authentication unavailable"});}
     if (req.method !== "POST") { res.setHeader("Allow","POST"); return send(405); }
     if (mcp && req.headers["mcp-protocol-version"] && req.headers["mcp-protocol-version"] !== protocol) return send(400);
@@ -142,11 +139,10 @@ export function endpoint(mcp) {
       }
       const suppliedToken = req.headers["x-governance-github-token"];
       const token = suppliedToken ??
-        (identity.kind === "github" ? identity.githubToken :
-          ["key","actions"].includes(identity.kind) ? process.env.GOVERNANCE_GITHUB_TOKEN : undefined);
+        (["key","actions"].includes(identity.kind) ? process.env.GOVERNANCE_GITHUB_TOKEN : undefined);
       if (token !== undefined && (typeof token !== "string" || !/^[^\s]{16,1024}$/.test(token))) return send(400);
       // Explicit null prevents githubClient's maintenance default from leaking to public callers.
-      const githubCredentialSource = suppliedToken!==undefined ? "caller_header" : identity.kind==="github" ? "github_oauth" : token!==undefined ? "deployment" : "none";
+      const githubCredentialSource = suppliedToken!==undefined ? "caller_header" : token!==undefined ? "deployment" : "none";
       const options = {github:githubClient(token ?? null),identity,githubCredentialSource,vercelOidcToken:req.headers["x-vercel-oidc-token"]};
       if (!mcp) return send(200,body && (Object.hasOwn(body,"action") || typeof body.target === "string" || body.repository !== undefined || body.targets!==undefined) ? await govern(body,options) :
         (await import("./legacy.mjs")).legacyRest(body));

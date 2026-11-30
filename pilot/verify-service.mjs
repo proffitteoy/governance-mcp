@@ -36,7 +36,7 @@ if (process.argv[2] === "--private") {
     assert.match(repository ?? "",/^[\w.-]+\/[\w.-]+$/,"Provide an accessible private repository");
     const metadata = await github(`repos/${repository}`);
     assert.equal(metadata.private,true,"This acceptance requires a real private repository");
-    for (const name of ["GOVERNANCE_GITHUB_CLIENT_ID","GOVERNANCE_GITHUB_CLIENT_SECRET","GOVERNANCE_OAUTH_SECRET","GOVERNANCE_ALLOWED_ORIGIN"]) delete process.env[name];
+    delete process.env.GOVERNANCE_ALLOWED_ORIGIN;
     process.env.GOVERNANCE_GITHUB_TOKEN = "deployment-sentinel-must-not-be-used";
     process.env.GOVERNANCE_LEAN_ALLOWED_USERS = "";
     const route = process.env.PREVIEW_OUTPUT

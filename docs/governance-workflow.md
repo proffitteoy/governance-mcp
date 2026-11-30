@@ -8,7 +8,7 @@
 
 公开层无需登录或服务密钥：添加 MCP 地址即可获取 Skill、治理方法和资源，公开仓库通过 GitHub API 匿名读取。匿名请求不借用部署方 GitHub token，也没有 Lean 计算权限。固定提交的文件和 Git 对象短时缓存、相同并发读取合并；PR 版本、分支及 CI 仍实时读取。GitHub 匿名额度按来源 IP 共享，实例内缓存和限流不能替代跨实例配额控制，细节见 [README](../README.md#构建和验证)。
 
-私有仓库优先由客户端已有 GitHub 工具或本地 checkout 读取，再通过 externalContext 传入必要的固定版本资料，无需将 GitHub 凭据交给服务。若显式提供 X-Governance-Github-Token，仅在本次请求中使用，不进入匿名共享缓存。可选 GitHub OAuth 默认仅申请公开身份及公开仓库权限，不自动获得私仓权限；每次带令牌请求复核授权及用户列表，令牌绑定具体 MCP/REST resource。部署方 GitHub token 仅供受信任维护密钥和受限 Actions 身份使用；Actions OIDC 仍只读。OAuth 未配置或故障不会阻止无凭据的公开层；主动提供的无效凭据仍拒绝，不自动降级为匿名。
+私有仓库优先由客户端已有 GitHub 工具或本地 checkout 读取，再通过 externalContext 传入必要的固定版本资料，无需将 GitHub 凭据交给服务。若显式提供 X-Governance-Github-Token，仅在本次请求中使用，不进入匿名共享缓存。连接检查及 Lean 调用通过 GitHub `/user` 实时校验账号；Lean 还需匹配部署方允许名单。部署方 GitHub token 仅供受信任维护密钥和受限 Actions 身份使用；Actions OIDC 仍只读。旧网页登录和服务令牌已移除，无效 Authorization 仍拒绝，不自动降级为匿名。
 
 Token 通过 MCP 客户端的秘密变量及请求头配置，不通过治理工具参数或服务网页输入。AI 调用 governance_check_access 可查看连接的凭据来源；传入目标后，只有实际读取元数据和根目录 Contents 成功才返回 readable。根目录验证不扩大为所有文件、PR 或 CI 都有权限，后续继续执行返回的固定版本 next。具体配置及失败处理见[客户端凭据配置](skill-client.md#私仓凭据与连接检查)。
 

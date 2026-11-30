@@ -2,7 +2,7 @@
 
 技能正文及配套文件来自固定上游版本，保留原始字节。usage、任务计划及本文是本服务的独立适配合约，不能替代完整原文。用户指令、当前宿主约束和目标仓库规范始终决定授权范围。
 
-直接添加公开 MCP 地址即可读取 Skill、方法及资源，无需登录或服务密钥。公开仓库默认匿名读取，不能使用部署方的私仓凭据。私仓优先由客户端自己的已授权 GitHub 工具或固定 checkout 提供 externalContext，每次续接重新提交必要资料；GitHub 凭据可以留在客户端，传入的资料仍由服务处理。显式传入的 X-Governance-Github-Token 只用于本次读取；可选 OAuth 不申请私仓权限，也不是公开接入的前提。匿名请求不获得 Lean 计算权限。
+直接添加公开 MCP 地址即可读取 Skill、方法及资源，无需登录或服务密钥。公开仓库默认匿名读取，不能使用部署方的私仓凭据。私仓优先由客户端自己的已授权 GitHub 工具或固定 checkout 提供 externalContext，每次续接重新提交必要资料；GitHub 凭据可以留在客户端，传入的资料仍由服务处理。显式传入的 X-Governance-Github-Token 仅在本次请求中使用；身份与仓库访问分别核验，匿名请求不获得 Lean 计算权限。
 
 ## 私仓凭据与连接检查
 
@@ -18,7 +18,7 @@ env_http_headers = { "X-Governance-Github-Token" = "GOVERNANCE_CLIENT_GITHUB_TOK
 
 在启动 Codex 的进程环境或其秘密管理中提供 `GOVERNANCE_CLIENT_GITHUB_TOKEN`，重新连接 MCP；变量值由客户端解析并放入请求头。此变量位于客户端，无需设置到 Vercel。只访问公开功能时删去 env_http_headers，仅保留 url。配置字段依据 [Codex MCP 官方文档](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)；此示例针对本地 HTTP 连接，不假定远程执行环境也能读取本地秘密变量。
 
-其他能配置自定义请求头的客户端使用同一头名及其自己的秘密变量机制。仅支持 URL/OAuth、不能设置此请求头的客户端，使用自身已有 GitHub 工具读取私仓并提交 externalContext；现有 OAuth 不申请私仓权限。GitHub Token 不应配置成 bearer_token_env_var 或 `Authorization: Bearer`：Authorization 属于服务的维护密钥、服务 OAuth 令牌或受限 Actions 身份，不能将 GitHub Token 冒充服务令牌。
+其他能配置自定义请求头的客户端使用同一头名及其自己的秘密变量机制。不能设置此请求头的客户端，使用自身已有 GitHub 工具读取私仓并提交 externalContext；该模式不提供远程 Lean 身份。GitHub Token 不应配置成 bearer_token_env_var 或 `Authorization: Bearer`：Authorization 只接受维护密钥或受限 Actions 身份，不能将 GitHub Token 冒充服务令牌。旧网页登录与服务令牌入口已经移除；迁移时清除缓存的旧服务令牌后重新连接。
 
 优先使用仅选中目标仓库的 fine-grained PAT，Contents 只读；读取 PR、Actions、Checks 或 commit statuses 时才按对应 GitHub 接口要求补充读取权限。服务只发 GET，不需要 GitHub 写权限。组织的审批或 SSO 限制仍需满足；可见元数据不代表有 Contents 权限。
 
