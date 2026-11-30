@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { assertPstackRevision } from "./pilot/assert-pstack-revision.mjs";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync, mkdtempSync, cpSync, mkdirSync, rmSync } from "node:fs";
@@ -328,7 +329,9 @@ test("the curated source pack retains selected original bytes, licenses and veri
   assert.match(maintain.content,/4\. \*\*Live pass/);
   assert.match(maintain.content,/6\. \*\*Ship or stop/);
   assert.doesNotMatch(maintain.content,/Apply to ongoing repository governance/);
-  assert.equal(maintain.source.revision,"913efebac5e15f9dfb53407b24473275efa72d26");
+  assertPstackRevision(maintain.source.revision);
+  assert.throws(() => assertPstackRevision("b1fbf4b60ac6813b4583ccc356850dafcf492665"),
+    /pstack source revision differs from the checkout manifest/);
 });
 
 test("discovery is searchable, paginated, qualified and keeps runtime setup distinct",()=> {

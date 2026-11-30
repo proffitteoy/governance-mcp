@@ -1,5 +1,6 @@
 // Trusted acceptance client: reads GitHub evidence, never executes product code.
 import assert from "node:assert/strict";
+import { assertPstackRevision } from "./assert-pstack-revision.mjs";
 import { randomBytes, createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
@@ -222,7 +223,7 @@ try {
     const original=await call("governance_get_skill",{name:"pstack/maintain-verification-skill"});
     assert.match(original.content,/0\. \*\*Locate the target/);
     assert.match(original.content,/4\. \*\*Live pass/);
-    assert.equal(original.source.revision,"b1fbf4b60ac6813b4583ccc356850dafcf492665");
+    assertPstackRevision(original.source.revision);
     const html=await call("governance_get_skill",{name:"cursor-team-kit/pr-review-canvas"});
     assert.match(html.content,/template\.html/);
     assert.ok(!catalog.some(skill=>skill.id==="pr-review-canvas/pr-review-canvas"));
