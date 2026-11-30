@@ -104,6 +104,18 @@ externalContext 可直接作为私仓接入方式，也可在 GitHub 不可用�
 
 ## 报告与续接
 
+用户要求的验证必须在开始任务时通过 `requiredChecks` 明确声明，例如 `{"requiredChecks":["http","remote_lean"]}`。支持六个既有证据类别及 `remote_lean`；批量请求可共享要求，也可在每个目标条目独立声明。省略续接参数时保留 checkpoint 中的要求，显式改变要求会返回 `context_changed`，旧报告不能直接转移。
+
+类别要求由 `report.coverage` 对应条目满足；远程 Lean 通过独立的 `report.checks` 记录，例如：
+
+```json
+{"checks":[{"check":"remote_lean","status":"passed","summary":"指定源码已完成远程 Lean 检查","evidence":["audit/remote-lean-result.json"],"result":{"action":"check","status":"checked","executionVerified":true}}]}
+```
+
+远程要求也可报告 failed、blocked 或 not_run。passed 必须带证据引用和 check/chart 的 checked 执行结果，不能用 action=status 的配置查询代替。该结果摘要仍由调用方提交，服务不认证引用真实性；`requiredVerification.executionVerified=false`、`independentlyVerified=false` 与 `source=caller_reported` 始终保留。
+
+`reportValidation` 只描述方法产物，`requiredVerification` 描述用户声明的必跑检查，`completion` 合并方法、用户要求和项目索引检查，范围仅为 `declared_requirements_only`。方法完整但要求未完成时，顶层返回 `verification_required`（真实失败为 `verification_failed`），`next` 保留具体检查待办；远程 Lean 待办先给出安全的 status 预检，不自动启动计算。未声明用户验证且没有必跑项目索引时，方法完整只得到 `completion.status=methods_only`，不能据此宣称整个用户任务已验证。
+
 checkpoint绑定target、task、计划内全部skillVersions、libraryVersion和context，可带additionalSkills、capabilities、verificationPath、summary、findings、steps及分类coverage。任一目标、计划、上下文来源或资源版本变化，返回context_changed、previousCheckpoint、previousCoverage:unverified，不转移旧产物。
 
 record必须带checkpoint和report；其它action附report也必须带checkpoint。每个步骤记录skill、sha256、status和outputs，每个output包含name、summary和evidence。步骤不全、blocked、摘要不符或缺少具名产物时返回report_incomplete，并列出reportValidation.missing。完整自报返回caller_reported；reportValidation.executionVerified和顶层independentlyVerified仍为false。next指向首个未完成声明的技能，完整时为null。
