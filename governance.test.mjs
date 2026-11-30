@@ -396,6 +396,9 @@ test("situation discovery separates neighbouring methods in Chinese and English"
     ["已有验证","verify","pstack/maintain-verification-skill"],
     ["建立形式验证","verify","pstack/create-formal-verification-skill"],
     ["模型漂移","verify","pstack/maintain-formal-verification-skill"],
+    ["证明树","verify","pstack/statechart"],
+    ["lemma dependencies","verify","pstack/statechart"],
+    ["TLC","verify","pstack/statechart"],
     ["CI失败","implement","cursor-team-kit/fix-ci"],
     ["帮我看看CI失败","implement","cursor-team-kit/fix-ci"],
     ["CI 失败","implement","cursor-team-kit/fix-ci"],
@@ -444,6 +447,22 @@ test("ranked search remains deterministic, paginated and validates phase filters
   assert.ok(skillCatalog.every(s=>!Object.hasOwn(s,"match")),"query scores must not mutate the shared catalog");
   assert.throws(()=>listSkills({phase:"unknown"}));
   assert.throws(()=>listSkills({phase:["review"]}));
+});
+
+test("Lean statechart discovery exposes its complete interpreter pack and separate verification boundary",()=> {
+  const skill=getSkill({name:"pstack/statechart"});
+  assert.equal(skill.source.version,"0.15.49");
+  assert.match(skill.content,/FILE\.lean THEOREM/);
+  assert.match(skill.usage.caveats.join("\n"),/4\.34\.1.*4\.36\.0/);
+  assert.match(skill.usage.caveats.join("\n"),/STATECHART_LEAN_REPLAY.*STATECHART_LEAN_EXTRACT_CMD/);
+  assert.match(skill.usage.outputs.real_code_replay,/Lean不产生状态反例/);
+  for(const path of ["scripts/lean/Extract.lean","scripts/lean/run.ts","scripts/lean/toolchain.ts",
+    "scripts/lean/pipeline.ts","scripts/lean/frontends/facts.ts","scripts/lean/passes/check.ts",
+    "scripts/test/lean-corpus/WithSorry/facts.json"]) {
+    const resource=readResource({path,relativeTo:skill.path,limit:997});
+    assert.equal(resource.type,"file",path);
+    assert.ok(resource.sha256 && resource.content,path);
+  }
 });
 
 test("relative playbooks, templates, scripts, images and long resources are readable without executing them",()=> {
