@@ -72,7 +72,7 @@ Token 配置在 **MCP 客户端的秘密变量及请求头**中，由客户端�
 
 ## Lean 远程检查
 
-若需解释已有 Lean 4.34.1 定理，加载 `pstack/statechart`，由调用方在具备该版本工具链的隔离环境运行，得到定理依赖图、证明树和审计报告；详见[调用示例与边界](docs/skill-usage.md#pstackstatechart)。该图表工具与下面的 4.36.0 远程检查使用各自固定版本，图表结果不替代独立构建和公理核验。
+`governance_verify_lean` 同时提供远程检查和证明图表：默认 `action=check` 使用 Lean 4.36.0；`action=chart` 使用独立的 Lean 4.34.1 快照，返回定理依赖图、可提取时的证明树、审计报告和事实数据。两者都在 Vercel Sandbox 执行，调用方无需安装 Lean。需要完整项目依赖或自定义 view 时，仍可加载 `pstack/statechart` 在自己的隔离环境运行；详见[调用示例与边界](docs/skill-usage.md#pstackstatechart)。
 
 Lean 执行也完全使用 Vercel：MCP 保持普通 Functions，工具链放在固定 Sandbox 快照中，不需要大包函数、外部服务器或调用方安装 Lean。支持 Lean 4.36.0 的基础库，无 Mathlib；源码最多 12KiB，指定 1–8 个完整声明名。每次使用独立、断网、1 vCPU 的临时 VM；Lean 内部内存限制 768MB、20 秒 CPU 和 25 秒墙钟上限，VM 的总超时为 45 秒。超时、资源中止、输出超过 16KiB、缺少或重复公理记录都不能判为完成。
 
@@ -87,6 +87,14 @@ Lean 执行也完全使用 Vercel：MCP 保持普通 Functions，工具链放在
 ```json
 {"name":"governance_verify_lean","arguments":{"source":"theorem identityProof (p : Prop) : p → p := fun h => h","theorems":["identityProof"]}}
 ```
+
+```json
+{"name":"governance_verify_lean","arguments":{"action":"chart","source":"theorem identityProof (p : Prop) : p → p := by intro h; exact h","theorems":["identityProof"]}}
+```
+
+远程图表每次接受一个完整 ASCII 定理名，源码上限仍为 12KiB、无 Mathlib，不拉取仓库或运行 Lake。返回的 `artifacts` 按 `lemmas.mmd`、可选 `proof.mmd`、`report.md`、`facts.json` 命名，每份含正文、MIME 与 SHA-256；`tactics=true` 可在证明树显示战术行。`audit.status` 为 clean 或 findings，对应 checked 或 rejected；超时、输出超过 256KiB、工具链不符、提取失败或产物不完整均为 incomplete。图表只审计目标定理，不能代替整个文件的独立 build 或证明认证。
+
+图表环境使用 `node lean.mjs --prepare-chart`，或首次预览构建设置 `GOVERNANCE_PREPARE_LEAN_CHART=1`；后续以 `GOVERNANCE_LEAN_CHART_SNAPSHOT_ID` 复用快照并移除准备标记。`action=status` 的 `chart` 字段单独报告配置状态，不启动 VM；只配置 4.36.0 快照不会自动获得图表能力。执行时先核对 4.34.1 及官方提交，再上传按摘要核对的提取器和管线；supervisor 降权运行，工具文件不可由输入覆盖，VM 不持有服务凭据，退出后停止 VM。远程入口不接受 view、replay、自定义 extractor、命令或环境变量。
 
 结果为 checked、rejected 或 incomplete。checked 表示编译和标准公理检查完成，只允许 `propext`、`Classical.choice`、`Quot.sound`；`sorryAx` 与其他公理被拒绝。返回原始及实际编译输入摘要、快照和 Lean 版本、诊断及逐声明公理。独立 supervisor 降权后运行输入，限制输出并结束进程组；VM 最后停止，清理未确认时结果降为 incomplete。此工具不是对抗性证明认证，`independentlyVerified` 始终为 false，也不自动改变 workflow 的 caller_reported 证据或证明模型与产品代码相符。源码不上传到 GitHub，不传入服务凭据。
 
@@ -128,6 +136,8 @@ MCP 还会在 record 时核对逐项 preflight：缺失预检、Node 约束不�
 | `GOVERNANCE_GITHUB_TOKEN` | 可选，仅供服务密钥/Actions 请求使用的 GitHub 读取凭据 |
 | `GOVERNANCE_PREPARE_LEAN` | 可选，首次设置为 `1`，在 Vercel 构建中准备并打包 Lean 快照 ID；有现成快照时不重复准备 |
 | `GOVERNANCE_LEAN_SNAPSHOT_ID` | 可选，复用已准备且版本一致的 Lean 快照；优先于部署包配置 |
+| `GOVERNANCE_PREPARE_LEAN_CHART` | 可选，首次设为 `1`，在构建中准备并打包独立的 Lean 4.34.1 图表快照 |
+| `GOVERNANCE_LEAN_CHART_SNAPSHOT_ID` | 可选，复用图表快照；不替换 4.36.0 检查快照 |
 | `GOVERNANCE_LEAN_ALLOWED_USERS` | 可选，允许调用 Lean 的 GitHub 用户名，逗号分隔；不配置时仅维护密钥可用 |
 
 生成加密密钥：`node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`，直接保存在部署方的密钥管理中。三个 OAuth 必需变量要一起配置；不完整配置时 OAuth 端点及依赖它的认证返回 503，公开无凭据请求仍可使用。轮换加密密钥会使现有注册、登录状态和服务令牌失效，客户端需重新连接。预览环境使用独立的公开地址、OAuth App 和密钥，避免与生产混用。不记录或提交任何明文凭据。

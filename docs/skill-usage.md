@@ -388,12 +388,22 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 ### pstack/statechart
 
 - 输入：TLA+ spec、config及性质；或 Lean 4.34.1 文件、目标定理及固定项目依赖。可选 view 将状态、定理和分支改为读者语言。
-- 能力：repository_read、command_execution；执行边界：workspace_write。
+- 能力：repository_read；TLA+ 和本地 Lean 分支另需 command_execution，远程图表需已有 Lean 执行授权；执行边界：workspace_write（远程写入仅在隔离 VM）。
 - 配套必读：[pstack/skills/statechart/scripts/statechart.ts](../pstack/skills/statechart/scripts/statechart.ts)。
 - 调用：保持完整脚本目录。TLA+ 在隔离 scratch 写模型和 config，运行 TLC，读取所有结果及未检查项，并在真实代码重放反例。Lean 先读 [run.ts](../pstack/skills/statechart/scripts/lean/run.ts) 与 [toolchain.ts](../pstack/skills/statechart/scripts/lean/toolchain.ts)，核对项目和实际二进制均为 4.34.1，在项目副本或隔离环境生成图表。
 - 最低产物沿用同一组名称，按分支解释：`model` 为输入及摘要；`scope_limits` 为工具版本、模型边界或图省略项；`checker_report` 为 TLC 原始结果或 Lean 的 `report.md`、`facts.json`、公理与诊断；`statechart` 为实际生成的 Mermaid；`counterexample_paths` 为 TLA+ 反例或 Lean 未证明依赖路径，无发现须明确记录；`real_code_replay` 为 TLA+ 真实重放，Lean 注明状态反例不适用并另记独立 build、公理核验结果；`reproduction_command` 为固定版本、新输出目录及是否注入 facts 的命令记录。
 
-原生 Windows 的 Lean 调用示例（Node 24，完整资源已下载到本地）：
+Lean 的两种调用方式：
+
+基础库单文件也可直接远程运行，无需下载程序或安装 Lean：
+
+```json
+{"name":"governance_verify_lean","arguments":{"action":"chart","source":"theorem identityProof (p : Prop) : p → p := by intro h; exact h","theorems":["identityProof"],"tactics":false}}
+```
+
+该分支使用单独的 4.34.1 快照，每次一个完整 ASCII 定理名，源码至多 12KiB，总输出至多 256KiB，无 Mathlib、Lake 或自定义 view。`action=status` 的 `chart` 字段只读配置；未准备图表快照时返回 unavailable，调用方不得把原有检查快照当成图表环境。成功执行后 `artifacts` 的文件条目携带正文、MIME 和 SHA-256，`audit.status` 为 clean 或 findings；异常不返回可当作完成证据的图表。权限沿用维护密钥及显式允许的 OAuth 用户，匿名与 Actions 身份不可执行。
+
+完整项目或自定义 view 使用本地入口：
 
 ```powershell
 Remove-Item Env:STATECHART_LEAN_REPLAY, Env:STATECHART_LEAN_EXTRACT_CMD -ErrorAction SilentlyContinue
@@ -403,7 +413,7 @@ node 'C:\skills\statechart\scripts\statechart.ts' 'C:\scratch\proof-copy\Main.le
 
 按实际路径替换，输出目录须新建或为空。可加 `--view FILE` 改读者措辞、`--tactics` 显示战术行。默认产生 `lemmas.mmd`、`report.md`、`facts.json`，有可提取的战术证明时另有 `proof.mmd`；term-mode 的树可能不生成或仅覆盖部分证明。view 不能隐藏目标、sorry、失败步骤、native code、自定义公理及被污染的依赖。
 
-Lean 退出 0 表示指定定理的图表审计无发现，1 为审计发现，2 为参数、版本或内部检查错误，取消为 130/143。审计只看目标，可能忽略其他声明的编译错误，仍须独立 build 和公理核验；使用 `STATECHART_LEAN_REPLAY` 或 `STATECHART_LEAN_EXTRACT_CMD` 的结果必须标明来源，不作为本次真实 Lean 编译证据。现有 `governance_verify_lean` 固定为 4.36.0，两者不能互换，也不为画图更改项目 pin。
+Lean 退出 0 表示指定定理的图表审计无发现，1 为审计发现，2 为参数、版本或内部检查错误，取消为 130/143。审计只看目标，可能忽略其他声明的编译错误，仍须独立 build 和公理核验；本地使用 `STATECHART_LEAN_REPLAY` 或 `STATECHART_LEAN_EXTRACT_CMD` 的结果必须标明来源，不作为本次真实 Lean 编译证据。远程 chart 不接受这类注入；原有远程 check 使用 4.36.0，两种固定版本不可互换，也不为画图更改项目 pin。
 
 Lean 提取会运行元程序、初始化器及 `lake setup-file`，可能写 `.lake/` 和 `lake-manifest.json`；不受信任项目在隔离环境执行。Windows 的 mise 自动安装不受此版本支持，需已有 Lean/Lake 或显式 `LEAN_SYSROOT`。TLA+ 仍需 Java、TLC 和 TypeScript 运行时。图片渲染按 [render.md](../pstack/skills/statechart/references/render.md) 使用 Pele；缺工具应记录未渲染。
 
