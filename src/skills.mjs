@@ -10,6 +10,9 @@ export const playbookContracts = contracts.playbooks;
 export const skillPhases = ["understand","design","implement","verify","review","deliver"];
 export const skillDiscoveryInstructions = "When choosing a method for code explanations, design, fixes, reviews, verification, CI or PR delivery, browse governance_list_skills with kind=skill and the current phase. Compare selection.useWhen, notWhen and related before loading the chosen original with governance_get_skill. Use how for current code flow, why for historical rationale, verify-this for a known claim, arena for competing candidates, and swarm for parallel slices. Recheck helpers when the situation or phase changes; use additionalSkills to add applicable methods to a workflow. Short Chinese/English queries help locate candidates; scores are lexical matches, not a selection or authorization. Omit query if no candidate fits. Principles supplement matching methods, not every task.";
 const ownedPaths={
+  "governance/README.md":"docs/README.md",
+  "governance/development.md":"docs/development.md",
+  "governance/deployment.md":"docs/deployment.md",
   "governance/client.md":"docs/skill-client.md",
   "governance/governance-workflow.md":"docs/governance-workflow.md",
   "governance/skill-usage.md":"docs/skill-usage.md",

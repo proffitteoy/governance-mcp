@@ -499,7 +499,7 @@ test("client documentation links resolve through the same paginated and hashed r
   const client=readResource({path:"governance/client.md"});
   const links=[...client.content.matchAll(/\]\(([^)]+)\)/g)].map(match=>match[1]).filter(path=>!/^https?:/.test(path));
   assert.ok(links.includes("governance-workflow.md#上下文失败与外部续接"));
-  for(const path of [...links,"project-verification.md"]) {
+  for(const path of [...links,"project-verification.md","README.md","development.md","deployment.md"]) {
     let offset=0,resource; const chunks=[];
     do {
       resource=readResource({path,relativeTo:client.path,offset,limit:997}); chunks.push(resource.content); offset=resource.nextOffset;
@@ -511,6 +511,9 @@ test("client documentation links resolve through the same paginated and hashed r
   }
   const workflow=readResource({path:"governance-workflow.md",relativeTo:client.path});
   assert.equal(readResource({path:"skill-client.md",relativeTo:workflow.path}).sha256,client.sha256);
+  const runner=readResource({path:"verify-project.mjs"});
+  assert.equal(readResource({path:"../scripts/verify-project.mjs",relativeTo:"governance/project-verification.md"}).sha256,runner.sha256);
+  assert.equal(runner.content,readFileSync("scripts/verify-project.mjs","utf8").replaceAll("\r\n","\n"));
   const first=readResource({path:"governance",limit:1});
   assert.equal(first.entries[0].type,"file");
   assert.match(first.entries[0].sha256,/^[a-f0-9]{64}$/);
@@ -521,8 +524,8 @@ test("client documentation links resolve through the same paginated and hashed r
 test("standard resources paginate completely, preserve legacy URIs and refuse invalid paths and cursors",()=> {
   const seen=[];let cursor;
   do {const page=listResources(cursor);seen.push(...page.resources.map(r=>r.uri));cursor=page.nextCursor;} while(cursor);
-  assert.equal(seen.length,75);
-  assert.equal(new Set(seen).size,75);
+  assert.equal(seen.length,78);
+  assert.equal(new Set(seen).size,78);
   assert.equal(readMcpResource("governance://skills/correct").contents[0].text,getSkill({name:"correct"}).content);
   assert.throws(()=>listResources(Buffer.from(JSON.stringify({version:"0".repeat(64),offset:30})).toString("base64url")),/Stale/);
   assert.throws(()=>listResources(Buffer.from("null").toString("base64url")),/invalid resource cursor/);
@@ -722,7 +725,7 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.equal((await rpc("resources/read",{uri:image.uri})).result.contents[0].blob,image.content);
   const allResources=[];let cursor;
   do {const page=(await rpc("resources/list",cursor?{cursor}:{})).result;allResources.push(...page.resources);cursor=page.nextCursor;} while(cursor);
-  assert.equal(allResources.length,75);
+  assert.equal(allResources.length,78);
   for(const uri of ["governance://library/governance/client.md","governance://library/governance/governance-workflow.md","governance://library/governance/project-verification.md"])
     assert.ok(allResources.some(resource=>resource.uri===uri),uri);
   const owned=await call("governance_read_resource",{path:"governance-workflow.md#上下文失败与外部续接",relativeTo:"governance/client.md",limit:997});
