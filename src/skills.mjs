@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { posix } from "node:path";
 
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-const manifest = JSON.parse(readFileSync(new URL("./skill-library.json",import.meta.url),"utf8"));
-const contracts = JSON.parse(readFileSync(new URL("./skill-contracts.json",import.meta.url),"utf8"));
+const manifest = JSON.parse(readFileSync(new URL("../skill-library.json",import.meta.url),"utf8"));
+const contracts = JSON.parse(readFileSync(new URL("../skill-contracts.json",import.meta.url),"utf8"));
 export const taskWorkflows = contracts.tasks;
 export const playbookContracts = contracts.playbooks;
 export const skillPhases = ["understand","design","implement","verify","review","deliver"];
@@ -17,10 +17,10 @@ const ownedPaths={
   "governance/formal-verification-feasibility.md":"docs/formal-verification-feasibility.md",
   "governance/poteto-research.md":"docs/poteto-research.md",
   "README.md":"README.md","skill-library.json":"skill-library.json",
-  "skill-contracts.json":"skill-contracts.json","verify-project.mjs":"verify-project.mjs",
+  "skill-contracts.json":"skill-contracts.json","verify-project.mjs":"scripts/verify-project.mjs",
 };
 const ownedResources=Object.fromEntries(Object.entries(ownedPaths).map(([path,file])=>{
-  const content=Buffer.from(readFileSync(new URL(`./${file}`,import.meta.url),"utf8").replaceAll("\r\n","\n"));
+  const content=Buffer.from(readFileSync(new URL(`../${file}`,import.meta.url),"utf8").replaceAll("\r\n","\n"));
   return [path,{sha256:digest(content),bytes:content.length,mode:"100644",content}];
 }));
 const adapterBytes = ownedResources["governance/client.md"].content;
@@ -49,7 +49,7 @@ function fileBytes(path) {
   const record=Object.hasOwn(manifest.files,path) ? manifest.files[path] : null;
   if(!record) throw new TypeError("Resource not found. Use governance_read_resource on a listed directory.");
   const plugin=path.split("/")[0],source=manifest.sources[plugin];
-  const bytes=readFileSync(new URL(`./${source.directory}/${path.slice(plugin.length+1)}`,import.meta.url));
+  const bytes=readFileSync(new URL(`../${source.directory}/${path.slice(plugin.length+1)}`,import.meta.url));
   if(bytes.length!==record.bytes || digest(bytes)!==record.sha256) throw new Error(`Bundled resource failed integrity check: ${path}`);
   return bytes;
 }

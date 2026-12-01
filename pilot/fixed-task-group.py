@@ -15,7 +15,7 @@ import time
 cg = runpy.run_path(str(Path(__file__).with_name("runner-capability.py")))
 capture = runpy.run_path(str(Path(__file__).with_name("bounded.py")))["capture"]
 LIMITS = {"cpu.max":"100000 100000", "memory.max":"1073741824", "pids.max":"64"}
-RECEIPT = json.loads(Path(__file__).parent.parent.joinpath("policy.json").read_text())["receiptSha256"]
+RECEIPT = json.loads(Path(__file__).parent.joinpath("policy.json").read_text())["receiptSha256"]
 
 
 def join(group):

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createEvaluator } from "./evidence.mjs";
+import { createEvaluator } from "../src/evidence.mjs";
 
 const old = { apiSha: "a".repeat(40), webSha: "b".repeat(40), checkSha: "c".repeat(40) };
 const source = "https://github.com/example/synthetic/actions/runs/1/job/2";

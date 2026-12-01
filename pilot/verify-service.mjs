@@ -5,8 +5,8 @@ import { randomBytes, createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { serviceIdentity } from "../deployment.mjs";
-import { authenticateActions } from "../actions-auth.mjs";
+import { serviceIdentity } from "../src/deployment.mjs";
+import { authenticateActions } from "../src/actions-auth.mjs";
 import { execFileSync } from "node:child_process";
 
 // Read-only local/bundled MCP acceptance using an existing client credential.
@@ -283,7 +283,7 @@ try {
       resourceChecks:[playbook,template,image].map(r=>({path:r.path,sha256:r.sha256})),
       verificationRouting:verification.routing.primarySkill,targets:results},null,2));
   } else {
-  const {policy}=await import("../legacy.mjs");
+  const {policy}=await import("../src/legacy.mjs");
   const request = {action:"status",repository:policy.repository,pullRequest:policy.pullRequest,runId};
   const rest = await post(endpoint,request);
   const rpc = await post(mcpUrl,{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"governance_workflow",arguments:request}});

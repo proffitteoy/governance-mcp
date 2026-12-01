@@ -17,7 +17,7 @@ jobs:
         with:
           node-version: '24.11.1'
       - run: npm ci --ignore-scripts
-      - run: python3 build-preview.py "$RUNNER_TEMP/output"
+      - run: python3 scripts/build-preview.py "$RUNNER_TEMP/output"
       - run: PREVIEW_OUTPUT="$RUNNER_TEMP/output" npm test
       - name: Check Lean charts and offline CLI cases
         run: >-

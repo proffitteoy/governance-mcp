@@ -27,7 +27,7 @@ for (const [name, mode, target, status, exit, executed] of [
     { ...pins.compatible, [key]: "0".repeat(64) }, "target_uncovered", 0, false])
 ]) {
   test(name, () => {
-    const run = invoke("verify.py", { mode, target });
+    const run = invoke("scripts/verify.py", { mode, target });
     assert.equal(run.status, exit, run.stderr);
     const result = JSON.parse(run.stdout);
     assert.deepEqual(result.target, target);
@@ -38,14 +38,14 @@ for (const [name, mode, target, status, exit, executed] of [
   });
 }
 test("reject caller command", () => {
-  assert.notEqual(invoke("verify.py", { mode: "run", target: pins.compatible, command: "noop" }).status, 0);
+  assert.notEqual(invoke("scripts/verify.py", { mode: "run", target: pins.compatible, command: "noop" }).status, 0);
 });
 const mixed = {"apiSha":"fcd8c2e1076b6426e8047c02c7e0a79540d67640","webSha":"284b1841358febfb5844b56a3bf5e618bd1eb911","checkSha":"7964a5a638a0c5fcb9ee10feab37d1837e19b67d"};
 for (const [stage, expected] of [
   ["postgres_integration", "passed"], ["artifact_upload", "infrastructure_blocked"], ["release_pair", "target_uncovered"]
 ]) {
   test("mixed CI / " + stage, () => {
-    const run = invoke("competition.mjs", { stage, target: mixed });
+    const run = invoke("src/competition.mjs", { stage, target: mixed });
     assert.equal(run.status, 0, run.stderr);
     const result = JSON.parse(run.stdout);
     assert.equal(result.status, expected);
@@ -56,7 +56,7 @@ for (const [stage, expected] of [
 }
 test("changed companion plans manual validation", () => {
   const target = { ...mixed, webSha: "a".repeat(40) };
-  const result = JSON.parse(invoke("competition.mjs", { target }).stdout);
+  const result = JSON.parse(invoke("src/competition.mjs", { target }).stdout);
   assert.equal(result.status, "target_uncovered");
   assert.equal(result.plan.inputs.companion_web_sha, target.webSha);
   assert.equal(result.plan.require_api_ref_resolves_to, target.apiSha);

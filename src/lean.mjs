@@ -38,15 +38,15 @@ function validate(input) {
 }
 
 function chartRuntimeFiles() {
-  const manifest=JSON.parse(readFileSync(new URL("./skill-library.json",import.meta.url),"utf8"));
+  const manifest=JSON.parse(readFileSync(new URL("../skill-library.json",import.meta.url),"utf8"));
   const prefix="pstack/skills/statechart/scripts/lean/";
   const files=Object.entries(manifest.files).filter(([path])=>path.startsWith(prefix)).map(([path,record])=>{
-    const content=readFileSync(new URL(`./${path}`,import.meta.url));
+    const content=readFileSync(new URL(`../${path}`,import.meta.url));
     if(content.length!==record.bytes || sha256(content)!==record.sha256) throw new GovernanceError("Pinned Lean chart runtime failed integrity checking.",503);
     return {path:`/vercel/sandbox/${path}`,content};
   });
   if(!files.some(file=>file.path.endsWith("/Extract.lean"))) throw new GovernanceError("Missing Lean chart extractor.",503);
-  files.push({path:"/vercel/sandbox/pilot/lean-chart.mjs",content:readFileSync(new URL("./pilot/lean-chart.mjs",import.meta.url))});
+  files.push({path:"/vercel/sandbox/pilot/lean-chart.mjs",content:readFileSync(new URL("../pilot/lean-chart.mjs",import.meta.url))});
   return {files,revision:manifest.sources.pstack.revision,sha256:sha256(Buffer.concat(files.flatMap(file=>[Buffer.from(file.path+"\0"),file.content])))};
 }
 
@@ -165,7 +165,7 @@ export async function verifyLean(input, {identity,authenticationError,vercelOidc
     stage="write_inputs";
     await sandbox.writeFiles([
       {path:"/vercel/sandbox/Main.lean",content:Buffer.from(source)},
-      {path:"/vercel/sandbox/lean-check.py",content:readFileSync(new URL("./pilot/lean-check.py",import.meta.url))},
+      {path:"/vercel/sandbox/lean-check.py",content:readFileSync(new URL("../pilot/lean-check.py",import.meta.url))},
       ...(runtime?.files??[]),
     ],{signal});
     stage="run_checker";

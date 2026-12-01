@@ -12,7 +12,7 @@ async function handler(route) {
     : resolve(entry);
   return (await import(pathToFileURL(path))).default;
 }
-import { advance, baseline, commitment, draftCommitment, draftOperation, operation } from "./workflow.mjs";
+import { advance, baseline, commitment, draftCommitment, draftOperation, operation } from "../src/workflow.mjs";
 import { readFile } from "node:fs/promises";
 
 test("HTTP API and MCP share the plan, evidence and iteration", async t => {

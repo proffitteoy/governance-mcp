@@ -18,7 +18,7 @@ jobs:
       - name: Verify service and packaged functions
         run: |
           npm ci --ignore-scripts
-          python3 build-preview.py "$RUNNER_TEMP/governance-output"
+          python3 scripts/build-preview.py "$RUNNER_TEMP/governance-output"
           PREVIEW_OUTPUT="$RUNNER_TEMP/governance-output" npm test
           python3 -IB pilot/test_draft_pr.py
           python3 -IB pilot/test_fixed_task_group.py

@@ -1,2 +1,2 @@
-import { endpoint } from "../http.mjs";
+import { endpoint } from "../src/http.mjs";
 export default endpoint(true);

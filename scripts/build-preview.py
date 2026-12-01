@@ -6,14 +6,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 SHARED = (
-    "http.mjs", "workflow.mjs", "legacy.mjs", "deployment.mjs",
-    "coordinator.mjs", "project-verification.mjs", "skills.mjs", "actions-auth.mjs", "policy.json",
+    "src/http.mjs", "src/workflow.mjs", "src/legacy.mjs", "src/deployment.mjs",
+    "src/coordinator.mjs", "src/project-verification.mjs", "src/skills.mjs", "src/actions-auth.mjs", "pilot/policy.json",
     "skill-library.json", "skill-contracts.json", "docs/skill-client.md",
-    "README.md", "verify-project.mjs", "docs/governance-workflow.md", "docs/skill-usage.md",
+    "README.md", "scripts/verify-project.mjs", "docs/governance-workflow.md", "docs/skill-usage.md",
     "docs/project-verification.md", "docs/formal-verification-feasibility.md", "docs/poteto-research.md",
-    "lean.mjs", "pilot/lean-check.py", "pilot/lean-chart.mjs",
+    "src/lean.mjs", "pilot/lean-check.py", "pilot/lean-chart.mjs",
 )
 
 
@@ -27,7 +27,7 @@ def build(output):
     snapshot_id = os.environ.get("GOVERNANCE_LEAN_SNAPSHOT_ID") or None
     if os.environ.get("GOVERNANCE_PREPARE_LEAN") == "1" and not snapshot_id:
         prepared = json.loads(subprocess.check_output(
-            ["node", "lean.mjs", "--prepare"], cwd=ROOT, text=True))
+            ["node", "src/lean.mjs", "--prepare"], cwd=ROOT, text=True))
         snapshot_id = prepared["snapshotId"]
         print(f"Prepared Lean snapshot {snapshot_id}; reuse it with GOVERNANCE_LEAN_SNAPSHOT_ID")
     if snapshot_id is not None and (not isinstance(snapshot_id, str) or
@@ -37,7 +37,7 @@ def build(output):
     chart_snapshot_id = os.environ.get("GOVERNANCE_LEAN_CHART_SNAPSHOT_ID") or None
     if os.environ.get("GOVERNANCE_PREPARE_LEAN_CHART") == "1" and not chart_snapshot_id:
         prepared = json.loads(subprocess.check_output(
-            ["node", "lean.mjs", "--prepare-chart"], cwd=ROOT, text=True))
+            ["node", "src/lean.mjs", "--prepare-chart"], cwd=ROOT, text=True))
         chart_snapshot_id = prepared["snapshotId"]
         print(f"Prepared Lean chart snapshot {chart_snapshot_id}; reuse it with GOVERNANCE_LEAN_CHART_SNAPSHOT_ID")
     if chart_snapshot_id is not None and (not isinstance(chart_snapshot_id, str) or
@@ -78,18 +78,18 @@ def build(output):
         raise RuntimeError("Missing immutable build revision")
     release = dict(revision=revision, environment=os.environ.get("VERCEL_ENV", "local"))
     (output / "static").mkdir()
-    emit("static/index.html", (ROOT / "index.html").read_bytes())
+    emit("static/index.html", (ROOT / "public/index.html").read_bytes())
     for route in ("workflow", "mcp"):
         prefix = f"functions/api/{route}.func/"
         entry = f"api/{route}.mjs"
         config = {"runtime": "nodejs24.x", "launcherType": "Nodejs",
                   "handler": entry, "shouldAddHelpers": True, "maxDuration": 60}
         emit(prefix + ".vc-config.json", (json.dumps(config) + "\n").encode())
-        emit(prefix + "deployment.json", (json.dumps(release) + "\n").encode())
-        emit(prefix + "lean-runtime.json", (json.dumps({"snapshotId": snapshot_id, "chartSnapshotId": chart_snapshot_id}) + "\n").encode())
-        emit(prefix + "lean-sandbox-sdk.mjs", sdk_bundle)
+        emit(prefix + "src/deployment.json", (json.dumps(release) + "\n").encode())
+        emit(prefix + "src/lean-runtime.json", (json.dumps({"snapshotId": snapshot_id, "chartSnapshotId": chart_snapshot_id}) + "\n").encode())
+        emit(prefix + "src/lean-sandbox-sdk.mjs", sdk_bundle)
         if route == "mcp":
-            sdk_uri = (output / (prefix + "lean-sandbox-sdk.mjs")).resolve().as_uri()
+            sdk_uri = (output / (prefix + "src/lean-sandbox-sdk.mjs")).resolve().as_uri()
             subprocess.run(["node", "--no-experimental-require-module", "--input-type=module", "-e",
                 f"import({json.dumps(sdk_uri)}).then(m=>{{if(typeof m.Sandbox.create!=='function')process.exit(1)}})"], check=True)
         dependency = ROOT / "node_modules/fflate"
@@ -112,5 +112,5 @@ def build(output):
 
 if __name__ == "__main__":
     if len(sys.argv) > 2:
-        sys.exit("Usage: python3 build-preview.py [fresh-output-directory]")
+        sys.exit("Usage: python3 scripts/build-preview.py [fresh-output-directory]")
     build(Path(sys.argv[1] if len(sys.argv) == 2 else ".vercel/output"))

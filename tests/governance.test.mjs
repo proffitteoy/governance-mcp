@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assertPstackRevision } from "./pilot/assert-pstack-revision.mjs";
+import { assertPstackRevision } from "../pilot/assert-pstack-revision.mjs";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync, mkdtempSync, cpSync, mkdirSync, rmSync } from "node:fs";
@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { govern,readContext,getSkill,normalizeTarget,githubClient } from "./coordinator.mjs";
-import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog } from "./skills.mjs";
+import { govern,readContext,getSkill,normalizeTarget,githubClient } from "../src/coordinator.mjs";
+import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog } from "../src/skills.mjs";
 
 test("feedback: GitHub failures identify the failed stage without guessing the cause of a 404 or leaking upstream text",async()=> {
   const client=githubClient("synthetic-secret",async()=>new Response("synthetic-secret upstream body",{status:404,headers:{"x-github-request-id":"ABCD:1234"}}));
@@ -229,9 +229,9 @@ test("generic HTTP, coordinator and authentication load without legacy modules",
         throw Error("Unexpected legacy dependency: "+url);
       return next(url,context);
     }});
-    const {getSkill}=await import("./coordinator.mjs");
-    await import("./http.mjs");
-    await import("./actions-auth.mjs");
+    const {getSkill}=await import("./src/coordinator.mjs");
+    await import("./src/http.mjs");
+    await import("./src/actions-auth.mjs");
     if(getSkill({name:"pstack/how"}).name!=="how") throw Error("Generic skill read failed");
   `],{encoding:"utf8"});
   assert.equal(child.status,0,child.stderr);
@@ -593,8 +593,8 @@ test("changing a referenced resource invalidates coverage while the selected Ski
   const scratch=mkdtempSync(resolve(tmpdir(),"governance-library-release-"));
   assert.ok(scratch.startsWith(resolve(tmpdir(),"governance-library-release-")));
   t.after(()=>rmSync(scratch,{recursive:true,force:true}));
-  for(const file of ["skills.mjs","skill-library.json","skill-contracts.json","README.md","verify-project.mjs"]) cpSync(file,resolve(scratch,file));
-  for(const dir of ["pstack","plugins"]) cpSync(dir,resolve(scratch,dir),{recursive:true});
+  for(const file of ["skill-library.json","skill-contracts.json","README.md"]) cpSync(file,resolve(scratch,file));
+  for(const dir of ["pstack","plugins","src","scripts"]) cpSync(dir,resolve(scratch,dir),{recursive:true});
   cpSync("docs",resolve(scratch,"docs"),{recursive:true});
   const dependency="pstack/skills/create-verification-skill/references/feature-map-example/search.md";
   const updated=Buffer.concat([readFileSync(resolve(scratch,dependency)),Buffer.from("\nFixture release changes this example.\n")]);
@@ -603,7 +603,7 @@ test("changing a referenced resource invalidates coverage while the selected Ski
   manifest.files[dependency]={...manifest.files[dependency],bytes:updated.length,sha256:createHash("sha256").update(updated).digest("hex"),
     blob:createHash("sha1").update(Buffer.concat([Buffer.from(`blob ${updated.length}\0`),updated])).digest("hex")};
   writeFileSync(resolve(scratch,"skill-library.json"),JSON.stringify(manifest));
-  const child=spawnSync(process.execPath,["--input-type=module","-e",`import{libraryVersion,readGovernanceSkill}from${JSON.stringify(pathToFileURL(resolve(scratch,"skills.mjs")).href)};console.log(JSON.stringify({version:libraryVersion,sha:readGovernanceSkill("poteto-mode").sha256}));`],{encoding:"utf8"});
+  const child=spawnSync(process.execPath,["--input-type=module","-e",`import{libraryVersion,readGovernanceSkill}from${JSON.stringify(pathToFileURL(resolve(scratch,"src/skills.mjs")).href)};console.log(JSON.stringify({version:libraryVersion,sha:readGovernanceSkill("poteto-mode").sha256}));`],{encoding:"utf8"});
   assert.equal(child.status,0,child.stderr);
   const release=JSON.parse(child.stdout);
   assert.notEqual(release.version,libraryVersion);
@@ -611,11 +611,11 @@ test("changing a referenced resource invalidates coverage while the selected Ski
   const documentPath=resolve(scratch,"docs/governance-workflow.md");
   const documentText=readFileSync(documentPath,"utf8");
   writeFileSync(documentPath,documentText.replace(/\r?\n/g,"\r\n"));
-  const windowsChild=spawnSync(process.execPath,["--input-type=module","-e",`import{libraryVersion}from${JSON.stringify(pathToFileURL(resolve(scratch,"skills.mjs")).href)};console.log(libraryVersion);`],{encoding:"utf8"});
+  const windowsChild=spawnSync(process.execPath,["--input-type=module","-e",`import{libraryVersion}from${JSON.stringify(pathToFileURL(resolve(scratch,"src/skills.mjs")).href)};console.log(libraryVersion);`],{encoding:"utf8"});
   assert.equal(windowsChild.status,0,windowsChild.stderr);
   assert.equal(windowsChild.stdout.trim(),release.version,"line endings alone must not change the owned-resource identity");
   writeFileSync(documentPath,readFileSync(documentPath,"utf8")+"\nFixture changes only the service-owned workflow documentation.\n");
-  const documentChild=spawnSync(process.execPath,["--input-type=module","-e",`import{libraryVersion,readGovernanceSkill}from${JSON.stringify(pathToFileURL(resolve(scratch,"skills.mjs")).href)};console.log(JSON.stringify({version:libraryVersion,sha:readGovernanceSkill("poteto-mode").sha256}));`],{encoding:"utf8"});
+  const documentChild=spawnSync(process.execPath,["--input-type=module","-e",`import{libraryVersion,readGovernanceSkill}from${JSON.stringify(pathToFileURL(resolve(scratch,"src/skills.mjs")).href)};console.log(JSON.stringify({version:libraryVersion,sha:readGovernanceSkill("poteto-mode").sha256}));`],{encoding:"utf8"});
   assert.equal(documentChild.status,0,documentChild.stderr);
   const documentRelease=JSON.parse(documentChild.stdout);
   assert.notEqual(documentRelease.version,release.version,"changing only owned documentation must invalidate the library identity");

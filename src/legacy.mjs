@@ -5,7 +5,7 @@ import { advance, advancePR, baseline, commitment, draftInputSchema, draftOperat
 import { GovernanceError, githubClient } from "./coordinator.mjs";
 import { deployment } from "./deployment.mjs";
 
-export const policy = JSON.parse(readFileSync(new URL("./policy.json", import.meta.url), "utf8"));
+export const policy = JSON.parse(readFileSync(new URL("../pilot/policy.json", import.meta.url), "utf8"));
 const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const same = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]);

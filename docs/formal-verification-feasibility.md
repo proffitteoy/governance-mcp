@@ -10,7 +10,7 @@
 
 主要工作在 Lean 打包、执行隔离、声明与公理判定、资源限制和结果绑定。短检查可以同步返回，不必先增加任务队列或数据库。暂不需要多后端抽象、模型编排平台或新的 MCP 服务。
 
-当前实现为 **Vercel Functions + Vercel Sandbox + Lean 4.36.0**，入口为 `governance_verify_lean`。源码位于 [lean.mjs](../lean.mjs) 和 [pilot/lean-check.py](../pilot/lean-check.py)，接入、权限、准备环境和调用示例见 [README](../README.md#lean-远程检查)。原生 Functions 大包路径仅保留为下文的测量记录，首版不依赖 Large Functions Beta。
+当前实现为 **Vercel Functions + Vercel Sandbox + Lean 4.36.0**，入口为 `governance_verify_lean`。源码位于 [lean.mjs](../src/lean.mjs) 和 [pilot/lean-check.py](../pilot/lean-check.py)，接入、权限、准备环境和调用示例见 [README](../README.md#lean-远程检查)。原生 Functions 大包路径仅保留为下文的测量记录，首版不依赖 Large Functions Beta。
 
 2026-11-30 增加同一入口的 `action=chart`：独立 Lean 4.34.1 快照提供预编译的固定上游提取器，隔离 VM 内运行 [图表入口](../pilot/lean-chart.mjs) 和已核对摘要的 TypeScript 管线，返回具名 Mermaid、报告、facts 及各文件 SHA-256。默认 `action=check` 仍为 4.36.0。图表每次限定一个完整定理名和 12KiB 基础库源码，无 Mathlib、Lake 或自定义 view；审计只覆盖目标，不能代替完整 build。
 
@@ -86,12 +86,12 @@ Lean 可执行 IO 和元程序，因此公共输入需要与主服务及其凭�
 
 ## 当前实现能复用什么
 
-- 既有任务仍由调用方执行；[http.mjs](../http.mjs) 新增可选 `governance_verify_lean`，按部署方权限配置在隔离环境中运行小文件。
-- [coordinator.mjs](../coordinator.mjs) 已发现形式验证材料并规划 `formal_verify` / `formal_maintain`；[skill-contracts.json](../skill-contracts.json) 已规定性质、代码映射、边界和破坏变体等产物。
-- [project-verification.mjs](../project-verification.mjs) 已绑定目标、companion 提交、索引和输入版本，但只接受 `caller_reported` / `ci`，执行与来源验证标志均为 false。[verify-project.mjs](../verify-project.mjs) 是调用方本地执行器。
-- [http.mjs](../http.mjs) 通过客户端密钥查询 GitHub `/user`，核验登录名与数字用户 ID；Lean 另检查执行允许名单，仓库读取凭据不会自动获得计算权限。数字 ID 可作为后续任务归属依据，目前没有持久任务记录。
-- [http.mjs](../http.mjs) 的请求体上限为 32 KiB；模型包、仓库和长日志不能无界塞进现有 JSON 请求。
-- [build-preview.py](../build-preview.py) 显式设置函数 `maxDuration: 60`。这是仓库配置，不是 Vercel 所有产品的时限。长任务应使用独立执行环境，函数接收请求并返回任务标识。
+- 既有任务仍由调用方执行；[http.mjs](../src/http.mjs) 新增可选 `governance_verify_lean`，按部署方权限配置在隔离环境中运行小文件。
+- [coordinator.mjs](../src/coordinator.mjs) 已发现形式验证材料并规划 `formal_verify` / `formal_maintain`；[skill-contracts.json](../skill-contracts.json) 已规定性质、代码映射、边界和破坏变体等产物。
+- [project-verification.mjs](../src/project-verification.mjs) 已绑定目标、companion 提交、索引和输入版本，但只接受 `caller_reported` / `ci`，执行与来源验证标志均为 false。[verify-project.mjs](../scripts/verify-project.mjs) 是调用方本地执行器。
+- [http.mjs](../src/http.mjs) 通过客户端密钥查询 GitHub `/user`，核验登录名与数字用户 ID；Lean 另检查执行允许名单，仓库读取凭据不会自动获得计算权限。数字 ID 可作为后续任务归属依据，目前没有持久任务记录。
+- [http.mjs](../src/http.mjs) 的请求体上限为 32 KiB；模型包、仓库和长日志不能无界塞进现有 JSON 请求。
+- [build-preview.py](../scripts/build-preview.py) 显式设置函数 `maxDuration: 60`。这是仓库配置，不是 Vercel 所有产品的时限。长任务应使用独立执行环境，函数接收请求并返回任务标识。
 - [pilot/fixed-task-sandbox.sh](../pilot/fixed-task-sandbox.sh) 和历史 Actions 包含隔离、资源限制和固定案例回执经验，但绑定 #231、特定运行时与 Linux 布局，不是可直接开放的通用形式验证执行器。
 
 ## 执行后端比较（历史研究，当前仅保留 Vercel 候选）
