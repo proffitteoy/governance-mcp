@@ -5,9 +5,9 @@ import { mkdtemp, writeFile, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { validateManifest, projectPlan, fingerprint, executionCoverage } from "./project-verification.mjs";
-import { govern } from "./coordinator.mjs";
-import { verifyProject, plannedTestFiles } from "./verify-project.mjs";
+import { validateManifest, projectPlan, fingerprint, executionCoverage } from "../src/project-verification.mjs";
+import { govern } from "../src/coordinator.mjs";
+import { verifyProject, plannedTestFiles } from "../scripts/verify-project.mjs";
 
 const revision = "1".repeat(40), companion = "2".repeat(40);
 const manifest = {version:1,components:{web:{repository:"example/web",ref:"main"}},inputs:["fixture"],

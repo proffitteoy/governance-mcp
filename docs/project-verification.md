@@ -26,7 +26,7 @@ companion 必须与项目声明的仓库一致，且不能省略；请求 `compo
 
 ## 调用方执行
 
-[verify-project.mjs](../verify-project.mjs) 是无第三方依赖的调用方 Node 执行器，可从 MCP 资源读取到客户端临时目录，以目标检出目录为 cwd 执行，无需修改目标仓库。部分项目自有 `scripts/verify-feature.mjs`（Cocycle 为 `tools/verify-feature.mjs`）副本，副本升级由其维护者在相应仓库单独安排，MCP 不自动跨仓同步。Node 是可选治理工具依赖，不进入 Python/Rust 产品运行时。
+[verify-project.mjs](../scripts/verify-project.mjs) 是无第三方依赖的调用方 Node 执行器，可从 MCP 资源读取到客户端临时目录，以目标检出目录为 cwd 执行，无需修改目标仓库。部分项目自有 `scripts/verify-feature.mjs`（Cocycle 为 `tools/verify-feature.mjs`）副本，副本升级由其维护者在相应仓库单独安排，MCP 不自动跨仓同步。Node 是可选治理工具依赖，不进入 Python/Rust 产品运行时。
 
 ```sh
 node scripts/verify-feature.mjs clubs.publish --plan

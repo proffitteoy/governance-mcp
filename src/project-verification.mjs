@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { matchesNode, plannedTestFiles } from "./verify-project.mjs";
+import { matchesNode, plannedTestFiles } from "../scripts/verify-project.mjs";
 
 const id = /^[a-z][a-z0-9_.-]{0,99}$/;
 const digest = /^[a-f0-9]{64}$/;
@@ -12,7 +12,7 @@ const keys = (value, allowed) => requireValue(object(value) && Object.keys(value
 const relativePath = value => typeof value==="string" && value.length>0 && value.length<=500 && !value.startsWith("/") &&
   !/[\\:\0]/.test(value) && !value.split("/").some(part=>["..",".",".git",""].includes(part));
 export const fingerprint = value => createHash("sha256").update(typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
-const runnerSha256=fingerprint(readFileSync(new URL("./verify-project.mjs",import.meta.url),"utf8").replaceAll("\r\n","\n"));
+const runnerSha256=fingerprint(readFileSync(new URL("../scripts/verify-project.mjs",import.meta.url),"utf8").replaceAll("\r\n","\n"));
 const preflightSchema={type:"object",additionalProperties:false,required:["node","requirements","testFiles","command","issues"],properties:{
   node:{type:["string","null"],pattern:"^v?[0-9]+\\.[0-9]+\\.[0-9]+$"},
   requirements:{type:"array",maxItems:40,items:{type:"object",additionalProperties:false,required:["source","required"],properties:{source:{type:"string",minLength:1,maxLength:500},required:{type:"string",minLength:1,maxLength:200}}}},

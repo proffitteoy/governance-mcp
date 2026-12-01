@@ -3,13 +3,16 @@ import { createHash } from "node:crypto";
 import { posix } from "node:path";
 
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-const manifest = JSON.parse(readFileSync(new URL("./skill-library.json",import.meta.url),"utf8"));
-const contracts = JSON.parse(readFileSync(new URL("./skill-contracts.json",import.meta.url),"utf8"));
+const manifest = JSON.parse(readFileSync(new URL("../skill-library.json",import.meta.url),"utf8"));
+const contracts = JSON.parse(readFileSync(new URL("../skill-contracts.json",import.meta.url),"utf8"));
 export const taskWorkflows = contracts.tasks;
 export const playbookContracts = contracts.playbooks;
 export const skillPhases = ["understand","design","implement","verify","review","deliver"];
 export const skillDiscoveryInstructions = "When choosing a method for code explanations, design, fixes, reviews, verification, CI or PR delivery, browse governance_list_skills with kind=skill and the current phase. Compare selection.useWhen, notWhen and related before loading the chosen original with governance_get_skill. Use how for current code flow, why for historical rationale, verify-this for a known claim, arena for competing candidates, and swarm for parallel slices. Recheck helpers when the situation or phase changes; use additionalSkills to add applicable methods to a workflow. Short Chinese/English queries help locate candidates; scores are lexical matches, not a selection or authorization. Omit query if no candidate fits. Principles supplement matching methods, not every task.";
 const ownedPaths={
+  "governance/README.md":"docs/README.md",
+  "governance/development.md":"docs/development.md",
+  "governance/deployment.md":"docs/deployment.md",
   "governance/client.md":"docs/skill-client.md",
   "governance/governance-workflow.md":"docs/governance-workflow.md",
   "governance/skill-usage.md":"docs/skill-usage.md",
@@ -17,10 +20,10 @@ const ownedPaths={
   "governance/formal-verification-feasibility.md":"docs/formal-verification-feasibility.md",
   "governance/poteto-research.md":"docs/poteto-research.md",
   "README.md":"README.md","skill-library.json":"skill-library.json",
-  "skill-contracts.json":"skill-contracts.json","verify-project.mjs":"verify-project.mjs",
+  "skill-contracts.json":"skill-contracts.json","verify-project.mjs":"scripts/verify-project.mjs",
 };
 const ownedResources=Object.fromEntries(Object.entries(ownedPaths).map(([path,file])=>{
-  const content=Buffer.from(readFileSync(new URL(`./${file}`,import.meta.url),"utf8").replaceAll("\r\n","\n"));
+  const content=Buffer.from(readFileSync(new URL(`../${file}`,import.meta.url),"utf8").replaceAll("\r\n","\n"));
   return [path,{sha256:digest(content),bytes:content.length,mode:"100644",content}];
 }));
 const adapterBytes = ownedResources["governance/client.md"].content;
@@ -49,7 +52,7 @@ function fileBytes(path) {
   const record=Object.hasOwn(manifest.files,path) ? manifest.files[path] : null;
   if(!record) throw new TypeError("Resource not found. Use governance_read_resource on a listed directory.");
   const plugin=path.split("/")[0],source=manifest.sources[plugin];
-  const bytes=readFileSync(new URL(`./${source.directory}/${path.slice(plugin.length+1)}`,import.meta.url));
+  const bytes=readFileSync(new URL(`../${source.directory}/${path.slice(plugin.length+1)}`,import.meta.url));
   if(bytes.length!==record.bytes || digest(bytes)!==record.sha256) throw new Error(`Bundled resource failed integrity check: ${path}`);
   return bytes;
 }

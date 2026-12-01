@@ -1,6 +1,6 @@
-# poteto 插件集与 governance-mcp 的来源、能力和接入核查
+# poteto 插件集与 governance-mcp 的来源、能力和接入核查（历史记录）
 
-核查日期：2026-11-26。目标是判断这个插件集有哪些能用于“用户提供 PR/仓库、调用方 AI 执行长期代码治理”的能力，以及当时服务遗漏了什么。本文前述实现判断是 ec16263 的研究快照；本次重做后的接口、完整资源包与验收方式见 [治理流程](governance-workflow.md)。历史缺口不代表当前分支仍保留相同行为。
+核查日期：2026-11-26，后续导入记录补充至 2026-11-30。当前文档导航见[文档索引](README.md)，接入及维护以对应指南为准。目标是判断这个插件集有哪些能用于“用户提供 PR/仓库、调用方 AI 执行长期代码治理”的能力，以及当时服务遗漏了什么。本文前述实现判断是 ec16263 的研究快照；本次重做后的接口、完整资源包与验收方式见 [治理流程](governance-workflow.md)。历史缺口不代表当前分支仍保留相同行为。
 
 ## 结论与前次答复的纠正
 
@@ -15,7 +15,7 @@
 |---|---|---|
 | [作者 fork](https://github.com/poteto/plugins/tree/74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12) | `74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12` | GitHub 元数据标记 fork，parent/source 均为 cursor/plugins；pstack manifest 为 0.9.0。marketplace 有 13 个插件，插件目录合计 69 个 SKILL.md，pstack 占 34 个。 |
 | [本项目初次导入时的上游](https://github.com/cursor/plugins/tree/b1fbf4b60ac6813b4583ccc356850dafcf492665/pstack) | `b1fbf4b60ac6813b4583ccc356850dafcf492665` | pstack manifest 为 0.15.48；主 skills 目录有 59 个 SKILL.md，另有 22 份 playbook。 |
-| 当前上游 main | `b7b93c36be9bcc36a74db438e0fd385d660bc559` | 查询 main ref 后比较 tree：pstack 子树与上述固定版本完全相同，均为 `971573532de6714a4ddff8ec39b52d021ebf161a`。这一结论只覆盖 pstack 子树。 |
+| 2026-11-26 查询的上游 main | `b7b93c36be9bcc36a74db438e0fd385d660bc559` | 查询 main ref 后比较 tree：pstack 子树与上述固定版本完全相同，均为 `971573532de6714a4ddff8ec39b52d021ebf161a`。这一结论只覆盖 pstack 子树。 |
 | 本地服务 | `ec16263` 时运行路由夹具 | 目录、资源读取、构建复制清单仍只绑定三个技能。本地技能正文已做改编，不能等同于完整原版。 |
 
 数量口径：
@@ -244,4 +244,4 @@ PR 在最新 main `063414c` 的隔离工作树重新验证，保留主分支后�
 
 预编译提取器解决受限环境反复编译的内存开销；原生链接保留解释器符号，源摘要绑定快照，资源限制和 VM 收尾分别检查。八类真实 MCP/Sandbox 用例及匿名拒绝已通过，具体证据范围、资源界限和未覆盖项见[远程验收记录](formal-verification-feasibility.md#结论)。这些运行取代上一段“未做真实提取”的早期接入状态，仍未验证独立内核重放或 Pele 渲染。
 
-实际 Vercel 预览还通过正常证明、sorry 和匿名拒绝三项检查，证明 Functions 到 Sandbox 的远程调用已接通。临时测试身份和保护绕过已撤销，调试快照已清理；仅保留通过验收的图表快照，并限于本 PR 的预览分支配置，未改生产设置。
+实际 Vercel 预览还通过正常证明、sorry 和匿名拒绝三项检查，证明 Functions 到 Sandbox 的远程调用已接通。临时测试身份和保护绕过已撤销，调试快照已清理；仅保留通过验收的图表快照，当时仅配置于该 PR 预览分支；本记录未验证后续生产设置。

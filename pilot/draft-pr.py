@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import sys
 from urllib import request, error
-POLICY = json.loads(Path(__file__).parent.parent.joinpath("policy.json").read_text())
+POLICY = json.loads(Path(__file__).parent.joinpath("policy.json").read_text())
 REPO = POLICY["repository"]
 CHECKER = POLICY["checker"]
 OPERATION = POLICY["operation"]

@@ -7,8 +7,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test *.test.mjs",
-    "build": "python3 build-preview.py"
+    "test": "node --test tests/*.test.mjs",
+    "build": "python3 scripts/build-preview.py",
+    "test:statechart": "node --test pstack/skills/statechart/scripts/test/lean-deps.test.ts pstack/skills/statechart/scripts/test/lean-steps.test.ts pstack/skills/statechart/scripts/test/lean-view.test.ts pstack/skills/statechart/scripts/test/lean-cli.test.ts"
   },
   "dependencies": {
     "@vercel/sandbox": "5.0.0",
@@ -19,5 +20,11 @@
   },
   "devDependencies": {
     "esbuild": "0.28.2"
-  }
+  },
+  "description": "Versioned code-governance skills, GitHub context, task reports and isolated Lean checks over MCP.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/proffitteoy/governance-mcp.git"
+  },
+  "homepage": "https://governance-mcp.vercel.app/"
 }

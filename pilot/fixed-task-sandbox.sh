@@ -46,7 +46,7 @@ exec "$@" --as-pid-1 --die-with-parent --new-session --cap-drop ALL --clearenv \
     --dir /work --dir /source --dir /runtime --ro-bind "$node" /runtime/node \
     --ro-bind "$web/.git/objects" /source/objects --ro-bind "$web/node_modules" /source/node_modules \
     --ro-bind "$(dirname "$pilot")/bounded.py" /source/bounded.py --ro-bind "$pr" /source/pr.json --ro-bind "$pilot" /source/receipt.py \
-    --ro-bind "$(dirname "$pilot")/../policy.json" /source/policy.json \
+    --ro-bind "$(dirname "$pilot")/policy.json" /source/policy.json \
     --setenv GOVERNANCE_OFFLINE_BACKEND "$backend" --setenv HOME /tmp --setenv PATH /runtime:/usr/bin:/bin --setenv GIT_CONFIG_NOSYSTEM 1 \
     --chdir /work -- /bin/sh -ec '
         git init -q --template= /work/web

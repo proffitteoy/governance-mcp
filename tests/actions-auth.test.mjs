@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { authenticateActions } from "./actions-auth.mjs";
-import { serviceIdentity } from "./deployment.mjs";
+import { authenticateActions } from "../src/actions-auth.mjs";
+import { serviceIdentity } from "../src/deployment.mjs";
 
 const {privateKey,publicKey} = generateKeyPairSync("rsa",{modulusLength:2048});
 const jwk = {...publicKey.export({format:"jwk"}),kid:"test",use:"sig"};

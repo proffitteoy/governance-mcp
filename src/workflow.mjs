@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { readGovernanceSkill } from "./skills.mjs";
 export { skillCatalog, readGovernanceSkill } from "./skills.mjs";
-const policy = JSON.parse(readFileSync(new URL("./policy.json", import.meta.url), "utf8"));
+const policy = JSON.parse(readFileSync(new URL("../pilot/policy.json", import.meta.url), "utf8"));
 const methods = {
   behavior: readGovernanceSkill("pstack/principle-test-behavior-not-implementation").content,
   correct: readGovernanceSkill("pstack/correct").content,

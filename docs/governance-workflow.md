@@ -2,11 +2,11 @@
 
 ## 范围与所有权
 
-调用方 AI 执行任务并保存 checkpoint；MCP 读取 GitHub、分发方法、给出最低流程并检查报告。可选 governance_verify_lean 在 Vercel Sandbox 的临时隔离环境执行指定 Lean 小文件，权限与启用方式见 README；不运行任意仓库命令。服务不持有客户端会话，不保存目标任务数据库。读取技能不会授权推送、合并、部署或对外发消息。
+调用方 AI 执行任务并保存 checkpoint；MCP 读取 GitHub、分发方法、给出最低流程并检查报告。可选 governance_verify_lean 在 Vercel Sandbox 的临时隔离环境执行指定 Lean 小文件，权限与启用方式见[部署文档](deployment.md#lean-执行环境)；不运行任意仓库命令。服务不持有客户端会话，不保存目标任务数据库。读取技能不会授权推送、合并、部署或对外发消息。
 
-通用入口是 coordinator.mjs 和 skills.mjs；协议由 http.mjs 处理。legacy.mjs 按需提供旧两个业务工具和固定 #231 回执查询。deployment.mjs 的服务身份与 policy.json 的历史目标分离；鉴权不再依赖旧业务模块。服务 GitHub 客户端只发 GET，拒绝写请求。旧沙箱仍由手动历史 Actions 执行。
+通用入口是 `src/coordinator.mjs` 和 `src/skills.mjs`；协议由 `src/http.mjs` 处理。`src/legacy.mjs` 按需提供旧两个业务工具和固定 #231 回执查询。`src/deployment.mjs` 的服务身份与 `pilot/policy.json` 的历史目标分离；鉴权不再依赖旧业务模块。服务 GitHub 客户端只发 GET，拒绝写请求。旧沙箱仍由手动历史 Actions 执行。
 
-公开层无需登录或服务密钥：添加 MCP 地址即可获取 Skill、治理方法和资源，公开仓库通过 GitHub API 匿名读取。匿名请求不借用部署方 GitHub token，也没有 Lean 计算权限。固定提交的文件和 Git 对象短时缓存、相同并发读取合并；PR 版本、分支及 CI 仍实时读取。GitHub 匿名额度按来源 IP 共享，实例内缓存和限流不能替代跨实例配额控制，细节见 [README](../README.md#构建和验证)。
+公开层无需登录或服务密钥：添加 MCP 地址即可获取 Skill、治理方法和资源，公开仓库通过 GitHub API 匿名读取。匿名请求不借用部署方 GitHub token，也没有 Lean 计算权限。固定提交的文件和 Git 对象短时缓存、相同并发读取合并；PR 版本、分支及 CI 仍实时读取。GitHub 匿名额度按来源 IP 共享，实例内缓存和限流不能替代跨实例配额控制，细节见 [部署文档](deployment.md#github-额度与流量)。
 
 私有仓库优先由客户端已有 GitHub 工具或本地 checkout 读取，再通过 externalContext 传入必要的固定版本资料，无需将 GitHub 凭据交给服务。若显式提供 X-Governance-Github-Token，仅在本次请求中使用，不进入匿名共享缓存。连接检查及 Lean 调用通过 GitHub `/user` 实时校验账号；Lean 还需匹配部署方允许名单。部署方 GitHub token 仅供受信任维护密钥和受限 Actions 身份使用；Actions OIDC 仍只读。旧网页登录和服务令牌已移除，无效 Authorization 仍拒绝，不自动降级为匿名。
 

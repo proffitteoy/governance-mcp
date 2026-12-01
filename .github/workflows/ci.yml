@@ -17,13 +17,8 @@ jobs:
         with:
           node-version: '24.11.1'
       - run: npm ci --ignore-scripts
-      - run: python3 build-preview.py "$RUNNER_TEMP/output"
+      - run: python3 scripts/build-preview.py "$RUNNER_TEMP/output"
       - run: PREVIEW_OUTPUT="$RUNNER_TEMP/output" npm test
       - name: Check Lean charts and offline CLI cases
-        run: >-
-          node --test
-          pstack/skills/statechart/scripts/test/lean-deps.test.ts
-          pstack/skills/statechart/scripts/test/lean-steps.test.ts
-          pstack/skills/statechart/scripts/test/lean-view.test.ts
-          pstack/skills/statechart/scripts/test/lean-cli.test.ts
+        run: npm run test:statechart
       - run: python3 -IB pilot/test_draft_pr.py && python3 -IB pilot/test_fixed_task_group.py && python3 -IB pilot/test_runner_capability.py

@@ -4,7 +4,7 @@ import { createHash,randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { verifyLean,analyzeLean,analyzeLeanChart,prepareLean,leanVersion,leanChartVersion } from "./lean.mjs";
+import { verifyLean,analyzeLean,analyzeLeanChart,prepareLean,leanVersion,leanChartVersion } from "../src/lean.mjs";
 
 const source = "theorem identity (p : Prop) : p → p := fun h => h";
 const input = {source,theorems:["identity"]};
