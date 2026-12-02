@@ -812,6 +812,10 @@
           {
             "skill": "pstack/arena",
             "when": "大型或有争议的设计需要生成多个候选并评分择优时。"
+          },
+          {
+            "skill": "pstack/figure-it-out",
+            "when": "目标架构涉及跨模块职责、状态所有权或分阶段迁移时，以architecture_refactor任务组织实现。"
           }
         ]
       }
@@ -1160,7 +1164,7 @@
     },
     "pstack/figure-it-out": {
       "inputs": [
-        "普通playbook覆盖不了的大型或跨阶段任务",
+        "普通playbook覆盖不了的跨模块架构重构、大型迁移或跨阶段任务",
         "实际范围、风险、可证伪完成标准和现有验证路径"
       ],
       "readBefore": [
@@ -1197,13 +1201,16 @@
         "不要用于已有简单playbook能覆盖的任务；外部提交、PR仍需相应git_write/github_write和授权。"
       ],
       "selection": {
-        "useWhen": "大型迁移、跨阶段改造或无人值守工作没有更窄playbook可用，需要制定可审计执行方案时。",
-        "notWhen": "已有简单调查、修复、功能或重构playbook足够时不要升级到此流程。",
+        "useWhen": "跨模块架构重构、职责或状态所有权重划、大型迁移及跨阶段改造没有更窄playbook可用，需要制定可审计执行方案时。",
+        "notWhen": "只分析或设计架构时用how或architect；已有局部调查、修复、功能或重构playbook足够时不要升级到此流程。",
         "phases": [
           "design",
           "implement"
         ],
         "keywords": [
+          "架构重构",
+          "架构迁移",
+          "architectural refactor",
           "大型迁移",
           "跨阶段改造",
           "没有合适流程",
@@ -1211,6 +1218,10 @@
           "figure it out"
         ],
         "related": [
+          {
+            "skill": "pstack/architect",
+            "when": "需要确定目标职责、依赖、接口与状态所有权；在迁移实施前形成具体目标架构时。"
+          },
           {
             "skill": "pstack/poteto-mode",
             "when": "现有具体任务playbook已经覆盖工作时。"
@@ -1597,7 +1608,7 @@
         "related": [
           {
             "skill": "pstack/figure-it-out",
-            "when": "所有更窄playbook都不覆盖的大型跨阶段任务时。"
+            "when": "架构重构需要跨模块或分阶段迁移，或所有更窄playbook都不覆盖的大型跨阶段任务时。"
           }
         ]
       }
@@ -3108,9 +3119,9 @@
         "pstack/poteto-mode"
       ],
       "primaryOutputs": {
-        "intent": "用户目标和授权范围",
-        "scope": "目标版本、涉及区域和成功判据",
-        "selected_task": "明确具体task；仍不明确时记录待澄清事项，不能声称已完成治理"
+        "intent": "用户原话、承接上下文的目标解释、授权范围和未确定事项",
+        "scope": "目标版本、覆盖区域、分析深度、推进批次和成功判据；区分增量推进与仅限diff",
+        "selected_task": "依据目标和仓库事实选择具体task；区分只读架构分析或设计、局部refactor与跨模块architecture_refactor，仍不明确时先调查并记录会改变方向的歧义"
       },
       "conditional": []
     },
@@ -3253,6 +3264,54 @@
         {
           "skill": "pstack/architect",
           "when": "改动跨函数边界、改变API/类型或涉及有争议的模块所有权",
+          "before": "$selected"
+        },
+        {
+          "skill": "cursor-team-kit/control-ui",
+          "when": "声明真实Web/GUI界面行为，须运行当前宿主浏览器工具",
+          "before": "cursor-team-kit/verify-this"
+        },
+        {
+          "skill": "cursor-team-kit/control-cli",
+          "when": "声明CLI/TUI交互行为，须捕获真实终端",
+          "before": "cursor-team-kit/verify-this"
+        }
+      ]
+    },
+    "architecture_refactor": {
+      "primary": "pstack/figure-it-out",
+      "steps": [
+        "pstack/how",
+        "pstack/architect",
+        "pstack/figure-it-out",
+        "cursor-team-kit/verify-this"
+      ],
+      "additionalOutputs": {
+        "behavior_contract": "迁移前固定的可观察行为、外部契约和基线；行为变化须单独具名",
+        "target_architecture": "现状与目标的职责、依赖方向、接口和状态所有权对照，及具体架构完成条件",
+        "migration_plan": "按依赖排序的可独立验证单元；每批列调用方迁移、兼容义务、验证入口及失败后的恢复方式",
+        "consumer_migration": "实际调用方和旧路径的迁移结果；保留兼容路径须列真实消费者与约束，未完成部分进入open_work",
+        "architecture_acceptance": "逐项以源码、调用关系或执行证据核对目标架构与阅读负担变化；文件拆分、行数减少或绿测试本身不足以证明完成"
+      },
+      "conditional": [
+        {
+          "skill": "pstack/why",
+          "when": "需要解释历史动机、修复回归、删除防御逻辑或历史契约不明",
+          "before": "pstack/architect"
+        },
+        {
+          "skill": "pstack/blast-radius",
+          "when": "职责迁移跨服务、依赖、存储或协议边界，需要核实下游影响",
+          "before": "pstack/architect"
+        },
+        {
+          "skill": "pstack/arena",
+          "when": "目标架构规模大或有争议，需要比较真实候选并择优",
+          "after": "pstack/architect"
+        },
+        {
+          "skill": "pstack/swarm",
+          "when": "迁移已划出可独立验证且隔离共享写入的并行单元",
           "before": "$selected"
         },
         {
