@@ -24,6 +24,18 @@ companion 必须与项目声明的仓库一致，且不能省略；请求 `compo
 
 `plan.verification.required` 区分任务义务：explain/investigate/rationale 和默认 govern 路由只提供项目计划作为上下文，不强制运行检查；开发、修复、评审、性能与验证/维护任务要求执行。只读解释的未执行结果为 not_required，不能据此声称产品验收通过。
 
+## 多仓组合和父仓前提
+
+components还可声明依赖、权威远端、镜像、父仓gitlink和合并前提：
+
+```json
+{"sdk":{"repository":"owner/sdk","ref":"main"},"web":{"repository":"owner/web","ref":"topic","dependsOn":["sdk"],"authoritativeRemote":"https://gitea.example/team/web.git","mirrors":["https://github.com/owner/web.git"],"gitlink":"clients/web","mergeRef":"refs/heads/main"}}
+```
+
+依赖必须指向已有组件且无环。composition.order给出依赖在先、父仓在后的检查/合并顺序；missing汇总组合缺项。声明gitlink或mergeRef时必须指定权威远端，请求不能覆盖索引中的这些策略。gitlink须等于固定子仓SHA，.gitmodules的绝对HTTPS URL须与权威远端一致。默认在target中核对gitlink；SDK嵌入后端等嵌套关系可声明parent为另一组件，并让该父组件的dependsOn包含子组件。mergeRef要求权威远端分支历史包含子仓SHA。
+
+仅在GitHub镜像找到提交不能满足Gitea的可取性或合并前提。镜像状态单独展示；权威远端及明确声明的父仓前提阻断项目完成。服务不自动合并或更新gitlink，检查来源仍是caller_reported。
+
 ## 调用方执行
 
 [verify-project.mjs](../scripts/verify-project.mjs) 是无第三方依赖的调用方 Node 执行器，可从 MCP 资源读取到客户端临时目录，以目标检出目录为 cwd 执行，无需修改目标仓库。部分项目自有 `scripts/verify-feature.mjs`（Cocycle 为 `tools/verify-feature.mjs`）副本，副本升级由其维护者在相应仓库单独安排，MCP 不自动跨仓同步。Node 是可选治理工具依赖，不进入 Python/Rust 产品运行时。
@@ -43,9 +55,33 @@ node scripts/verify-feature.mjs clubs.publish --component web=/absolute/web --in
 
 可选 category 为 synthetic、database、http、browser，按检查的真实环境选择。执行器按声明类别生成 report.coverage；没有声明的类别保持未报告，不自动把任意命令解释为真实 DB 或浏览器验收。
 
+Python项目可声明 `"toolchain":{"python":">=3.11","pythonModules":["pytest"]}`。执行器使用PYTHON指定的虚拟环境解释器（未指定时查找python3），读取各workspace的.python-version和pyproject.toml/requires-python，预检版本、声明模块的可发现性/发行版版本，并实际启动同一解释器的子进程核对身份。约束使用相同的有界数字范围语法，Python逗号视为空格；不支持的范围保持阻断。缺少依赖或解释器不一致时不启动项目测试，不能用跳过或旧的exit 0代替。
+
+预检一次记录为execution.python，避免每条检查重复。直接python/python3检查固定到实际sys.executable，PYTHON和子进程PATH传递该解释器目录；Node检查也可声明所需Python环境。该探测只验证执行器的环境和声明依赖，不证明产品内部每一个自定义启动器都使用相同环境；真实测试仍需覆盖它们。配置、锁文件、解释器及模块观察纳入采集绑定，变化要求复验。
+
+ManiMind等项目应在对应仓库维护governance.json的真实features、现有测试命令和testFiles，再按受影响功能选择检查；需要扩大范围时按仓库规范处理。此服务不复制另一仓库的私有测试列表，也不会因单次任务默认触发模型、配音或渲染。相同固定组合可以核对后复用证据，不能把另一解释器或新上游的结果标成同一基线。
+
 缺少环境、检查的 `platforms` 与当前系统不符、超时、进程不可用和专用退出码 78（环境不可用）保持 incomplete；其他非零退出码标为 failed。标准 Node/Python/Rust 汇总中的跳过、零测试和待办也不算通过。执行器无法理解任意程序的自然语言或证明它包含充分断言；项目应使用已有测试框架并审查每条性质与测试的对应关系。成功退出的脚本本身不能建立数学证明或性能优势。
 
 各命令拥有启动、fixture 和清理责任；平台现有 HTTP harness 自动创建/删除合成本机数据库和服务，浏览器脚本始终关闭浏览器并通知 harness 清理。强行终止进程或操作系统崩溃仍可能需人工清理已命名的本机测试资源。不得向测试传入生产数据库或真实用户数据。
+
+## 本地采集与失效提示
+
+当前共享执行器也提供纯采集模式，不执行项目命令；没有governance.json的普通Git仓库也可使用：
+
+```sh
+node /absolute/verify-project.mjs --collect --output /absolute/ignored-audit
+node /absolute/verify-project.mjs --collect --previous /absolute/ignored-audit/workspace.json
+node /absolute/verify-project.mjs --collect --component web=/absolute/web --probe-remotes
+```
+
+输出collection包含提交、工作树脏状态、补丁及未跟踪文件内容摘要、锁文件与工具链配置摘要、Node/Git/平台身份、gitlink、.gitmodules及逐检查的测试文件内容/发现清单/命令摘要。完整测试文件清单继续保留在preflight，执行结果和日志由普通执行模式生成。采集不保存补丁正文、锁文件正文、环境变量值或远端凭据。
+
+`--probe-remotes`显式启用网络读取：在临时裸仓库fetch权威远端及各镜像的准确SHA，并在声明mergeRef时读取历史进行祖先检查。它不推送、不修改目标checkout、不只依赖ls-remote或镜像存在性；拒绝Git的URL重写和HTTP重定向，防止把实际镜像误记为权威远端。当前支持无内嵌凭据的绝对HTTPS URL；私仓认证使用本机已有Git凭据。相对/SSH .gitmodules地址保持unsupported，需由维护者提供可核对的权威声明和证据，不能推断成功。观察最多有效5分钟，父仓合并前应刷新。
+
+普通执行自动把collection放入report.execution.workspace，运行前后比较源码、锁文件、工具链和测试发现摘要；变化时所有结果降为incomplete。`--previous`比较输出evidenceReuse，列出匹配字段和过期字段，匹配字段不自动认证方法结论。也可把最新collection传为workflow的workspace；与旧checkpoint绑定变化时返回context_changed并清除旧覆盖。保存执行报告时workspace只保留一份。
+
+本地采集始终caller_reported。未提供采集时receipt.localBinding=not_reported；不能把缺少采集解释成工作树已核验。旧客户端继续兼容，但新采集/执行器版本会改变资源及组合身份，旧checkpoint需要复查。
 
 ## 性质与消费者的覆盖证据
 

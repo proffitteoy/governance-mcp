@@ -2,8 +2,9 @@
 // It runs repository-owned commands only when explicitly invoked in that checkout.
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdir, readFile, writeFile, open, glob, stat } from "node:fs/promises";
+import { mkdir, readFile, writeFile, open, glob, stat, mkdtemp, rm } from "node:fs/promises";
 import { resolve, join, isAbsolute, dirname, delimiter } from "node:path";
+import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 
 const hash = text => createHash("sha256").update(text).digest("hex");
@@ -67,12 +68,181 @@ async function preflight(check,root) {
       check.command.flatMap((value,index)=>index>0 && expanded.has(value)?expanded.get(value):[value]):check.command};
 }
 
+async function pythonPreflight(manifest,workspaces,checks) {
+  if(!manifest.toolchain?.python && !checks.some(check=>["python","python3"].includes(check.command[0])))return;
+  const required=manifest.toolchain?.python,modules=manifest.toolchain?.pythonModules??[];
+  if(required!==undefined && (typeof required!=="string" || !required.trim() || required.length>200) || !Array.isArray(modules) || modules.length>40 ||
+    modules.some(name=>typeof name!=="string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)))throw Error("Declare a Python constraint and root module names");
+  const requirements=required?[{source:"governance.json/toolchain.python",required}]:[],issues=[];
+  for(const [name,directory] of Object.entries(workspaces))for(const path of [".python-version","pyproject.toml"]) {
+    let text;try {text=await readFile(join(directory,path),"utf8");}catch(error){if(error.code==="ENOENT")continue;throw error;}
+    const constraint=path===".python-version"?text.trim():text.match(/^requires-python\s*=\s*["']([^"']+)["']/m)?.[1];
+    if(constraint)requirements.push({source:`${name}/${path}`,required:constraint});
+  }
+  const code=["import sys,json,platform,importlib.util,importlib.metadata,subprocess",
+    "def module(name):","    try: version=importlib.metadata.version(name)","    except importlib.metadata.PackageNotFoundError: version=None",
+    "    return {'available':importlib.util.find_spec(name) is not None,'version':version}",
+    "child=json.loads(subprocess.check_output([sys.executable,'-c','import sys,json,platform; print(json.dumps({\"executable\":sys.executable,\"version\":platform.python_version()}))'],text=True,timeout=5))",
+    "print(json.dumps({'executable':sys.executable,'version':platform.python_version(),'modules':{name:module(name) for name in json.loads(sys.argv[1])},'subprocess':child}))"].join("\n");
+  let observed;
+  try {observed=JSON.parse(execFileSync(process.env.PYTHON??"python3",["-c",code,JSON.stringify(modules)],{
+    cwd:workspaces.target,encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:10000,windowsHide:true}));}
+  catch {return {executable:null,version:null,modules:{},subprocess:null,requirements,issues:["Python interpreter, module discovery or subprocess preflight unavailable"]};}
+  if(!/^\d+\.\d+\.\d+$/.test(observed.version) || observed.subprocess?.executable!==observed.executable || observed.subprocess?.version!==observed.version)
+    issues.push("Python subprocess interpreter differs from the selected interpreter");
+  for(const requirement of requirements)if(!matchesNode(requirement.required.replaceAll(","," "),observed.version))issues.push(`Python requirement ${requirement.source} not met: ${requirement.required}`);
+  for(const name of modules)if(!observed.modules[name]?.available)issues.push(`Python module unavailable: ${name}`);
+  return {...observed,requirements,issues};
+}
+
+// Metadata only: never serialize diffs, lockfile contents, remote credentials or environment values.
+export async function collectWorkspace(root,{components={},checks=[],probeRemotes=false,python}={}) {
+  const workspaces={},discovery={};
+  const declarations={target:{directory:root},...components};
+  for(const [name,component] of Object.entries(declarations)) {
+    const directory=component.directory;
+    if(!directory)continue;
+    const locks={},toolchainFiles={};
+    for(const path of ["package-lock.json","pnpm-lock.yaml","yarn.lock","bun.lock","bun.lockb","uv.lock","poetry.lock","Cargo.lock","lake-manifest.json",
+      "lean-toolchain",".nvmrc",".node-version",".python-version",".tool-versions","package.json","pyproject.toml","requirements.txt"]) {
+      try { (path.includes("lock")?locks:toolchainFiles)[path]=hash(await readFile(join(directory,path))); }
+      catch(error) {if(error.code!=="ENOENT")throw error;}
+    }
+    const status=git(directory,["status","--porcelain=v1","-z","--untracked-files=all"]),untracked=[];
+    for(const path of git(directory,["ls-files","--others","--exclude-standard","-z"]).split("\0").filter(Boolean).sort()) {
+      try {untracked.push([path,hash(await readFile(join(directory,path)))]);} catch(error) {if(error.code!=="EISDIR")throw error;}
+    }
+    const patchSha256=hash(Buffer.concat([execFileSync("git",["diff","HEAD","--binary","--no-ext-diff","--no-textconv"],{cwd:directory,stdio:["ignore","pipe","pipe"],maxBuffer:64*1024*1024}),Buffer.from(JSON.stringify(untracked))]));
+    const gitlinks=Object.fromEntries(git(directory,["ls-files","--stage","-z"]).split("\0").flatMap(entry=>{
+      const match=entry.match(/^160000 ([a-f0-9]{40}) 0\t([\s\S]+)$/);return match?[[match[2],match[1]]]:[];
+    }));
+    const submodules={};
+    try {
+      const fields=git(directory,["config","--file",".gitmodules","--get-regexp","^submodule\\..*\\.(path|url)$"]),modules=new Map();
+      for(const line of fields.split("\n")) {
+        const match=line.match(/^submodule\.(.*)\.(path|url) (.*)$/);
+        if(match) {const entry=modules.get(match[1])??{};entry[match[2]]=match[3];modules.set(match[1],entry);}
+      }
+      for(const entry of modules.values())if(entry.path && entry.url)submodules[entry.path]=/^https:\/\/[^/@?#\s]+\/[^?#\s]+$/.test(entry.url)?entry.url:"unsupported_or_redacted";
+    } catch(error) {if(![1,128].includes(error.status))throw error;}
+    const remotes=[];
+    for(const url of [...new Set([component.authoritativeRemote,...(component.mirrors??[])].filter(Boolean))]) {
+      if(!/^https:\/\/[^/@?#\s]+\/[^?#\s]+$/.test(url))throw Error("Remote observations require credential-free HTTPS URLs");
+      const result={url,revision:git(directory,["rev-parse","HEAD"]),status:"not_probed",source:"caller_reported"};
+      if(probeRemotes) {
+        const temporary=await mkdtemp(join(tmpdir(),"governance-remote-"));
+        try {
+          const options={cwd:temporary,encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:20000,env:{...process.env,GIT_TERMINAL_PROMPT:"0",GCM_INTERACTIVE:"never"},windowsHide:true};
+          execFileSync("git",["init","--bare","--quiet"],options);
+          if(execFileSync("git",["ls-remote","--get-url",url],options).trim()!==url) {
+            result.status="unavailable";result.reason="remote_url_rewritten";
+          } else {
+            execFileSync("git",["-c","protocol.file.allow=never","-c","http.followRedirects=false","-c","core.hooksPath=/dev/null","fetch","--no-tags","--depth=1",url,result.revision],options);
+            result.status=execFileSync("git",["rev-parse","FETCH_HEAD"],options).trim()===result.revision?"fetchable":"unavailable";
+            if(url===component.authoritativeRemote && component.mergeRef) {
+              result.mergeRef=component.mergeRef;
+              // An ancestry result requires history, not a shallow tip or existence on a mirror.
+              execFileSync("git",["-c","protocol.file.allow=never","-c","http.followRedirects=false","fetch","--no-tags","--unshallow",url,component.mergeRef],options);
+              try {execFileSync("git",["merge-base","--is-ancestor",result.revision,"FETCH_HEAD"],options);result.merged=true;}
+              catch(error) {if(error.status===1)result.merged=false;else throw error;}
+            }
+          }
+        } catch {result.status="unavailable";result.reason="remote_fetch_or_ancestry_unavailable";}
+        finally {
+          if(dirname(temporary)!==resolve(tmpdir()))throw Error("Unexpected temporary remote workspace");
+          await rm(temporary,{recursive:true,force:true});
+        }
+      }
+      result.observedAt=new Date().toISOString();remotes.push(result);
+    }
+    workspaces[name]={revision:git(directory,["rev-parse","HEAD"]),dirty:Boolean(status),patchSha256,statusSha256:hash(status),locks,toolchainFiles,gitlinks,submodules,remotes};
+  }
+  for(const check of checks) {
+    const prepared=await preflight(check,root),files=[];
+    for(const path of [...new Set(prepared.testFiles.flatMap(entry=>entry.files))].sort())files.push([path,hash(await readFile(join(root,path)))]);
+    discovery[check.id]={count:files.length,sha256:hash(JSON.stringify(files)),commandSha256:hash(JSON.stringify(prepared.command))};
+  }
+  const toolchain={node:process.version,git:git(root,["--version"]),platform:process.platform,arch:process.arch};
+  if(python)Object.assign(toolchain,{python:python.version??"unavailable",pythonExecutableSha256:hash(python.executable??"unavailable"),pythonModulesSha256:hash(JSON.stringify(python.modules))});
+  for(const program of new Set(checks.map(check=>check.command[0])))if(["python3","python","cargo","rustc","lean","lake","npm","pnpm","yarn","bun","uv"].includes(program)) {
+    try {
+      const executable=program==="python3"?process.env.PYTHON??program:program;
+      const version=execFileSync(executable,["--version"],{cwd:root,encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:5000,windowsHide:true});
+      toolchain[program]=version.match(/\bv?\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?\b/)?.[0]??"version_unreported";
+    }catch {toolchain[program]="unavailable";}
+  }
+  return {source:"caller_reported",capturedAt:new Date().toISOString(),workspaces,discovery,toolchain};
+}
+
+export function compareCollections(previous,current) {
+  if(!previous || !current)return {status:"unreported",reusable:[],stale:[],source:"caller_reported"};
+  const reusable=[],stale=[];
+  for(const name of new Set([...Object.keys(previous.workspaces),...Object.keys(current.workspaces)])) {
+    const before=previous.workspaces[name],after=current.workspaces[name];
+    for(const field of ["revision","dirty","patchSha256","statusSha256","locks","toolchainFiles","gitlinks","submodules"])
+      (JSON.stringify(before?.[field])===JSON.stringify(after?.[field])?reusable:stale).push(`workspaces.${name}.${field}`);
+  }
+  for(const check of new Set([...Object.keys(previous.discovery),...Object.keys(current.discovery)]))
+    (JSON.stringify(previous.discovery[check])===JSON.stringify(current.discovery[check])?reusable:stale).push(`discovery.${check}`);
+  (JSON.stringify(previous.toolchain)===JSON.stringify(current.toolchain)?reusable:stale).push("toolchain");
+  return {status:stale.length?"stale":"reusable",reusable,stale,source:"caller_reported",
+    instructions:stale.length?"Recollect and rerun affected checks; matching fields alone do not certify method conclusions.":"Version bindings match; reuse remains caller-reported."};
+}
+
+export function makeRecoveryPackage(receipt) {
+  if(receipt?.error || receipt?.result?.isError || receipt?.isError)throw Error("Cannot save a failed MCP response as recovery state");
+  const result=receipt?.result??receipt;
+  const data=result?.structuredContent??(Array.isArray(result?.content)?JSON.parse(result.content.find(block=>block.type==="text")?.text??"null"):result);
+  if(data?.format==="governance-recovery/1") {
+    const {sha256,...payload}=data;if(sha256!==hash(JSON.stringify(payload)))throw Error("Recovery checksum mismatch");return data;
+  }
+  if(!data?.checkpoint?.target || !data.checkpoint.skillVersions)throw Error("A recovery package requires a checkpoint; retain the existing package for an unchanged status");
+  const checkpoint=data.checkpoint,target=checkpoint.target;
+  const evidencePaths=[...(checkpoint.evidence??[]).map(item=>item.reference),
+    ...(checkpoint.steps??[]).flatMap(step=>step.outputs.flatMap(output=>output.evidence??[])),
+    ...[...(checkpoint.coverage??[]),...(checkpoint.checks??[])].flatMap(item=>item.evidence),
+    ...(checkpoint.execution?.checks??[]).flatMap(check=>[...check.artifacts,...check.assertions.flatMap(assertion=>[...assertion.evidence,...(assertion.coverage?.evidence??[])])])];
+  const pack={format:"governance-recovery/1",savedAt:new Date().toISOString(),source:"caller_reported",independentlyVerified:false,
+    request:{repository:target.repository,...(target.pullRequest?{pullRequest:target.pullRequest}:{ref:target.ref??target.revision}),action:"resume",checkpoint},
+    next:data.next??null,receipt:data.receipt,resourceHashes:data.resourceHashes??{library:checkpoint.libraryVersion,skills:checkpoint.skillVersions,stepContracts:checkpoint.stepContracts},
+    evidencePaths:[...new Set(evidencePaths)],requiresExternalContext:checkpoint.context?.source==="caller_reported",
+    ...(data.previousCheckpoint?{previousCheckpoint:data.previousCheckpoint}:{}),
+    instructions:"Save this JSON immediately after a meaningful checkpoint. Resume with request and fresh capabilities/workspace. External context must be reread and supplied explicitly; saved evidence paths are references, not embedded files. The checksum detects accidental changes, not authenticity."};
+  // Serialize once so optional undefined fields do not change the checksum after a JSON round trip.
+  const payload=JSON.parse(JSON.stringify(pack));return {...payload,sha256:hash(JSON.stringify(payload))};
+}
+
+async function recoveryCommand(args) {
+  if(args[0]==="--recover") {
+    if(!args[1] || ![2,4].includes(args.length) || args.length===4 && args[2]!=="--external-context")throw Error("Use --recover package.json [--external-context fresh-context.json]");
+    const pack=JSON.parse(await readFile(resolve(args[1]),"utf8")),{sha256,...payload}=pack;
+    if(pack.format!=="governance-recovery/1" || sha256!==hash(JSON.stringify(payload)))throw Error("Recovery format or checksum mismatch");
+    if(pack.requiresExternalContext && args[2]!=="--external-context")throw Error("External recovery requires --external-context with freshly read fixed context");
+    const request={...pack.request,...(args[2]?{externalContext:JSON.parse(await readFile(resolve(args[3]),"utf8"))}:{})};
+    return {resumeRequest:request,next:pack.next};
+  }
+  if(!args[1] || ![2,4].includes(args.length) || args.length===4 && args[2]!=="--receipt")throw Error("Use --save-recovery package.json [--receipt response.json], or pipe one MCP response on stdin");
+  let raw="";
+  if(args[2])raw=await readFile(resolve(args[3]),"utf8");
+  else for await(const chunk of process.stdin) {raw+=chunk;if(Buffer.byteLength(raw)>2_000_000)throw Error("Recovery input exceeds 2 MB");}
+  const data=JSON.parse(raw);
+  const pack=data.format==="governance-recovery/1"?data:makeRecoveryPackage(data);
+  const {sha256,...payload}=pack;if(sha256!==hash(JSON.stringify(payload)))throw Error("Recovery checksum mismatch");
+  const path=resolve(args[1]);if(path.split(/[\\/]/).includes(".git"))throw Error("Do not save recovery state inside .git");
+  await mkdir(dirname(path),{recursive:true});await writeFile(path,JSON.stringify(pack,null,2)+"\n");
+  return {recoveryFile:path,sha256:pack.sha256};
+}
+
 export async function verifyProject(args = process.argv.slice(2), root = process.cwd()) {
+  if(["--save-recovery","--recover"].includes(args[0]))return recoveryCommand(args);
   const features = [], components = {}, inputVersions = {};
-  let output, planOnly = false, baseRevision;
+  let output, planOnly = false, baseRevision, collectOnly=false, probeRemotes=false,previousFile;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--plan") { planOnly = true; continue; }
+    if (arg === "--collect") {collectOnly=true;continue;}
+    if (arg === "--probe-remotes") {probeRemotes=true;continue;}
+    if (arg === "--previous") {previousFile=resolve(args[++index]);continue;}
     if (arg === "--output") { output = resolve(args[++index]); continue; }
     if (arg === "--base") { baseRevision = args[++index]; if (!/^[a-f0-9]{40}$/.test(baseRevision ?? "")) throw Error("Use a full base commit"); continue; }
     if (arg === "--component" || arg === "--input") {
@@ -88,7 +258,21 @@ export async function verifyProject(args = process.argv.slice(2), root = process
     if (arg.startsWith("--")) throw Error(`Unknown option: ${arg}`);
     features.push(arg);
   }
-  const raw = await readFile(join(root,"governance.json"),"utf8"), manifest = JSON.parse(raw);
+  let raw;
+  try {raw=await readFile(join(root,"governance.json"),"utf8");}
+  catch(error) {if(!collectOnly || error.code!=="ENOENT")throw error;raw=JSON.stringify({features:[],checks:[]});}
+  const manifest = JSON.parse(raw);
+  const collectorComponents=Object.fromEntries(Object.entries(manifest.components??{}).map(([name,declaration])=>[name,{...declaration,directory:components[name]}]));
+  if(collectOnly) {
+    if(new Set(features).size!==features.length || features.some(id=>!manifest.features.some(feature=>feature.id===id)))throw Error("Unknown or duplicate feature");
+    const collectedChecks=features.length?manifest.checks.filter(check=>manifest.features.some(feature=>features.includes(feature.id) && feature.checks.includes(check.id))):manifest.checks;
+    const python=await pythonPreflight(manifest,{target:root,...components},collectedChecks);
+    const collection=await collectWorkspace(root,{components:collectorComponents,checks:collectedChecks,probeRemotes,python});
+    const prior=previousFile?JSON.parse(await readFile(previousFile,"utf8")):undefined;
+    const artifact={collection,evidenceReuse:compareCollections(prior?.collection??prior?.report?.execution?.workspace,collection)};
+    if(output) {await mkdir(output,{recursive:true});await writeFile(join(output,"workspace.json"),JSON.stringify(artifact,null,2)+"\n");}
+    return artifact;
+  }
   if (manifest.outputDirectory !== undefined && (typeof manifest.outputDirectory !== "string" ||
     !/^[\w./-]{1,200}$/.test(manifest.outputDirectory) || manifest.outputDirectory.startsWith("/") ||
     manifest.outputDirectory.split("/").some(part => ["..",".git",""].includes(part)))) throw Error("Use a repository-relative output directory");
@@ -114,8 +298,9 @@ export async function verifyProject(args = process.argv.slice(2), root = process
   const capture = (name, directory, expectedRepository) => {
     const origin = git(directory,["remote","get-url","origin"]);
     const match = origin.match(/(?:github\.com[:/])([^/]+\/[^/]+?)(?:\.git)?$/);
-    if (!match) throw Error("Expected a GitHub origin");
-    const repository = match[1];
+    const declaration=manifest.components?.[name];
+    const repository = match?.[1]??(expectedRepository && [declaration?.authoritativeRemote,...(declaration?.mirrors??[])].includes(origin)?expectedRepository:undefined);
+    if (!repository) throw Error("Expected a GitHub origin or a declared companion authoritative/mirror remote");
     if (expectedRepository && repository.toLowerCase() !== expectedRepository.toLowerCase()) throw Error(`Wrong repository for ${name}`);
     targets[name] = {repository,revision:git(directory,["rev-parse","HEAD"])};
     if (git(directory,["status","--porcelain","--untracked-files=normal"])) issues.push(`Uncommitted ${name} workspace; commit before claiming coverage of a remote revision`);
@@ -132,7 +317,7 @@ export async function verifyProject(args = process.argv.slice(2), root = process
   }
   for (const name of manifest.inputs ?? []) if (!inputVersions[name]) issues.push(`Missing --input ${name}=version`);
   const requirements=[];
-  if(manifest.toolchain!==undefined && (typeof manifest.toolchain.node!=="string" || !manifest.toolchain.node.trim() || manifest.toolchain.node.length>200)) throw Error("Declare a Node version constraint");
+  if(manifest.toolchain?.node!==undefined && (typeof manifest.toolchain.node!=="string" || !manifest.toolchain.node.trim() || manifest.toolchain.node.length>200)) throw Error("Declare a Node version constraint");
   if(manifest.toolchain?.node) requirements.push({source:"governance.json/toolchain.node",required:manifest.toolchain.node});
   for(const [name,directory] of Object.entries(workspaces)) for(const path of [".nvmrc",".node-version","package.json"]) {
     let text;
@@ -145,11 +330,14 @@ export async function verifyProject(args = process.argv.slice(2), root = process
     }
   }
   for(const requirement of requirements) if(!matchesNode(requirement.required)) issues.push(`Node requirement ${requirement.source}: ${requirement.required}; actual ${process.version} (${process.execPath}). Version mismatch or unsupported constraint.`);
+  const python=await pythonPreflight(manifest,workspaces,checks);
+  if(python)issues.push(...python.issues);
   const preflights=await Promise.all(checks.map(check=>preflight(check,root)));
+  const workspace=await collectWorkspace(root,{components:collectorComponents,checks,probeRemotes,python});
   const runnerSha256=hash((await readFile(new URL(import.meta.url),"utf8")).replaceAll("\r\n","\n"));
   const identity = {manifestSha256:hash(raw),runnerSha256,targets:sorted(targets),features:selected,inputVersions:sorted(inputVersions)};
-  const plan = {...identity,identity:hash(JSON.stringify(identity)),checks,issues,
-    preflight:{node:process.version,executable:process.execPath,requirements,checks:preflights}};
+  const plan = {...identity,identity:hash(JSON.stringify(identity)),checks,issues,workspace,
+    preflight:{node:process.version,executable:process.execPath,requirements,...(python?{python}:{}),checks:preflights}};
   if (planOnly) return {plan};
   await mkdir(output,{recursive:true});
   const results = [];
@@ -157,7 +345,8 @@ export async function verifyProject(args = process.argv.slice(2), root = process
   // Secrets are inherited by the child, never serialized or printed by this runner.
   const env = {...process.env};
   const pathKey=Object.keys(env).find(key=>key.toLowerCase()==="path")??"PATH";
-  env[pathKey]=`${dirname(process.execPath)}${delimiter}${env[pathKey]??""}`;
+  env[pathKey]=`${[dirname(process.execPath),...(python?.executable?[dirname(python.executable)]:[])].join(delimiter)}${delimiter}${env[pathKey]??""}`;
+  if(python?.executable)env.PYTHON=python.executable;
   if (workspaces.web) env.TEST_WEB_DIRECTORY = workspaces.web;
   if (workspaces.api) env.TEST_API_DIRECTORY = workspaces.api;
   for (const check of checks) {
@@ -176,7 +365,7 @@ export async function verifyProject(args = process.argv.slice(2), root = process
       const file = await open(log,"w");
       await file.write(`Preflight: ${JSON.stringify({node:process.version,requirements,testFiles:prepared.testFiles,command:prepared.command})}\n`);
       const [program,...commandArgs] = prepared.command;
-      const executable = program === "node" ? process.execPath : program === "python3" ? env.PYTHON ?? program : program;
+      const executable = program === "node" ? process.execPath : ["python3","python"].includes(program) ? env.PYTHON ?? program : program;
       const result = await new Promise(resolveResult => {
         const child = spawn(executable,commandArgs,{cwd:root,env,stdio:["ignore",file.fd,file.fd],windowsHide:true,timeout:check.timeoutSeconds*1000,killSignal:"SIGKILL"});
         child.once("error",error => resolveResult({error}));
@@ -212,21 +401,28 @@ export async function verifyProject(args = process.argv.slice(2), root = process
       issues.push(`${name} changed while checks ran`);
     }
   }
-  const report = {summary:"Project verification execution; read individual checks and logs.",execution:{identity:plan.identity,runnerSha256,checks:results}};
+  const afterPython=python?await pythonPreflight(manifest,workspaces,checks):undefined;
+  const afterWorkspace=await collectWorkspace(root,{components:collectorComponents,checks,python:afterPython});
+  const evidenceReuse=compareCollections(workspace,afterWorkspace);
+  if(evidenceReuse.status==="stale") for(const result of results) {
+    result.status="incomplete";result.failureType="environment";result.preflight.issues.push("Workspace or discovered tests changed during execution");
+    for(const assertion of result.assertions)assertion.status="incomplete";
+  }
+  const report = {summary:"Project verification execution; read individual checks and logs.",execution:{identity:plan.identity,runnerSha256,checks:results,workspace,...(python?{python}:{})}};
   const categories=[...new Set(checks.map(check=>check.category).filter(Boolean))];
   if(categories.length) report.coverage=categories.map(category=> {
     const group=results.filter(result=>checks.find(check=>check.id===result.check).category===category);
     return {category,status:group.some(result=>result.status==="failed")?"failed":group.every(result=>result.status==="passed")?"passed":
       group.some(result=>result.failureType==="environment")?"blocked":"not_run",summary:"Declared check category; inspect per-check evidence and limits.",evidence:group.flatMap(result=>result.artifacts).slice(0,4)};
   });
-  const artifact = {plan,report,executionFile:join(output,"execution.json"),status:results.every(result => result.status === "passed") ? "passed" : results.some(result => result.status === "failed") ? "failed" : "incomplete"};
+  const artifact = {plan,report,evidenceReuse,executionFile:join(output,"execution.json"),status:results.every(result => result.status === "passed") ? "passed" : results.some(result => result.status === "failed") ? "failed" : "incomplete"};
   await writeFile(join(output,"execution.json"),JSON.stringify(artifact,null,2)+"\n");
   return artifact;
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   verifyProject().then(result => {
-    if (result.plan && !result.report) process.stdout.write(JSON.stringify(result,null,2)+"\n");
+    if (!result.report) process.stdout.write(JSON.stringify(result,null,2)+"\n");
     else process.stdout.write(`Evidence: ${result.executionFile} (${result.status})\n`);
     if (result.status && result.status !== "passed") process.exitCode = 1;
   }).catch(error => { console.error(error.message); process.exitCode = 1; });

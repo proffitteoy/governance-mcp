@@ -108,7 +108,7 @@ externalContext 可直接作为私仓接入方式，也可在 GitHub 不可用�
 
 ## 报告与续接
 
-用户要求的验证必须在开始任务时通过 `requiredChecks` 明确声明，例如 `{"requiredChecks":["http","remote_lean"]}`。支持六个既有证据类别及 `remote_lean`；批量请求可共享要求，也可在每个目标条目独立声明。省略续接参数时保留 checkpoint 中的要求，显式改变要求会返回 `context_changed`，旧报告不能直接转移。
+用户要求的验证必须在开始任务时通过 `requiredChecks` 明确声明，例如 `{"requiredChecks":["http","remote_lean"]}`。支持六个既有证据类别及 `remote_lean`；批量请求可共享要求，也可在每个目标条目独立声明。省略续接参数时保留 checkpoint 中的要求；可以增加要求，不能通过 resume、record 或 replan 删除旧要求。增加要求会使普通续接返回 `context_changed`；可审计的方法迁移使用下述 replan。
 
 类别要求由 `report.coverage` 对应条目满足；远程 Lean 通过独立的 `report.checks` 记录，例如：
 
@@ -127,6 +127,61 @@ record必须带checkpoint和report；其它action附report也必须带checkpoint
 能力来自当前声明。未报告为unreported，缺项为capability_required；整个计划合并主技能、辅助技能和选定playbook的要求。续接省略声明保留缺项，历史可用声明仍降为unreported。状态优先级为context_changed、context_required、capability_required、verification_failed、verification_required、report_incomplete及动作状态；细节分别在verification、execution、requiredVerification、reportValidation中保留。
 
 HTTP请求体限制32KiB，报告最多16个步骤、每步12个产物，每个摘要1000字符、每个产物1–4个500字符证据引用。旧summary/findings仍可保存，但不足以完成最低流程。证据引用是客户端声明，服务不检查其真实性或存在性。
+
+## 精简回执和共享证据
+
+`status`、`record` 默认 `responseMode=compact`；其它动作默认 full。compact 返回状态、并列 `receipt`、缺项、`next`、`changes` 和 `resourceHashes`，省略完整计划、技能目录和适配说明。record 保留一份可续接 checkpoint；status 没有状态变化时返回 `checkpointUnchanged=true` 和摘要，调用方继续保存原 checkpoint。需要详情时按 `details.arguments` 重新传入保存的 checkpoint；外部模式仍须重新提交 externalContext，并可重新声明当前能力。
+
+`receipt` 始终并列展示 methods、verificationScope、requiredVerification、projectVerification、evidenceSource、unconfigured、blockers、本地绑定和组合状态。`complete` 的范围仍是已声明要求，不能盖过未配置项。当前通用报告没有受信 CI/执行器结果获取通道；包括 `source=ci` 的声明都不提升独立验证可信度。
+
+首次 `governance_get_skill` 仍返回完整技能原文；公共adapter默认只返回摘要和readWith，首次按引用读取或用responseMode=full展开一次。保存已完整读取的 SHA-256 后，可以通过 `knownHashes` 声明保留的技能和adapter摘要；仅匹配的原文被省略，并标记contentUnchanged。未知或改变的技能原文仍完整返回。
+
+报告可以把具体观察、命令或结果保存为 `report.evidence`，再从多个结论引用。例如一个共享对象为：
+
+```json
+{"id":"unit","kind":"command","summary":"定向测试退出码为0","reference":"audit/unit.log","command":["node","--test"],"exitCode":0}
+```
+
+步骤产物可写成 `{"name":"verification_verdict","summary":"对应性质通过","evidenceRefs":["unit"]}`，或仅包含 name 和 evidenceRefs。完整步骤仍须携带 skill、真实 sha256、status 和全部具名 outputs。共享对象最多64项，id唯一；每个产物引用1–4个实际对象，可选sha256绑定工件内容。旧 summary/evidence 格式继续兼容。不要求不同产物使用不同措辞，也不把引用完整性当成语义证明。
+
+## 可直接保存的恢复包
+
+单目标的任意workflow动作可选 `responseMode=recovery`，返回独立的governance-recovery/1 JSON。包内request包含一次checkpoint，固定目标提交、方法/资源版本、已完成步骤和必需检查；另有next、证据路径列表、并列范围摘要及防误改checksum，不嵌入完整技能和证据文件。批量任务按目标分别导出。
+
+客户端在完成有意义的步骤、阶段切换或交还用户前立即落盘，不能依赖对话输出长期保留。可保存structuredContent本身，或使用共享执行器处理原始MCP/REST返回：
+
+```sh
+node /absolute/verify-project.mjs --save-recovery /absolute/ignored/recovery.json --receipt /absolute/response.json
+node /absolute/verify-project.mjs --recover /absolute/ignored/recovery.json
+```
+
+也可把一份原始返回经stdin传给--save-recovery。保存器拒绝失败的RPC/MCP结果，只选structuredContent或一份文本，不重复拼接。普通含checkpoint回执也能直接保存为恢复包；无变化status没有checkpoint时保留已有包，或明确请求recovery模式重新导出。恢复命令输出resumeRequest供调用，重新报告当前能力和工作树；省略当前能力不会把历史可用性当成当前事实。
+
+恢复GitHub目标会重新读取当前引用并检测漂移。外部上下文必须先重新读取固定资料，通过 `--recover package.json --external-context fresh-context.json` 显式补交；包本身不会把旧外部资料宣称为新观察。checksum只检测意外修改，不认证调用方陈述或证据真实性。
+
+## 堆叠PR分析
+
+```json
+{"repository":"owner/repo","section":"stack","limit":20}
+```
+
+将该参数传给governance_read_context。返回当前页开放PR、最多8个补查父分支、依赖边、父提交是否被子PR包含、每个开放head是否已在固定默认分支中，以及依赖顺序和afterMerge处理计划。分析区分PR状态和提交祖先关系：一个开放PR的head已经进入main，不代表GitHub会自动关闭它；父PR已合并，子PR的base仍可能指向中间分支。
+
+afterMerge只建议先合并父项、核对已覆盖提交、重新比较diff后关闭或改base，并刷新版本/相关验证，不执行GitHub写操作。squash/rebase后的内容等价不能从提交祖先关系推断。默认分支SHA、PR head/base和查询范围随结果返回；按next分页，默认分支或预期目标变化时拒绝跨版本续页。分页、父项不明、预算耗尽或比较失败都明确保留unknown/missing，不能称为完整依赖图。
+
+## 可审计重规划
+
+选择方法有误时，传 `action=replan`、原 checkpoint、新 task/additionalSkills 和非空 replanReason；本次不同时提交新报告。例如目标改为 `task=refactor`，说明“行为保持重构，没有已证实的缺陷”。
+
+返回 replan 中的方法 added/removed、reused/invalidated、原因、可复用证据、保留的检查，以及 previousCheckpoint。调用方保存完整旧 checkpoint；新 checkpoint 只保留最近一次转换及旧状态哈希，避免历史无限膨胀。审计仍是 caller_reported。
+
+复用要求目标、上下文、资源库、项目组合及本地采集绑定一致，并且步骤合约摘要匹配；摘要包含原文、具名产物、能力、前置资料和 playbook。同一技能原文不保证 fix/refactor 的执行义务相同。旧 checkpoint 没有步骤合约摘要时保守要求重做。用户 requiredChecks 不能减少，已有项目功能验收范围不能缩小；源版本变化会列明失效并清除覆盖。
+
+## 能力的当前状态
+
+旧 capabilities 数组继续兼容。可选 capabilityStates 提供逐项 capability、supported、available、observed、ISO时间 observedAt、来源 source，以及 reason/expiresAt。支持某能力、当前可调用及本次已观察是不同字段；observed也是调用方声明。当前状态覆盖静态列表；不支持、额度耗尽、不可用或过期均保留缺项。观察最多有效5分钟，expiresAt可缩短期限；长期工作应在开始相应方法前刷新状态。
+
+cross_vendor_models明确表示可调用另一厂商；current_session_transcript明确表示可以读取本次会话完整记录。multiple_models/session_history不自动满足这两项。show-me-your-work及依赖其完整审计的方法在开始前暴露这些要求。省略当前能力声明时仍不把旧可用性提升为当前事实。
 
 ## 验收范围
 
