@@ -100,10 +100,10 @@ architecture_refactor最低读取/启动顺序为how → architect → figure-it
 只报告通用执行结果、行为测试或结构草图，缺少上述产物时仍为report_incomplete。完整报告仍是caller_reported，服务不把引用当成独立验证。
 
 ```json
-{"name":"governance_workflow","arguments":{"target":"owner/repo","task":"architecture_refactor","action":"start","capabilities":["command_execution","subagents","session_history","multiple_models"]}}
+{"name":"governance_workflow","arguments":{"target":"owner/repo","task":"architecture_refactor","action":"start","capabilities":["command_execution","subagents","current_session_transcript","cross_vendor_models"]}}
 ```
 
-capabilities只声明当前真实能力。完整figure-it-out审计需要会话记录、子代理和多模型能力；缺项返回capability_required，调用方说明降级范围。原文中的外部提交与PR步骤仍按用户授权执行。
+capabilities只声明当前真实能力。完整figure-it-out审计需要本次会话transcript、子代理和跨厂商模型能力；session_history和multiple_models不能替代这两项精确要求。缺项返回capability_required，调用方说明降级范围。原文中的外部提交与PR步骤仍按用户授权执行。
 
 ## 一次具体调用
 
@@ -346,11 +346,11 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 ### pstack/figure-it-out
 
 - 输入：普通playbook覆盖不了的大型或跨阶段任务；实际范围、风险、可证伪完成标准和现有验证路径。
-- 能力：repository_read、command_execution、session_history、subagents、multiple_models；执行边界：workspace_write。
+- 能力：repository_read、command_execution、current_session_transcript、subagents、cross_vendor_models；执行边界：workspace_write。
 - 配套必读：[pstack/skills/poteto-mode/SKILL.md](../pstack/skills/poteto-mode/SKILL.md)；[pstack/skills/show-me-your-work/SKILL.md](../pstack/skills/show-me-your-work/SKILL.md)。
 - 调用：先完成范围、完成判据和风险强度定义。 设计独立可验证小单元，优先解决最高风险未知。 先建验证和baseline，再按假设-最小改动-测量-保留或撤销循环。 复用show-me-your-work记录并审计每个决策点。 按最初判据检查整个真实交付物并报告未完项。
 - 最低产物：`done_predicate`：外部可检查的完成判据；`quantified_scope`：粗略工作单元、成本和实际blockers；`rigor_level`：与风险对应的检查门和工件；`designed_playbook`：先于实现形成的具体phase列表；`decision_trail`：贯穿运行的规范决策日志；`verification_verdict`：各单元和整体实际工件的结果；`open_work`：未通过或未验证部分。
-- 限制：一向门设计条件读pstack/skills/architect/SKILL.md及必要arena。 session_history/subagents/multiple_models来自完整show-me-your-work审计要求，不能只生成一个TSV便宣称完成整套流程。 不要用于已有简单playbook能覆盖的任务；外部提交、PR仍需相应git_write/github_write和授权。
+- 限制：一向门设计条件读pstack/skills/architect/SKILL.md及必要arena。 current_session_transcript/subagents/cross_vendor_models来自完整show-me-your-work审计要求，不能只生成一个TSV便宣称完成整套流程。 不要用于已有简单playbook能覆盖的任务；外部提交、PR仍需相应git_write/github_write和授权。
 
 ### pstack/how
 
@@ -418,7 +418,7 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 ### pstack/show-me-your-work
 
 - 输入：多阶段或无人值守运行的实际决策和证据；当前运行的transcript以及宿主真实跨厂商评审能力。
-- 能力：command_execution、session_history、subagents、multiple_models；执行边界：workspace_write。
+- 能力：command_execution、current_session_transcript、subagents、cross_vendor_models；执行边界：workspace_write。
 - 配套必读：[pstack/skills/show-me-your-work/references/decision-log-template.tsv](../pstack/skills/show-me-your-work/references/decision-log-template.tsv)；[pstack/skills/unslop/SKILL.md](../pstack/skills/unslop/SKILL.md)；[pstack/skills/poteto-mode/SKILL.md](../pstack/skills/poteto-mode/SKILL.md)。
 - 调用：建立一个规范日志，只记录决策和检查点。 每次追加前识别自己的run范围与其他run的start行。 结束前只审计自己运行的transcript和日志区间，核对证据实际存在。 由真实另一厂商模型审查，输出Attention及其模型身份。
 - 最低产物：`decision_trail`：append-only TSV；每行有时间、阶段、决策、原因、证据指针和结果；`transcript_audit`：每一行与本运行真实行为及证据核对，错误仅用新行更正；`cross_vendor_review`：另一厂商模型检查trail与transcript的实际结果；`attention_flags`：指向具体行或时刻的风险、证据缺口及未验证事项。
