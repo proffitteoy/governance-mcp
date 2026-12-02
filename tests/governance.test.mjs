@@ -10,6 +10,157 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { govern,readContext,getSkill,normalizeTarget,githubClient } from "../src/coordinator.mjs";
 import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog } from "../src/skills.mjs";
+import { verifyProject, makeRecoveryPackage } from "../scripts/verify-project.mjs";
+
+test("compact receipts preserve resumability, show scope and avoid repeating unchanged checkpoints",async()=>{
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"]};
+  const start=await govern({...input,action:"start"},options);
+  const report={summary:"Source mapped",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed source",evidence:["audit/source.md"]}))}))};
+  const request={...input,action:"record",checkpoint:start.checkpoint,report};
+  const compact=await govern(request,options),full=await govern({...request,responseMode:"full"},options);
+  assert.deepEqual(compact.checkpoint,full.checkpoint);
+  assert.equal(compact.plan,undefined);assert.equal(compact.skills,undefined);
+  assert.equal(compact.receipt.methods,"complete");assert.equal(compact.receipt.evidenceSource,"caller_reported");
+  assert.ok(compact.receipt.unconfigured.includes("project_verification"));
+  assert.equal(compact.completion.status,"methods_only");assert.equal(compact.independentlyVerified,false);
+  assert.ok(JSON.stringify(compact).length<JSON.stringify(full).length*0.5);
+  const status=await govern({...input,action:"status",checkpoint:compact.checkpoint},options);
+  assert.equal(status.checkpointUnchanged,true);assert.equal(status.checkpoint,undefined);
+  assert.deepEqual(status.changes,{updated:[],removed:[]});
+  assert.equal(status.resourceHashes.library,start.checkpoint.libraryVersion);
+  const details=await govern({...status.details.arguments,checkpoint:compact.checkpoint,capabilities:input.capabilities},options);
+  assert.deepEqual(details.plan,start.plan);
+});
+
+test("shared observations replace repetitive output prose while dangling or duplicated evidence is rejected",async()=>{
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"]};
+  const start=await govern(input,options);
+  const evidence=[{id:"source",kind:"observation",summary:"Source map and ownership inspected",reference:"src/module.mjs:12"},
+    {id:"test",kind:"command",summary:"Same summary is allowed",reference:"audit/test.log",command:["node","--test"],exitCode:0}];
+  const report={summary:"Shared observations",evidence,steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map((name,index)=>({name,evidenceRefs:[index%2?"test":"source"]}))}))};
+  const record=patch=>govern({...input,action:"record",checkpoint:start.checkpoint,report:{...report,...patch}},options);
+  const saved=await record({});
+  assert.equal(saved.reportValidation.status,"complete");assert.deepEqual(saved.checkpoint.evidence,evidence);
+  assert.equal(saved.checkpoint.steps[0].outputs[0].summary,undefined);
+  await assert.rejects(record({evidence:evidence.slice(1)}),/Unknown shared evidence/);
+  await assert.rejects(record({evidence:[...evidence,evidence[0]]}),/duplicate shared evidence/);
+  await assert.rejects(record({evidence:[{...evidence[0],independentlyVerified:true},evidence[1]]}),/Unexpected/);
+});
+
+test("replan audits fix-to-refactor changes, reuses stable methods and preserves user checks",async()=>{
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"fix",capabilities:["subagents","command_execution"],requiredChecks:["http"]};
+  const start=await govern(input,options),report={summary:"Prior execution",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed phase",evidence:["audit/phase.md"]}))}))};
+  const saved=await govern({...input,action:"record",checkpoint:start.checkpoint,report},options);
+  const request={repository:state.repository,action:"replan",task:"refactor",checkpoint:saved.checkpoint,replanReason:"Behavior-preserving refactor; no bug was established"};
+  const replanned=await govern(request,options);
+  assert.equal(replanned.status,"replanned");assert.equal(replanned.checkpoint.task,"refactor");
+  assert.deepEqual(replanned.checkpoint.requiredChecks,["http"]);
+  assert.ok(replanned.replan.reused.includes("pstack/how"));
+  assert.ok(replanned.replan.invalidated.some(item=>item.skill==="pstack/poteto-mode"));
+  assert.ok(!replanned.checkpoint.steps.some(item=>item.skill==="pstack/poteto-mode"));
+  assert.deepEqual(replanned.previousCheckpoint,saved.checkpoint);
+  assert.match(replanned.replan.previousCheckpointSha256,/^[a-f0-9]{64}$/);
+  assert.equal(replanned.completion.status,"methods_pending");
+  await assert.rejects(govern({...request,requiredChecks:[]},options),/Preserve all user-required/);
+  await assert.rejects(govern({...request,replanReason:""},options),/replanReason/);
+  state.revision="e".repeat(40);
+  const drift=await govern(request,options);assert.deepEqual(drift.replan.reused,[]);
+});
+
+test("current capability observations override static support and do not imply cross-vendor or transcript access",async()=>{
+  const old=getSkill({name:"pstack/show-me-your-work",capabilities:["command_execution","subagents","multiple_models","session_history"]});
+  assert.ok(old.execution.missing.includes("cross_vendor_models"));assert.ok(old.execution.missing.includes("current_session_transcript"));
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"]};
+  const observation={capability:"subagents",supported:true,available:false,observed:true,observedAt:new Date().toISOString(),source:"host quota check",reason:"thread quota exhausted"};
+  const blocked=await govern({...input,capabilityStates:[observation]},options);
+  assert.equal(blocked.status,"capability_required");assert.equal(blocked.execution.details.find(item=>item.capability==="subagents").available,false);
+  assert.ok(blocked.receipt.blockers.some(item=>item.capability==="subagents"));
+  const stale=await govern({...input,capabilityStates:[{...observation,available:true,observedAt:new Date(Date.now()-360000).toISOString()}]},options);
+  assert.equal(stale.status,"capability_required");assert.ok(stale.execution.details.some(item=>item.reason==="capability_observation_expired"));
+  const resumed=await govern({repository:state.repository,action:"resume",checkpoint:blocked.checkpoint},options);
+  assert.equal(resumed.status,"capability_required");
+  const current=await govern({...input,capabilityStates:[{...observation,available:true}]},options);
+  assert.equal(current.execution.status,"reported_available");assert.equal(current.independentlyVerified,false);
+  await assert.rejects(govern({...input,capabilityStates:[{...observation,supported:false,available:true}]},options),/Capability state/);
+});
+
+test("known hashes omit only retained matching skill and adapter originals",()=>{
+  const compact=getSkill({name:"pstack/architect"});assert.ok(compact.content);assert.equal(compact.adapter.content,undefined);
+  assert.equal(compact.adapter.readWith.arguments.path,"governance/client.md");
+  const initial=getSkill({name:"pstack/architect",responseMode:"full"});assert.ok(initial.content);assert.ok(initial.adapter.content);
+  const repeated=getSkill({name:"pstack/architect",knownHashes:[initial.sha256,initial.adapter.sha256]});
+  assert.equal(repeated.content,undefined);assert.equal(repeated.contentUnchanged,true);assert.equal(repeated.adapter.content,undefined);
+  const different=getSkill({name:"pstack/how",knownHashes:[initial.sha256,initial.adapter.sha256]});
+  assert.ok(different.content);assert.equal(different.adapter.content,undefined);
+});
+
+test("recovery packages save one checkpoint, restore completed steps and require fresh external context",async()=>{
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"],requiredChecks:["http"]};
+  const start=await govern(input,options),report={summary:"Methods completed; HTTP remains",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed fixed source",evidence:["audit/source.md"]}))}))};
+  const pack=await govern({...input,action:"record",responseMode:"recovery",checkpoint:start.checkpoint,report},options);
+  assert.equal(pack.format,"governance-recovery/1");assert.equal(pack.checkpoint,undefined);
+  assert.equal(pack.request.checkpoint.steps[0].status,"completed");assert.deepEqual(pack.evidencePaths,["audit/source.md"]);
+  assert.equal(pack.next.check,"http");assert.equal(pack.independentlyVerified,false);
+  const root=mkdtempSync(resolve(tmpdir(),"governance-recovery-")),path=resolve(root,"recovery.json"),raw=resolve(root,"response.json");
+  writeFileSync(raw,JSON.stringify({result:{content:[{type:"text",text:JSON.stringify(pack)}],structuredContent:pack}}));
+  assert.equal((await verifyProject(["--save-recovery",path,"--receipt",raw])).recoveryFile,path);
+  const restored=await verifyProject(["--recover",path]);
+  const resumed=await govern({...restored.resumeRequest,capabilities:input.capabilities},options);
+  assert.equal(resumed.reportValidation.status,"complete");assert.equal(resumed.next.check,"http");
+  const tampered=JSON.parse(readFileSync(path,"utf8"));tampered.request.checkpoint.requiredChecks=[];
+  writeFileSync(path,JSON.stringify(tampered));await assert.rejects(verifyProject(["--recover",path]),/checksum/);
+  assert.throws(()=>makeRecoveryPackage({error:{message:"RPC failed"}}),/failed MCP/);
+  const external={repository:"example/private",task:"explain",externalContext:{revision:"a".repeat(40),evidence:["audit/local.json"],files:[]}};
+  const externalPack=await govern({...external,responseMode:"recovery"});
+  writeFileSync(path,JSON.stringify(externalPack));
+  await assert.rejects(verifyProject(["--recover",path]),/freshly read fixed context/);
+  const contextFile=resolve(root,"fresh-context.json");writeFileSync(contextFile,JSON.stringify(external.externalContext));
+  assert.deepEqual((await verifyProject(["--recover",path,"--external-context",contextFile])).resumeRequest.externalContext,external.externalContext);
+});
+
+test("stack analysis identifies 15 open PRs on a merged parent without treating ancestry as closed PR state",async()=>{
+  const repository="example/stack",main="9".repeat(40),parentRevision="a".repeat(40),calls=[];
+  const repo={full_name:repository,default_branch:"main"};
+  const parent={number:10,state:"closed",merged_at:"2026-12-01T00:00:00Z",merge_commit_sha:main,
+    head:{ref:"feature/root",sha:parentRevision,repo},base:{ref:"main",sha:main,repo}};
+  const children=Array.from({length:15},(_,index)=>({number:11+index,state:"open",merged_at:null,
+    head:{ref:"feature/child-"+index,sha:(index+1).toString(16).padStart(40,"0"),repo},base:{ref:"feature/root",sha:parentRevision,repo}}));
+  let moved=false,failComparison=false;
+  const get=async(path,body)=>{
+    assert.equal(body,undefined);calls.push(path);
+    if(path===`repos/${repository}`)return repo;
+    if(path===`repos/${repository}/commits/main`)return {sha:moved?"8".repeat(40):main};
+    if(path.includes("/pulls?state=open")) {const query=new URLSearchParams(path.split("?")[1]),limit=Number(query.get("per_page")),page=Number(query.get("page"));return children.slice((page-1)*limit,page*limit);}
+    if(path.includes("/pulls?state=closed"))return [parent];
+    const match=path.match(/\/compare\/([a-f0-9]{40})\.\.\.([a-f0-9]{40})/);
+    if(match) {
+      if(failComparison)throw Error("Do not leak this upstream text");
+      return {status:match[1]===main?(match[2]===children[0].head.sha?"behind":"ahead"):
+        match[2]===children.at(-1).head.sha?"diverged":"ahead"};
+    }
+    throw Error("Unexpected fixture path "+path);
+  };
+  const result=await readContext({repository,section:"stack"},{github:get});
+  assert.equal(result.summary.open,15);assert.equal(result.summary.stillTargetsMergedParent,15);assert.equal(result.summary.openHeadsInDefault,1);
+  assert.equal(result.edges.length,15);assert.equal(result.order[0],10);
+  assert.equal(result.nodes.filter(node=>node.state==="open").length,15);assert.equal(result.afterMerge[0].action,"review_already_covered");
+  assert.equal(result.afterMerge[1].action,"review_retarget");assert.equal(result.afterMerge[1].suggestedBase,"main");
+  assert.equal(result.edges.find(edge=>edge.child===25).parentHeadIncluded,false);assert.deepEqual(result.missing,[]);
+  const drifting=async path=>{
+    if(path.endsWith("/pulls/11"))return children[0];
+    if(path.includes("/pulls?state=open"))return [{...children[0],head:{...children[0].head,sha:"f".repeat(40)}}];
+    return get(path);
+  };
+  await assert.rejects(readContext({repository,pullRequest:11,section:"stack"},{github:drifting}),error=>error.status===409);
+  const first=await readContext({repository,section:"stack",limit:1},{github:get});assert.equal(first.hasMore,true);assert.equal(first.next.arguments.stackRevision,main);
+  moved=true;await assert.rejects(readContext(first.next.arguments,{github:get}),error=>error.status===409);moved=false;
+  failComparison=true;const partial=await readContext({repository,section:"stack"},{github:get});
+  assert.ok(partial.missing.some(item=>item.reason==="commit_comparison_unavailable"));assert.ok(!JSON.stringify(partial).includes("upstream text"));
+});
 
 test("feedback: GitHub failures identify the failed stage without guessing the cause of a 404 or leaking upstream text",async()=> {
   const client=githubClient("synthetic-secret",async()=>new Response("synthetic-secret upstream body",{status:404,headers:{"x-github-request-id":"ABCD:1234"}}));
@@ -35,7 +186,7 @@ test("feedback: external snapshots continue checkpoints offline and invalidate r
   assert.equal(start.context.source,"caller_reported");
   assert.equal(start.context.repositoryVerified,false);
   const steps=start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",outputs:Object.keys(step.outputs).map(name=>({name,summary:"Source traced",evidence:["audit/source.md"]}))}));
-  const saved=await govern({...input,action:"record",checkpoint:start.checkpoint,report:{summary:"Source reviewed",steps,
+  const saved=await govern({...input,action:"record",responseMode:"full",checkpoint:start.checkpoint,report:{summary:"Source reviewed",steps,
     coverage:[{category:"source",status:"passed",summary:"Fixed source reviewed",evidence:["audit/source.md"]},
       {category:"database",status:"blocked",summary:"No local DB",evidence:[]}] }},options);
   assert.equal(saved.status,"caller_reported");
@@ -170,7 +321,7 @@ test("a caller can supply an arbitrary PR URL or repository without a pilot regi
 
 test("complete Skills are reusable across targets and contain no fixed registration instructions",()=> {
   for(const name of ["correct","principle-test-behavior-not-implementation","maintain-verification-skill"]) {
-    const result=getSkill({name,target:"https://github.com/another/project/pull/37"});
+    const result=getSkill({name,target:"https://github.com/another/project/pull/37",responseMode:"full"});
     assert.equal(result.target.pullRequest,37);
     assert.match(result.sha256,/^[a-f0-9]{64}$/);
     assert.match(result.adapter.content,/AGENT|仓库/);
@@ -265,7 +416,8 @@ test("checkpoint capability gaps survive omissions without claiming historical a
     assert.equal(resumed.status,"capability_required",action);
     assert.deepEqual(resumed.execution.missing,["multiple_models"],action);
     assert.equal(resumed.execution.evidence,"checkpoint_capabilities",action);
-    assert.deepEqual(resumed.checkpoint.capabilities,capabilities,action);
+    assert.deepEqual((resumed.checkpoint??initial.checkpoint).capabilities,capabilities,action);
+    if(action==="status")assert.equal(resumed.checkpointUnchanged,true);
     assert.equal(resumed.independentlyVerified,false);
     assert.equal(resumed.next.arguments.capabilities,undefined,"historical declarations must not be forwarded as current");
     if(action==="record") assert.equal(resumed.checkpoint.summary,report.summary);
@@ -694,6 +846,21 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.deepEqual(recorded.execution.missing,["multiple_models"]);
   assert.equal(recorded.reportSource,"caller_reported");
   assert.equal(recorded.checkpoint.summary,report.summary);
+  assert.equal(recorded.responseMode,"compact");assert.equal(recorded.plan,undefined);
+  assert.ok(recorded.receipt.blockers.some(item=>item.capability==="multiple_models"));
+  const compactStatus=await call("governance_workflow",{target:request.target,action:"status",checkpoint:recorded.checkpoint});
+  assert.equal(compactStatus.checkpointUnchanged,true);assert.equal(compactStatus.checkpoint,undefined);
+  const fullStatus=await call("governance_workflow",{target:request.target,action:"status",responseMode:"full",checkpoint:recorded.checkpoint});
+  assert.ok(fullStatus.plan.steps.length);
+  const replanned=await call("governance_workflow",{target:request.target,action:"replan",task:"refactor",checkpoint:recorded.checkpoint,replanReason:"Change the method scope explicitly"});
+  assert.equal(replanned.status,"replanned");assert.equal(replanned.checkpoint.task,"refactor");
+  const sharedStart=await call("governance_workflow",{target:request.target,action:"start",task:"explain",capabilities:["subagents"]});
+  const sharedReport={summary:"Transport fixture",evidence:[{id:"entry",kind:"observation",summary:"Observed entry",reference:"fixture/entry.mjs:1"}],
+    steps:sharedStart.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",outputs:Object.keys(step.outputs).map(name=>({name,evidenceRefs:["entry"]}))}))};
+  const sharedRecorded=await call("governance_workflow",{target:request.target,action:"record",capabilities:["subagents"],checkpoint:sharedStart.checkpoint,report:sharedReport});
+  assert.equal(sharedRecorded.reportValidation.status,"complete");assert.equal(sharedRecorded.independentlyVerified,false);
+  const recovery=await call("governance_workflow",{target:request.target,action:"status",responseMode:"recovery",checkpoint:sharedRecorded.checkpoint});
+  assert.equal(recovery.format,"governance-recovery/1");assert.equal(recovery.request.checkpoint.steps[0].status,"completed");
   const unbound={target:request.target,action:"record",report};
   assert.equal((await post("workflow",unbound)).status,400);
   const rejected=await rpc("tools/call",{name:"governance_workflow",arguments:unbound});
@@ -870,10 +1037,7 @@ test("declared user verification remains pending after methods complete and surv
   assert.equal(failed.status,"verification_failed");
   assert.equal(failed.completion.status,"failed");
   assert.equal(failed.next.check,"remote_lean");
-  const dropped=await govern({...input,requiredChecks:[],action:"resume",checkpoint:complete.checkpoint},options);
-  assert.equal(dropped.status,"context_changed");
-  assert.equal(dropped.checkpoint.steps,undefined);
-  assert.equal(dropped.checkpoint.checks,undefined);
+  await assert.rejects(govern({...input,requiredChecks:[],action:"resume",checkpoint:complete.checkpoint},options),/Preserve all user-required checks/);
   state.revision="c".repeat(40);
   const changed=await govern({...input,action:"resume",checkpoint:complete.checkpoint},options);
   assert.equal(changed.status,"context_changed");

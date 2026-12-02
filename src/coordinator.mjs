@@ -1,6 +1,7 @@
-import { readGovernanceSkill, capabilityNames, executionRequirements, resolveExecution, libraryVersion, librarySummary, skillByName, skillUsage, taskWorkflows, playbookContracts } from "./skills.mjs";
+import { readGovernanceSkill, capabilityNames, capabilityStatesSchema, executionRequirements, resolveExecution, libraryVersion, librarySummary, skillByName, skillUsage, taskWorkflows, playbookContracts } from "./skills.mjs";
 import { createHash } from "node:crypto";
-import { fingerprint, projectPlan, executionCoverage, validateExecution, validateSelection, executionSchema, projectFeaturesSchema, projectComponentsSchema, inputVersionsSchema } from "./project-verification.mjs";
+import { fingerprint, projectPlan, executionCoverage, compositionCoverage, validateExecution, validateSelection, validateWorkspace, workspaceSchema, executionSchema, projectFeaturesSchema, projectComponentsSchema, inputVersionsSchema } from "./project-verification.mjs";
+import { compareCollections, makeRecoveryPackage } from "../scripts/verify-project.mjs";
 
 const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 export class GovernanceError extends Error {
@@ -107,6 +108,7 @@ export function githubClient(token = process.env.GOVERNANCE_GITHUB_TOKEN, fetche
     // Never cache mutable PR refs, branches, discussions or CI; drift checks must reread them.
     const refs = new URLSearchParams(path.split("?")[1]).getAll("ref");
     const fixed = /^repos\/[^/]+\/[^/]+\/(?:git\/(?:blobs|trees)|commits)\/[a-f0-9]{40}(?:\?[^#]*)?$/.test(path) ||
+      /^repos\/[^/]+\/[^/]+\/compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40}(?:\?[^#]*)?$/.test(path) ||
       /^repos\/[^/]+\/[^/]+\/contents(?:\/[^?]*)?\?/.test(path) && refs.length===1 && /^[a-f0-9]{40}$/.test(refs[0]);
     const cached = shared.cache.get(path);
     if (cached) {
@@ -148,12 +150,18 @@ const targetProperties = {
 const tasks=Object.keys(taskWorkflows);
 const capabilitiesSchema={type:"array",uniqueItems:true,maxItems:capabilityNames.length,items:{enum:capabilityNames}};
 const additionalSkillsSchema={type:"array",uniqueItems:true,maxItems:6,items:{type:"string",maxLength:200}};
+const sharedEvidenceSchema={type:"array",maxItems:64,items:{type:"object",additionalProperties:false,required:["id","kind","summary","reference"],properties:{
+  id:{type:"string",pattern:"^[a-z][a-z0-9_.-]{0,99}$"},kind:{enum:["observation","command","result"]},
+  summary:{type:"string",minLength:1,maxLength:1000},reference:{type:"string",minLength:1,maxLength:500},
+  command:{type:"array",minItems:1,maxItems:40,items:{type:"string",maxLength:500}},exitCode:{type:["integer","null"]},sha256:{type:"string",pattern:"^[a-f0-9]{64}$"}}}};
+const responseModeSchema={enum:["full","compact","recovery"],description:"status/record default to compact. full reads the plan; recovery returns one directly savable recovery package with fixed versions, completed steps, evidence paths and a resume request."};
 const stepsSchema={type:"array",maxItems:16,items:{type:"object",additionalProperties:false,
   required:["skill","sha256","status","outputs"],properties:{
     skill:{type:"string",maxLength:200},sha256:{type:"string",pattern:"^[a-f0-9]{64}$"},status:{enum:["completed","blocked"]},
-    outputs:{type:"array",maxItems:12,items:{type:"object",additionalProperties:false,required:["name","summary","evidence"],properties:{
+    outputs:{type:"array",maxItems:12,items:{type:"object",additionalProperties:false,required:["name"],anyOf:[{required:["summary","evidence"]},{required:["evidenceRefs"]}],properties:{
       name:{type:"string",maxLength:100},summary:{type:"string",minLength:1,maxLength:1000},
       evidence:{type:"array",minItems:1,maxItems:4,items:{type:"string",minLength:1,maxLength:500}},
+      evidenceRefs:{type:"array",minItems:1,maxItems:4,uniqueItems:true,items:{type:"string",pattern:"^[a-z][a-z0-9_.-]{0,99}$"}},
     }}},
   }}};
 const projectCheckpointSchema={type:"object",additionalProperties:false,required:["identity","features","components","inputVersions"],properties:{
@@ -176,7 +184,7 @@ const externalContextSchema={type:"object",additionalProperties:false,required:[
   }}},components:{type:"object",maxProperties:6,additionalProperties:{type:"string",pattern:"^[a-f0-9]{40}$"}},
 }};
 const reportSchema={type:"object",additionalProperties:false,required:["summary"],properties:{
-  summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},steps:stepsSchema,execution:executionSchema,coverage:coverageSchema,
+  summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},steps:stepsSchema,evidence:sharedEvidenceSchema,execution:executionSchema,coverage:coverageSchema,
   checks:{type:"array",maxItems:1,items:{type:"object",additionalProperties:false,required:["check","status","summary","evidence"],properties:{
     check:{const:"remote_lean"},status:{enum:["passed","failed","blocked","not_run"]},summary:{type:"string",minLength:1,maxLength:1000},evidence:evidenceSchema,
     result:{type:"object",additionalProperties:false,required:["action","status","executionVerified"],properties:{
@@ -186,8 +194,12 @@ const checkpointSchema = {type:"object",additionalProperties:false,required:["ta
     repository:{type:"string"},pullRequest:{type:"integer",minimum:1},revision:{type:"string",pattern:"^[a-f0-9]{40}$"},
     baseRevision:{type:"string",pattern:"^[a-f0-9]{40}$"},ref:{type:"string"}}},
   skillVersions:{type:"object",additionalProperties:{type:"string",pattern:"^[a-f0-9]{64}$"}},
+  stepContracts:{type:"object",additionalProperties:{type:"string",pattern:"^[a-f0-9]{64}$"}},
   libraryVersion:{type:"string",pattern:"^[a-f0-9]{64}$"},task:{enum:tasks},
   capabilities:capabilitiesSchema,
+  capabilityStates:capabilityStatesSchema,evidence:sharedEvidenceSchema,
+  workspace:workspaceSchema,
+  replan:{type:"object",description:"Last caller-reported transition; retain the returned previousCheckpoint in the audit log."},
   additionalSkills:additionalSkillsSchema,steps:stepsSchema,
   project:projectCheckpointSchema,execution:executionSchema,context:contextSchema,coverage:coverageSchema,
   requiredChecks:requiredChecksSchema,checks:reportSchema.properties.checks,
@@ -200,30 +212,37 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
     {if:{required:["action"],properties:{action:{const:"record"}},not:{required:["targets"]}},then:{required:["checkpoint","report"]}},
     {if:{required:["targets","action"],properties:{action:{const:"record"}}},then:{properties:{targets:{items:{required:["checkpoint","report"]}}}}},
     {if:{required:["report"]},then:{required:["checkpoint"]}},
+    {if:{required:["action"],properties:{action:{const:"replan"}},not:{required:["targets"]}},then:{required:["checkpoint","replanReason"],not:{required:["report"]}}},
+    {if:{required:["targets","action"],properties:{action:{const:"replan"}}},then:{required:["replanReason"],properties:{targets:{items:{required:["checkpoint"],not:{required:["report"]}}}}}},
+    {if:{required:["targets"]},then:{properties:{responseMode:{enum:["full","compact"]}}}},
   ],properties:{...targetProperties,
-    action:{enum:["inspect","start","resume","status","record"],default:"inspect"},
+    action:{enum:["inspect","start","resume","status","record","replan"],default:"inspect"},
+    responseMode:responseModeSchema,replanReason:{type:"string",minLength:1,maxLength:1000},
     task:{enum:tasks,default:"govern",description:"The user's intended work. verify/maintain discover existing project verification before choosing create or maintain. Omit to load the task router."},
     capabilities:capabilitiesSchema,
+    capabilityStates:capabilityStatesSchema,
     requiredChecks:requiredChecksSchema,
     additionalSkills:{...additionalSkillsSchema,description:"Add a retained skill when a conditional trigger applies; its requirements and outputs become mandatory."},
     verificationPath:{type:"string",maxLength:500,description:"Optional known project verification SKILL.md, relative to the target repository."},
     features:{...projectFeaturesSchema,description:"Select feature ids from repository governance.json; omitted means all features. Assess new obligations as well."},
     components:{...projectComponentsSchema,description:"Override the refs of repository-declared companion components. Every call resolves their actual commits."},
     inputVersions:{...inputVersionsSchema,description:"Non-secret environment, migration and fixture identities required by the project manifest."},
-    checkpoint:checkpointSchema,report:reportSchema,
+    checkpoint:checkpointSchema,report:reportSchema,workspace:workspaceSchema,
     externalContext:{...externalContextSchema,description:"Explicit caller-reported fixed context when GitHub access is unavailable. Resupply on every call; never treated as server-verified source."},
     targets:{type:"array",minItems:1,maxItems:8,description:"Batch with independent head/base, checkpoint and report per target. Shared task/action/capabilities apply to every item.",
       items:{type:"object",additionalProperties:false,anyOf:[{required:["target"]},{required:["repository"]}],properties:{...targetProperties,
-        externalContext:externalContextSchema,checkpoint:checkpointSchema,report:reportSchema,requiredChecks:requiredChecksSchema,features:projectFeaturesSchema,components:projectComponentsSchema,inputVersions:inputVersionsSchema}}},
+        externalContext:externalContextSchema,checkpoint:checkpointSchema,report:reportSchema,workspace:workspaceSchema,requiredChecks:requiredChecksSchema,features:projectFeaturesSchema,components:projectComponentsSchema,inputVersions:inputVersionsSchema}}},
     runId:{type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER,
       description:"Optional legacy #231 evidence lookup only. Omit for normal PR/repository governance."},
   }};
 export const skillInputSchema = {type:"object",additionalProperties:false,required:["name"],properties:{
   name:{type:"string",maxLength:200,description:"Plugin-qualified id from governance_list_skills, e.g. pstack/interrogate. Unique legacy names are accepted."},
-  capabilities:capabilitiesSchema,...targetProperties}};
+  capabilities:capabilitiesSchema,capabilityStates:capabilityStatesSchema,responseMode:{enum:["compact","full"],default:"compact"},
+  knownHashes:{type:"array",maxItems:100,uniqueItems:true,items:{type:"string",pattern:"^[a-f0-9]{64}$"},description:"Already read and retained resource hashes. Matching skill/adapter content is omitted; unknown skills still return their complete original."},...targetProperties}};
 export const contextInputSchema = {type:"object",additionalProperties:false,
   anyOf:[{required:["target"]},{required:["repository"]}],properties:{...targetProperties,
-    section:{enum:["overview","files","discussion","history","ci"],default:"overview"},
+    section:{enum:["overview","files","discussion","history","ci","stack"],default:"overview"},
+    stackRevision:{type:"string",pattern:"^[a-f0-9]{40}$",description:"Keep the default branch commit fixed across stacked-PR pages; use returned next."},
     path:{type:"string",maxLength:500,description:"Read a repository file/directory at the exact target revision."},
     side:{enum:["head","base"],default:"head"},page:{type:"integer",minimum:1,maximum:1000},
     historyPath:{type:"string",maxLength:500,description:"Optional file path filter for section=history."},
@@ -393,7 +412,8 @@ async function projectVerification(input,snap,get,files) {
     const inputVersions=input.inputVersions??prior?.inputVersions??{};
     validateSelection(features,components,inputVersions);
     requireValue(Object.keys(components).length===Object.keys(manifest.components??{}).length &&
-      Object.entries(components).every(([name,value])=>value.repository.toLowerCase()===manifest.components?.[name]?.repository.toLowerCase()),
+      Object.entries(components).every(([name,value])=>value.repository.toLowerCase()===manifest.components?.[name]?.repository.toLowerCase() &&
+        Object.keys(value).every(key=>["repository","ref"].includes(key) || JSON.stringify(value[key])===JSON.stringify(manifest.components[name][key]))),
       "Keep every repository-declared companion; only its ref can be overridden.");
     const targets={target:{repository:snap.target.repository,revision:snap.target.revision,
       ...(snap.target.baseRevision?{baseRevision:snap.target.baseRevision}:{})}};
@@ -416,14 +436,115 @@ async function projectVerification(input,snap,get,files) {
 }
 
 export function getSkill(input) {
-  fields(input,["name","capabilities",...Object.keys(targetProperties)]);
-  const skill = readGovernanceSkill(input.name,input.capabilities);
+  fields(input,["name","capabilities","capabilityStates","knownHashes","responseMode",...Object.keys(targetProperties)]);
+  requireValue(input.responseMode===undefined || ["compact","full"].includes(input.responseMode),"Use full or compact skill responseMode.");
+  requireValue(input.knownHashes===undefined || Array.isArray(input.knownHashes) && input.knownHashes.length<=100 &&
+    input.knownHashes.every(hash=>typeof hash==="string" && /^[a-f0-9]{64}$/.test(hash)),"Use known SHA-256 resource hashes.");
+  const skill = readGovernanceSkill(input.name,input.capabilities,input.capabilityStates);
+  if(input.knownHashes?.includes(skill.sha256)) {delete skill.content;skill.contentUnchanged=true;}
+  if(input.knownHashes?.includes(skill.adapter.sha256)) {
+    const {content,...adapter}=skill.adapter;skill.adapter={...adapter,contentUnchanged:true};
+  } else if(input.responseMode!=="full") {
+    const {content,...adapter}=skill.adapter;skill.adapter={...adapter,contentOmitted:true};
+  }
+  skill.adapter.readWith={tool:"governance_read_resource",arguments:{path:skill.adapter.path}};
   return {...skill,...(input.target !== undefined || input.repository !== undefined ? {target:normalizeTarget(input)} : {}),
     executor:"calling_ai",instructions:"Read this complete Skill, then use the target context and your authorized tools. Follow the target repository's instructions. Record observed evidence and carry unresolved findings into the next checkpoint."};
 }
 
+async function readStackContext(input,snap,get,page,limit) {
+  const repository=snap.target.repository,prefix=`repos/${repository}`;
+  const defaultBranch=snap.overview.defaultBranch??(await get(prefix)).default_branch;
+  requireValue(typeof defaultBranch==="string" && defaultBranch.length>0,"Repository default branch is unavailable.",502);
+  const defaultRevision=snap.target.ref===defaultBranch?snap.target.revision:(await get(`${prefix}/commits/${encodeURIComponent(defaultBranch)}`)).sha;
+  requireValue(sha(defaultRevision),"Default branch commit is unavailable.",502);
+  requireValue(input.stackRevision===undefined || input.stackRevision===defaultRevision,"Default branch changed during stack pagination; refresh the stack.",409);
+  const open=await get(`${prefix}/pulls?state=open&per_page=${limit}&page=${page}&sort=updated&direction=desc`);
+  requireValue(Array.isArray(open),"Open pull requests are unavailable.",502);
+  const raw=[...open],missing=[];
+  if(snap.target.pullRequest && !raw.some(pr=>pr.number===snap.target.pullRequest))raw.push(await get(`${prefix}/pulls/${snap.target.pullRequest}`));
+  if(snap.target.pullRequest) {
+    const requested=raw.find(pr=>pr.number===snap.target.pullRequest);
+    requireValue(requested.head?.sha===snap.target.revision && requested.base?.sha===snap.target.baseRevision,"PR changed while reading the stack; refresh its fixed context.",409);
+  }
+  const branches=[...new Set(raw.map(pr=>pr.base?.ref).filter(branch=>branch && branch!==defaultBranch &&
+    !raw.some(pr=>pr.head?.ref===branch && pr.head?.repo?.full_name?.toLowerCase()===repository.toLowerCase())))];
+  for(let offset=0;offset<Math.min(branches.length,8);offset+=4)await Promise.all(branches.slice(offset,Math.min(offset+4,8)).map(async branch=>{
+    try {
+      const candidates=await get(`${prefix}/pulls?state=closed&head=${encodeURIComponent(repository.split("/")[0]+":"+branch)}&per_page=5&sort=updated&direction=desc`);
+      requireValue(Array.isArray(candidates),"Closed parent lookup unavailable.",502);
+      const matching=candidates.filter(pr=>pr.head?.ref===branch && pr.head?.repo?.full_name?.toLowerCase()===repository.toLowerCase());
+      const exact=matching.filter(pr=>raw.some(child=>child.base?.ref===branch && child.base.sha===pr.head.sha));
+      const parent=exact.length===1?exact[0]:matching.length===1?matching[0]:undefined;
+      if(parent && !raw.some(pr=>pr.number===parent.number)) {
+        raw.push(parent);
+        if(parent.base?.ref && parent.base.ref!==defaultBranch && !branches.includes(parent.base.ref) &&
+            !raw.some(pr=>pr.head?.ref===parent.base.ref && pr.head?.repo?.full_name?.toLowerCase()===repository.toLowerCase()))branches.push(parent.base.ref);
+      }
+      else if(!parent)missing.push({branch,reason:matching.length?"parent_ambiguous":"parent_not_found"});
+    }catch {missing.push({branch,reason:"parent_lookup_unavailable"});}
+  }));
+  for(const branch of branches.slice(8))missing.push({branch,reason:"parent_lookup_limit"});
+  const nodes=raw.map(pr=>{
+    requireValue(positiveRequest(pr.number) && ["open","closed"].includes(pr.state) && sha(pr.head?.sha) && sha(pr.base?.sha) && typeof pr.head.ref==="string" && typeof pr.base.ref==="string" &&
+      pr.base.repo?.full_name?.toLowerCase()===repository.toLowerCase(),"GitHub returned an inconsistent stack PR.",502);
+    return {number:pr.number,url:`https://github.com/${repository}/pull/${pr.number}`,state:pr.state,merged:Boolean(pr.merged||pr.merged_at),
+      head:{repository:pr.head.repo?.full_name??null,branch:pr.head.ref,revision:pr.head.sha},base:{branch:pr.base.ref,revision:pr.base.sha},
+      mergeRevision:sha(pr.merge_commit_sha)?pr.merge_commit_sha:null,commitCoverage:{status:"unknown"}};
+  }).sort((a,b)=>a.number-b.number);
+  const edges=nodes.flatMap(child=>{
+    const parents=nodes.filter(parent=>parent.number!==child.number && parent.head.repository?.toLowerCase()===repository.toLowerCase() && parent.head.branch===child.base.branch);
+    if(parents.length!==1)return [];
+    return [{child:child.number,parent:parents[0].number,basis:"base_branch",parentHeadIncluded:"unknown"}];
+  });
+  const comparisons=[],memo=new Map();
+  const compare=(base,head)=>{
+    if(base===head)return Promise.resolve("identical");
+    const key=base+"..."+head;
+    if(!memo.has(key))memo.set(key,get(`${prefix}/compare/${key}?per_page=1`).then(result=>{
+      requireValue(["ahead","behind","identical","diverged"].includes(result.status),"Commit comparison unavailable.",502);return result.status;
+    }));
+    return memo.get(key);
+  };
+  for(const node of nodes)if(node.state==="open" || node.number===snap.target.pullRequest)comparisons.push(async()=>{
+    try {const relation=await compare(defaultRevision,node.head.revision);
+      node.commitCoverage={status:["behind","identical"].includes(relation)?"head_in_default":"head_not_in_default",relation,defaultRevision};}
+    catch {missing.push({pullRequest:node.number,reason:"commit_comparison_unavailable"});}
+  });
+  for(const edge of edges)comparisons.push(async()=>{
+    try {const parent=nodes.find(node=>node.number===edge.parent),child=nodes.find(node=>node.number===edge.child);
+      edge.parentHeadIncluded=["ahead","identical"].includes(await compare(parent.head.revision,child.head.revision));}
+    catch {missing.push({pullRequest:edge.child,parent:edge.parent,reason:"parent_commit_comparison_unavailable"});}
+  });
+  const started=Date.now();let compared=0;
+  for(;compared<Math.min(comparisons.length,32) && Date.now()-started<20000;compared+=4)
+    await Promise.all(comparisons.slice(compared,Math.min(compared+4,32)).map(run=>run()));
+  if(compared<comparisons.length)missing.push({reason:"comparison_budget_exhausted",remaining:comparisons.length-compared});
+  const order=[],visited=new Set(),visiting=new Set();
+  const visit=number=>{if(visited.has(number))return;if(visiting.has(number)){missing.push({pullRequest:number,reason:"dependency_cycle"});return;}
+    visiting.add(number);for(const edge of edges.filter(edge=>edge.child===number))visit(edge.parent);visiting.delete(number);visited.add(number);order.push(number);};
+  for(const node of nodes)visit(node.number);
+  const afterMerge=nodes.filter(node=>node.state==="open").map(node=>{
+    const parent=nodes.find(parent=>edges.some(edge=>edge.child===node.number && edge.parent===parent.number));
+    return {pullRequest:node.number,action:node.commitCoverage.status==="head_in_default"?"review_already_covered":parent?.merged?"review_retarget":parent?"merge_parent_first":
+      node.base.branch!==defaultBranch?"resolve_parent":"review_against_default",base:node.base.branch,
+      ...(parent?{parent:parent.number,...(parent.merged?{suggestedBase:parent.base.branch}:{blockedBy:[parent.number]})}:{}),
+      instructions:"PR state does not follow commit ancestry automatically. Inspect the new diff before closing or retargeting, refresh fixed revisions and rerun affected checks. No GitHub mutation is performed."};
+  });
+  missing.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b),"en"));
+  return {target:snap.target,source:"github_api",scope:"pr_and_commit_metadata",independentlyVerified:false,defaultBranch,defaultRevision,nodes,edges,order,afterMerge,
+    summary:{open:open.length,stackedOpen:afterMerge.filter(item=>item.base!==defaultBranch).length,
+      stillTargetsMergedParent:afterMerge.filter(item=>nodes.find(node=>node.number===item.parent)?.merged).length,
+      openHeadsInDefault:nodes.filter(node=>node.state==="open" && node.commitCoverage.status==="head_in_default").length},
+    missing,page,limit,hasMore:open.length===limit,consistency:"fixed_commit_comparisons_with_sampled_pr_metadata",
+    ...(open.length===limit?{next:{tool:"governance_read_context",arguments:{...input,section:"stack",page:page+1,limit,stackRevision:defaultRevision,
+      expectedRevision:snap.target.revision,...(snap.target.baseRevision?{expectedBaseRevision:snap.target.baseRevision}:{})}}}:{}),
+    instructions:"Base-branch edges describe PR dependencies; commit ancestry does not prove content equivalence after squash/rebase or behavior. Pagination, unresolved parents and unknown comparisons keep the graph partial. Re-read before merge or retarget."};
+}
+
 export async function readContext(input,{github=githubClient()}={}) {
-  fields(input,[...Object.keys(targetProperties),"section","path","side","page","limit","historyPath","expectedRevision","expectedBaseRevision"]);
+  fields(input,[...Object.keys(targetProperties),"section","path","side","page","limit","historyPath","expectedRevision","expectedBaseRevision","stackRevision"]);
+  requireValue(input.stackRevision===undefined || sha(input.stackRevision),"stackRevision must be a commit SHA.");
   requireValue(input.expectedRevision===undefined || sha(input.expectedRevision),"expectedRevision must be a commit SHA.");
   requireValue(input.expectedBaseRevision===undefined || sha(input.expectedBaseRevision) && input.expectedRevision!==undefined,
     "expectedBaseRevision requires expectedRevision and a commit SHA.");
@@ -454,7 +575,8 @@ export async function readContext(input,{github=githubClient()}={}) {
     return {target:snap.target,path:file.path,revision,sha:file.sha,content:content.slice(0,30000),truncated:content.length>30000};
   }
   const section=input.section ?? "overview";
-  requireValue(["overview","files","discussion","history","ci"].includes(section),"Choose overview, files, discussion, history or ci.");
+  requireValue(["overview","files","discussion","history","ci","stack"].includes(section),"Choose overview, files, discussion, history, ci or stack.");
+  if(section==="stack")return readStackContext(input,snap,github,page,limit);
   if (section === "overview") return {...snap,sourceRepository:snap.sourceRepository,instructions:await instructionFiles(snap,github),library:librarySummary};
   if (section === "history") {
     requireValue(input.historyPath===undefined || typeof input.historyPath==="string" && input.historyPath.length<=500 &&
@@ -620,15 +742,71 @@ function validateSteps(steps) {
     seen.add(step.skill);
     const outputs=new Set();
     for(const output of step.outputs) {
-      fields(output,["name","summary","evidence"]);
+      fields(output,["name","summary","evidence","evidenceRefs"]);
       requireValue(typeof output.name==="string" && /^[a-z][a-z0-9_]{0,99}$/.test(output.name) && !outputs.has(output.name) &&
-        typeof output.summary==="string" && output.summary.trim().length>0 && output.summary.length<=1000 &&
-        Array.isArray(output.evidence) && output.evidence.length>0 && output.evidence.length<=4 &&
-        output.evidence.every(item=>typeof item==="string" && item.trim().length>0 && item.length<=500),
+        (output.summary===undefined || typeof output.summary==="string" && output.summary.trim().length>0 && output.summary.length<=1000) &&
+        (output.evidence===undefined || Array.isArray(output.evidence) && output.evidence.length>0 && output.evidence.length<=4 &&
+        output.evidence.every(item=>typeof item==="string" && item.trim().length>0 && item.length<=500)) &&
+        (output.evidenceRefs===undefined || Array.isArray(output.evidenceRefs) && output.evidenceRefs.length>0 && output.evidenceRefs.length<=4 &&
+          new Set(output.evidenceRefs).size===output.evidenceRefs.length && output.evidenceRefs.every(item=>/^[a-z][a-z0-9_.-]{0,99}$/.test(item))) &&
+        (output.evidenceRefs?.length || output.summary && output.evidence?.length),
         "Each named output needs a nonempty summary and one to four evidence references.");
       outputs.add(output.name);
     }
   }
+}
+
+function validateSharedEvidence(evidence,steps=[]) {
+  requireValue(evidence===undefined || Array.isArray(evidence) && evidence.length<=64,"Use up to 64 shared evidence objects.");
+  const ids=new Set();
+  for(const item of evidence??[]) {
+    fields(item,Object.keys(sharedEvidenceSchema.items.properties));
+    requireValue(typeof item.id==="string" && /^[a-z][a-z0-9_.-]{0,99}$/.test(item.id) && !ids.has(item.id) &&
+      ["observation","command","result"].includes(item.kind) && typeof item.summary==="string" && item.summary.trim() && item.summary.length<=1000 &&
+      typeof item.reference==="string" && item.reference.trim() && item.reference.length<=500 &&
+      (item.sha256===undefined || /^[a-f0-9]{64}$/.test(item.sha256)) &&
+      (item.command===undefined || Array.isArray(item.command) && item.command.length>0 && item.command.length<=40 && item.command.every(value=>typeof value==="string" && value.length>0 && value.length<=500)) &&
+      (item.kind!=="command" || item.command) && (item.exitCode===undefined || item.exitCode===null || Number.isSafeInteger(item.exitCode)),"Invalid or duplicate shared evidence object.");
+    ids.add(item.id);
+  }
+  for(const step of steps) for(const output of step.outputs) for(const ref of output.evidenceRefs??[])
+    requireValue(ids.has(ref),`Unknown shared evidence reference: ${ref}.`);
+}
+
+function workflowResponse(result,input) {
+  const {checkpoint,plan}=result;
+  result.receipt={methods:result.completion.methods,verificationScope:result.completion.scope,
+    requiredVerification:result.completion.requiredVerification,projectVerification:result.completion.projectVerification,
+    evidenceSource:"caller_reported",independentlyVerified:false,
+    localBinding:checkpoint.workspace || checkpoint.execution?.workspace?"caller_reported":"not_reported",composition:result.composition.status,
+    unconfigured:[...(plan.verification?[]:["project_verification"]),...(checkpoint.requiredChecks?.length?[]:["user_required_checks"])],
+    blockers:[...result.reportValidation.missing.map(item=>({area:"methods",...item})),
+      ...result.requiredVerification.checks.filter(item=>item.status!=="passed").map(({check,status})=>({area:"required_verification",check,status})),
+      ...(result.verificationValidation?.missing??[]).map(item=>({area:"project_verification",...item})),
+      ...(result.verificationValidation?.failed??[]).map(item=>({area:"project_verification",...item})),
+      ...(result.execution.missing??[]).map(capability=>({area:"capabilities",capability})),
+      ...result.composition.missing.map(item=>({area:"composition",...item})),
+      ...(result.verification?.status==="incomplete"?[{area:"context",reason:result.verification.reason??"verification_context_incomplete"}]:[]),
+      ...(result.status==="context_changed"?[{area:"context",reason:"context_changed"}]:[])]};
+  result.responseMode=input.responseMode??(["status","record"].includes(input.action)?"compact":"full");
+  if(result.responseMode==="recovery")return makeRecoveryPackage(result);
+  result.recovery={responseMode:"recovery",saveWith:["node","verify-project.mjs","--save-recovery","/absolute/ignored/recovery.json"],
+    instructions:"Save after meaningful steps. Request responseMode=recovery for a standalone package, or pipe a checkpoint-bearing receipt to the shared runner; do not print both MCP representations."};
+  if(result.responseMode==="full")return result;
+  result.resourceHashes={library:checkpoint.libraryVersion,skills:checkpoint.skillVersions,stepContracts:checkpoint.stepContracts,
+    project:checkpoint.project?.identity,context:fingerprint({target:checkpoint.target,context:checkpoint.context})};
+  result.changes={updated:Object.keys(checkpoint).filter(key=>JSON.stringify(checkpoint[key])!==JSON.stringify(input.checkpoint?.[key])),
+    removed:Object.keys(input.checkpoint??{}).filter(key=>!Object.hasOwn(checkpoint,key))};
+  result.checkpointSha256=fingerprint(checkpoint);
+  if(input.action==="status" && !result.changes.updated.length && !result.changes.removed.length) {
+    delete result.checkpoint;result.checkpointUnchanged=true;
+  }
+  result.coverage={...result.coverage,categories:Object.fromEntries(Object.entries(result.coverage.categories).map(([category,item])=>[category,{category,status:item.status}]))};
+  result.requiredVerification={...result.requiredVerification,checks:result.requiredVerification.checks.map(({check,status})=>({check,status}))};
+  result.details={tool:"governance_workflow",arguments:{...normalizeTarget(input),action:"status",responseMode:"full"},
+    instructions:"Resupply the saved checkpoint and any externalContext to read full details. Keep the prior checkpoint when checkpointUnchanged=true."};
+  for(const key of ["overview","plan","skills","library","instructions","workflow","routing","verification"])delete result[key];
+  return result;
 }
 
 function reportCoverage(plan,steps=[]) {
@@ -677,15 +855,16 @@ function requiredCheckCoverage(required=[],checkpoint={}) {
 }
 
 async function governBatch(input,options) {
-  fields(input,["targets","action","task","capabilities","additionalSkills","verificationPath","requiredChecks"]);
+  fields(input,["targets","action","task","capabilities","capabilityStates","additionalSkills","verificationPath","requiredChecks","responseMode","replanReason"]);
+  requireValue(input.responseMode!=="recovery","Export recovery one target at a time; each target has its own checkpoint.");
   requiredCheckCoverage(input.requiredChecks);
   requireValue(Array.isArray(input.targets) && input.targets.length>0 && input.targets.length<=8,"Use one to eight distinct batch targets.");
-  requireValue(input.action===undefined || ["inspect","start","resume","status","record"].includes(input.action),"Choose inspect, start, resume, status or record.");
+  requireValue(input.action===undefined || ["inspect","start","resume","status","record","replan"].includes(input.action),"Choose an action from the tool schema.");
   requireValue(input.task===undefined || tasks.includes(input.task),"Choose a task from the tool schema.");
-  executionRequirements([],input.capabilities);
+  executionRequirements([],input.capabilities,input.capabilityStates);
   const seen=new Set();
   for(const item of input.targets) {
-    fields(item,[...Object.keys(targetProperties),"externalContext","checkpoint","report","features","components","inputVersions","requiredChecks"]);
+    fields(item,[...Object.keys(targetProperties),"externalContext","checkpoint","report","workspace","features","components","inputVersions","requiredChecks"]);
     const target=normalizeTarget(item),key=JSON.stringify({...target,repository:target.repository.toLowerCase()});
     requireValue(!seen.has(key),"Use distinct batch targets."); seen.add(key);
   }
@@ -693,7 +872,10 @@ async function governBatch(input,options) {
   const settled=await Promise.allSettled(targets.map(item=>govern({...shared,...item},options)));
   const results=settled.map((item,index)=>item.status==="fulfilled"?item.value:
     {target:normalizeTarget(targets[index]),status:item.reason instanceof GovernanceError && item.reason.status===400?"invalid_request":"context_unavailable",...errorDetails(item.reason)});
+  const compositionMissing=results.flatMap(item=>(item.composition?.missing??(item.error?[{reason:"target_context_unavailable"}]:[])).map(missing=>({repository:item.target.repository,...missing})));
   return {status:results.some(item=>item.error)?"partial":"batch",executor:"calling_ai",independentlyVerified:false,
+    composition:{status:compositionMissing.length?"incomplete":results.some(item=>item.composition?.status==="complete")?"complete":"not_configured",missing:compositionMissing,
+      targets:results.map(item=>({repository:item.target.repository,order:item.composition?.order??[],status:item.composition?.status??"unavailable"})),source:"caller_reported",independentlyVerified:false},
     checkpointStorage:"caller_per_target",results,summary:{total:results.length,errors:results.filter(item=>item.error).length,contextUnavailable:results.filter(item=>item.status==="context_unavailable").length,
       sourceReviewed:results.filter(item=>item.coverage?.categories.source.status==="passed").length,
       methodsComplete:results.filter(item=>item.reportValidation?.status==="complete").length,
@@ -708,13 +890,18 @@ async function governBatch(input,options) {
 
 export async function govern(input,options={}) {
   if(input && Object.hasOwn(input,"targets")) return governBatch(input,options);
-  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","additionalSkills","verificationPath","checkpoint","report","runId","features","components","inputVersions","externalContext","requiredChecks"]);
+  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","capabilityStates","additionalSkills","verificationPath","checkpoint","report","workspace","runId","features","components","inputVersions","externalContext","requiredChecks","responseMode","replanReason"]);
+  try {validateWorkspace(input.workspace);}catch(error){throw new GovernanceError(error.message);}
   requiredCheckCoverage(input.requiredChecks);
   const selection=normalizeTarget(input),action=input.action ?? "inspect";
-  requireValue(["inspect","start","resume","status","record"].includes(action),"Choose inspect, start, resume, status or record.");
+  requireValue(["inspect","start","resume","status","record","replan"].includes(action),"Choose an action from the tool schema.");
+  requireValue(input.responseMode===undefined || ["full","compact","recovery"].includes(input.responseMode),"Use full, compact or recovery responseMode.");
+  requireValue(action!=="replan" || input.checkpoint && !input.report && typeof input.replanReason==="string" && input.replanReason.trim() && input.replanReason.length<=1000,
+    "replan requires the old checkpoint and a replanReason, without a new report.");
+  requireValue(input.replanReason===undefined || action==="replan","replanReason requires action=replan.");
   if(action==="record" || input.report!==undefined)
     requireValue(input.checkpoint!==undefined,"Recording a report requires the checkpoint from the reviewed target; start the task first.");
-  executionRequirements([],input.capabilities);
+  executionRequirements([],input.capabilities,input.capabilityStates);
   if(input.verificationPath!==undefined) requireValue(typeof input.verificationPath==="string" && input.verificationPath.length<=500 &&
     !input.verificationPath.startsWith("/") && !input.verificationPath.includes("\\") &&
     !input.verificationPath.split("/").some(p=>["..",".git",""].includes(p)) && input.verificationPath.endsWith("/SKILL.md"),
@@ -728,8 +915,13 @@ export async function govern(input,options={}) {
   const context=snap.context??{source:"github"};
   const previous=input.checkpoint;
   if (previous !== undefined) {
-    fields(previous,["target","skillVersions","libraryVersion","task","capabilities","additionalSkills","verificationPath","summary","findings","steps","project","execution","context","coverage","requiredChecks","checks"]);
+    fields(previous,["target","skillVersions","stepContracts","libraryVersion","task","capabilities","capabilityStates","additionalSkills","verificationPath","summary","findings","steps","evidence","workspace","project","execution","context","coverage","requiredChecks","checks","replan"]);
+    try {validateWorkspace(previous.workspace);}catch(error){throw new GovernanceError(error.message);}
     validateSteps(previous.steps);
+    validateSharedEvidence(previous.evidence,previous.steps);
+    requireValue(previous.stepContracts===undefined || previous.stepContracts && typeof previous.stepContracts==="object" && !Array.isArray(previous.stepContracts) &&
+      Object.keys(previous.stepContracts).length<=16 && Object.entries(previous.stepContracts).every(([key,value])=>key.length<=200 && /^[a-f0-9]{64}$/.test(value)),"Invalid step contract identities.");
+    requireValue(previous.replan===undefined || previous.replan && typeof previous.replan==="object" && !Array.isArray(previous.replan) && JSON.stringify(previous.replan).length<=16000,"Invalid replan audit.");
     validateCoverage(previous.coverage);
     requiredCheckCoverage(previous.requiredChecks);
     validateCoverage(previous.checks,["remote_lean"],"check");
@@ -746,7 +938,7 @@ export async function govern(input,options={}) {
         validateSelection(previous.project.features,previous.project.components,previous.project.inputVersions);
       }
     } catch(error) { if(error instanceof TypeError) throw new GovernanceError(error.message); throw error; }
-    executionRequirements([],previous.capabilities);
+    executionRequirements([],previous.capabilities,previous.capabilityStates);
     requireValue(previous.target && typeof previous.target === "object" && !Array.isArray(previous.target) &&
       typeof previous.target.repository === "string" && sha(previous.target.revision) &&
       previous.skillVersions && typeof previous.skillVersions === "object" && !Array.isArray(previous.skillVersions) &&
@@ -786,42 +978,74 @@ export async function govern(input,options={}) {
   }
   const plan=taskPlan(task,selected,additional);
   const requiredChecks=[...(input.requiredChecks??previous?.requiredChecks??[])].sort();
+  requireValue((previous?.requiredChecks??[]).every(check=>requiredChecks.includes(check)),"Preserve all user-required checks; replan cannot remove requiredChecks.");
+  requireValue(action!=="replan" || !previous.project || previous.project.features.every(feature=>project?.checkpoint.features.includes(feature)),
+    "replan cannot reduce the existing project feature verification scope.");
   plan.requiredChecks=requiredChecks.map(check=>({check,source:"caller_reported",
     instructions:check==="remote_lean"?"Run governance_verify_lean action=check or chart after its status preflight. Report the actual result and evidence in report.checks; status alone is not execution.":
       "Report this required evidence category in report.coverage; method reports do not satisfy it."}));
   if(project) plan.verification=project.plan;
   const versions=Object.fromEntries(plan.steps.map(step=>[step.skill,step.sha256]));
+  const stepContracts=Object.fromEntries(plan.steps.map(step=>[step.skill,fingerprint({sha256:step.sha256,outputs:step.outputs,requirements:step.requirements,readBefore:step.readBefore,
+    playbook:step.skill===selected.skill.id?taskWorkflows[task].playbook:undefined})]));
   const verificationPath=input.verificationPath??previous?.verificationPath;
+  const workspace=input.workspace??input.report?.execution?.workspace??previous?.workspace??previous?.execution?.workspace;
+  try {validateWorkspace(workspace);}catch(error){throw new GovernanceError(error.message);}
+  const evidenceReuse=compareCollections(previous?.workspace??previous?.execution?.workspace,workspace);
+  const workspaceMismatch=workspace && (workspace.workspaces.target?.revision!==snap.target.revision || Object.values(workspace.workspaces).some(entry=>entry.dirty));
   const changed=Boolean(previous && (!same(previous.target,snap.target) || !same(previous.skillVersions,versions) ||
     previous.libraryVersion!==libraryVersion || (previous.task??"govern")!==task || previous.verificationPath!==verificationPath ||
     !same([...(previous.requiredChecks??[])].sort(),requiredChecks) ||
-    previous.project?.identity!==project?.checkpoint.identity || !same(previous.context??{source:"github"},context)));
+    previous.project?.identity!==project?.checkpoint.identity || !same(previous.context??{source:"github"},context) || evidenceReuse.status==="stale" || workspaceMismatch));
   const report=input.report;
   if (report !== undefined) {
-    fields(report,["summary","findings","steps","execution","coverage","checks"]);
+    fields(report,["summary","findings","steps","evidence","execution","coverage","checks"]);
     validateSteps(report.steps);
+    validateSharedEvidence(report.evidence,report.steps);
     validateCoverage(report.coverage);
     validateCoverage(report.checks,["remote_lean"],"check");
     requireValue(!report.checks?.length || requiredChecks.includes("remote_lean"),"Declare remote_lean in requiredChecks before reporting it.");
     try { validateExecution(report.execution); } catch(error) { throw new GovernanceError(error.message); }
+    requireValue(!input.workspace || !report.execution?.workspace || compareCollections(input.workspace,report.execution.workspace).status==="reusable",
+      "Current collection and execution workspace do not match; rerun before recording.");
     requireValue(typeof report.summary === "string" && report.summary.trim().length>0 && report.summary.length<=2000 &&
       (report.findings===undefined || (Array.isArray(report.findings) && report.findings.length<=20 &&
         report.findings.every(item=>typeof item === "string" && item.length<=500))),"Use a short summary and up to 20 textual findings.");
   }
   requireValue(action !== "record" || report,"record requires the caller's report.");
-  const checkpoint={target:snap.target,skillVersions:versions,libraryVersion,task,context};
+  const checkpoint={target:snap.target,skillVersions:versions,stepContracts,libraryVersion,task,context};
   if(requiredChecks.length)checkpoint.requiredChecks=requiredChecks;
   if(project) checkpoint.project=project.checkpoint;
   if(additional.length) checkpoint.additionalSkills=[...additional];
-  const capabilities=input.capabilities??previous?.capabilities;
-  plan.execution=resolveExecution(plan.steps,input.capabilities);
+  const capabilities=input.capabilities??(input.capabilityStates!==undefined?undefined:previous?.capabilities);
+  const capabilityStates=input.capabilityStates??(input.capabilities!==undefined?undefined:previous?.capabilityStates);
+  plan.execution=resolveExecution(plan.steps,input.capabilities,input.capabilityStates);
   if(capabilities!==undefined) checkpoint.capabilities=[...capabilities];
+  if(capabilityStates!==undefined)checkpoint.capabilityStates=capabilityStates;
+  if(workspace)checkpoint.workspace=workspace;
   if(verificationPath!==undefined) checkpoint.verificationPath=verificationPath;
-  const retained=changed ? undefined : (report ?? previous);
+  let retained=changed ? undefined : (report ?? previous);
+  if(previous?.replan)checkpoint.replan=previous.replan;
+  if(action==="replan") {
+    const stable=same(previous.target,snap.target) && previous.libraryVersion===libraryVersion && previous.project?.identity===project?.checkpoint.identity &&
+      same(previous.context??{source:"github"},context) && previous.verificationPath===verificationPath && evidenceReuse.status!=="stale" && !workspaceMismatch;
+    const reused=(previous.steps??[]).filter(step=>stable && previous.stepContracts?.[step.skill]===stepContracts[step.skill] && step.sha256===versions[step.skill]);
+    retained=stable?{...previous,steps:reused}:undefined;
+    checkpoint.replan={reason:input.replanReason,previousCheckpointSha256:fingerprint(previous),previousTask:previous.task??"govern",
+      added:Object.keys(versions).filter(skill=>!Object.hasOwn(previous.skillVersions,skill)),
+      removed:Object.keys(previous.skillVersions).filter(skill=>!Object.hasOwn(versions,skill)),
+      modified:Object.keys(versions).filter(skill=>Object.hasOwn(previous.skillVersions,skill) && previous.stepContracts?.[skill]!==stepContracts[skill]),reused:reused.map(step=>step.skill),
+      invalidated:(previous.steps??[]).filter(step=>!reused.includes(step)).map(step=>({skill:step.skill,reason:stable?"method_contract_changed":"context_or_project_changed"})),
+      evidenceReuse:stable?(previous.evidence??[]).map(item=>item.id):[],preservedChecks:requiredChecks};
+  }
   if (retained?.summary !== undefined) checkpoint.summary=retained.summary;
   if (retained?.findings !== undefined) checkpoint.findings=retained.findings;
   if (retained?.steps !== undefined) checkpoint.steps=retained.steps;
+  if (retained?.evidence !== undefined) checkpoint.evidence=retained.evidence;
   if (retained?.execution !== undefined) checkpoint.execution=retained.execution;
+  if(checkpoint.execution?.workspace && workspace && compareCollections(checkpoint.execution.workspace,workspace).status==="reusable")
+    checkpoint.execution={...checkpoint.execution,workspace};
+  if(checkpoint.execution?.workspace)delete checkpoint.workspace;
   if (retained?.coverage !== undefined) checkpoint.coverage=retained.coverage;
   if (retained?.checks !== undefined) checkpoint.checks=retained.checks;
   const coverage=reportCoverage(plan,checkpoint.steps);
@@ -837,24 +1061,26 @@ export async function govern(input,options={}) {
     scope:"declared_requirements_only",methods:coverage.status,requiredVerification:requiredVerification.status,
     projectVerification:verificationValidation?.status??"not_configured",source:"caller_reported",independentlyVerified:false};
   const execution=executionRequirements([...new Set([...plan.steps.flatMap(step=>step.requirements),
-    ...(project?.plan.required ? ["command_execution"] : [])])],capabilities);
-  if(input.capabilities===undefined && capabilities!==undefined) {
+    ...(project?.plan.required ? ["command_execution"] : [])])],capabilities,capabilityStates);
+  if(input.capabilities===undefined && input.capabilityStates===undefined && (capabilities!==undefined || capabilityStates!==undefined)) {
     execution.evidence="checkpoint_capabilities";
     // Keep unresolved gaps, but do not promote historical availability to a current declaration.
     if(execution.status==="reported_available") execution.status="unreported";
   }
-  return {target:snap.target,overview:snap.overview,status:changed ? "context_changed" :
+  return workflowResponse({target:snap.target,overview:snap.overview,status:action==="replan"?"replanned":changed ? "context_changed" :
       selected.verification?.status==="incomplete" ? "context_required" : execution.status==="capability_required" ? "capability_required" :
       (action === "record" || retained?.summary!==undefined) && (verificationValidation?.status==="failed" || requiredVerification.status==="failed") ? "verification_failed" :
       coverage.status==="complete" && pendingChecks.length ? "verification_required" :
       (action === "record" && coverage.status==="incomplete" || (action === "record" || retained?.summary!==undefined) && verificationValidation?.status==="incomplete") ? "report_incomplete" :
       action === "record" ? "caller_reported" : action === "inspect" || action === "status" ? "ready" : "in_progress",
-    executor:"calling_ai",independentlyVerified:false,checkpoint,checkpointStorage:"caller",completion,requiredVerification,
+    executor:"calling_ai",independentlyVerified:false,checkpoint,checkpointStorage:"caller",completion,requiredVerification,evidenceReuse,
+    composition:compositionCoverage(project?.plan,workspace),
     context:{...context,repositoryVerified:!snap.external,...(snap.external?{evidence:snap.external.evidence,projectDiscovery:project?"provided":"unavailable"}:{})},
     coverage:{source:"caller_reported",categories:Object.fromEntries(coverageCategories.map(category=>[category,
       checkpoint.coverage?.find(item=>item.category===category)??{category,status:"unreported",evidence:[]}])),
       methods:coverage.status,requiredVerification:requiredVerification.status,projectVerification:verificationValidation?.status??(snap.external?"unavailable":"not_configured")},
-    ...(changed ? {previousCheckpoint:previous,previousCoverage:"unverified"} : {}),
+    ...(changed || action==="replan" ? {previousCheckpoint:previous,previousCoverage:"unverified"} : {}),
+    ...(action==="replan"?{replan:checkpoint.replan}:{}),
     ...(report ? {reportSource:"caller_reported"} : {}),reportValidation:coverage,...(verificationValidation?{verificationValidation}:{}),plan,
     instructions:await instructionFiles(snap,get,files),library:librarySummary,skills:plan.steps.map(step=>skillByName(step.skill)),task,execution,
     routing:{reason:selected.reason,primarySkill:selected.skill.id,...(selected.playbook?{playbook:selected.playbook}:{})},
@@ -871,5 +1097,5 @@ export async function govern(input,options={}) {
       "Read repository instructions and relevant source with governance_read_context.",
       "Load the appropriate complete Skill with governance_get_skill; the calling AI performs the analysis and authorized work.",
       "Verify concrete observations with the caller's tools. Distinguish observed checks from plans and reports.",
-      "Return a checkpoint with findings and evidence references; preserve it in the caller's workspace or repository for future governance."]};
+      "Return a checkpoint with findings and evidence references; preserve it in the caller's workspace or repository for future governance."]},input);
 }

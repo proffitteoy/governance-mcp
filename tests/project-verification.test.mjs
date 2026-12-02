@@ -5,11 +5,95 @@ import { mkdtemp, writeFile, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { validateManifest, projectPlan, fingerprint, executionCoverage } from "../src/project-verification.mjs";
+import { validateManifest, projectPlan, fingerprint, executionCoverage, compositionCoverage, validateWorkspace } from "../src/project-verification.mjs";
 import { govern } from "../src/coordinator.mjs";
-import { verifyProject, plannedTestFiles } from "../scripts/verify-project.mjs";
+import { verifyProject, plannedTestFiles, collectWorkspace, compareCollections } from "../scripts/verify-project.mjs";
 
 const revision = "1".repeat(40), companion = "2".repeat(40);
+
+test("local collection detects changed locks, same-name test contents and discovery changes without serializing contents",async()=>{
+  const root=await mkdtemp(join(tmpdir(),"governance-collection-"));
+  const git=args=>execFileSync("git",args,{cwd:root,encoding:"utf8",stdio:["pipe","pipe","pipe"],
+    env:{...process.env,GIT_AUTHOR_NAME:"Synthetic test",GIT_AUTHOR_EMAIL:"synthetic@example.invalid",GIT_COMMITTER_NAME:"Synthetic test",GIT_COMMITTER_EMAIL:"synthetic@example.invalid"}}).trim();
+  git(["init"]);git(["remote","add","origin","https://github.com/example/api.git"]);
+  await writeFile(join(root,"example.test.mjs"),"// baseline test contents\n");
+  await writeFile(join(root,"package-lock.json"),"private-fixture-content-1");
+  git(["add","."]);git(["commit","-m","synthetic collection baseline"]);
+  const check={id:"unit",command:["node","--test","*.test.mjs"]};
+  const before=await collectWorkspace(root,{checks:[check]});validateWorkspace(before);
+  assert.equal(before.workspaces.target.dirty,false);assert.equal(before.discovery.unit.count,1);
+  assert.equal(compareCollections(before,await collectWorkspace(root,{checks:[check]})).status,"reusable");
+  assert.ok(!JSON.stringify(before).includes("private-fixture-content"));
+  const input={repository:"example/api",task:"explain",capabilities:["subagents"],workspace:before,
+    externalContext:{revision:before.workspaces.target.revision,evidence:["local/checkout"],files:[]}};
+  const start=await govern(input),saved=await govern({...input,action:"record",checkpoint:start.checkpoint,report:{summary:"Source inspected",steps:steps(start)}});
+  assert.equal(saved.reportValidation.status,"complete");
+  await writeFile(join(root,"example.test.mjs"),"// changed test content at the same path\n");
+  await writeFile(join(root,"new.test.mjs"),"// newly discovered test\n");
+  await writeFile(join(root,"package-lock.json"),"private-fixture-content-2");
+  const after=await collectWorkspace(root,{checks:[check]}),comparison=compareCollections(before,after);
+  assert.equal(after.discovery.unit.count,2);assert.equal(comparison.status,"stale");
+  assert.ok(comparison.stale.includes("workspaces.target.locks"));assert.ok(comparison.stale.includes("discovery.unit"));
+  const invalidated=await govern({...input,action:"status",checkpoint:saved.checkpoint,workspace:after});
+  assert.equal(invalidated.status,"context_changed");assert.equal(invalidated.checkpoint.steps,undefined);
+  assert.equal(invalidated.evidenceReuse.status,"stale");assert.deepEqual(invalidated.previousCheckpoint,saved.checkpoint);
+  const cli=await verifyProject(["--collect"],root);assert.equal(cli.collection.source,"caller_reported");
+  const rewrite=join(root,"rewrite.gitconfig"),priorConfig=process.env.GIT_CONFIG_GLOBAL;
+  await writeFile(rewrite,'[url "https://credential-do-not-display@github.com/mirror/"]\n\tinsteadOf = https://gitea.example/team/\n');
+  process.env.GIT_CONFIG_GLOBAL=rewrite;
+  try {
+    const redirected=await collectWorkspace(root,{components:{web:{directory:root,authoritativeRemote:"https://gitea.example/team/web.git"}},probeRemotes:true});
+    assert.equal(redirected.workspaces.web.remotes[0].status,"unavailable");
+    assert.equal(redirected.workspaces.web.remotes[0].reason,"remote_url_rewritten");
+    assert.ok(!JSON.stringify(redirected).includes("credential-do-not-display"));
+  }finally {if(priorConfig===undefined)delete process.env.GIT_CONFIG_GLOBAL;else process.env.GIT_CONFIG_GLOBAL=priorConfig;}
+});
+
+test("composition orders dependencies and requires authoritative fetch, correct gitmodules/gitlink and child merge",async()=>{
+  const indexed=structuredClone(manifest),sdk="3".repeat(40),authority="https://gitea.example.test/team/web.git",mirror="https://github.com/example/web.git";
+  indexed.components={sdk:{repository:"example/sdk",ref:"main"},web:{repository:"example/web",ref:"topic",dependsOn:["sdk"],
+    authoritativeRemote:authority,mirrors:[mirror],gitlink:"clients/web",mergeRef:"refs/heads/main"}};
+  const plan=projectPlan(indexed,fingerprint(JSON.stringify(indexed)),{target:{repository:"example/api",revision},sdk:{repository:"example/sdk",revision:sdk},web:{repository:"example/web",revision:companion}},undefined,{fixture:"v1"});
+  const binding=sha=>({revision:sha,dirty:false,patchSha256:"a".repeat(64),statusSha256:"b".repeat(64),locks:{},toolchainFiles:{},gitlinks:{},submodules:{},remotes:[]});
+  const workspace={source:"caller_reported",capturedAt:new Date().toISOString(),workspaces:{target:binding(revision),sdk:binding(sdk),web:binding(companion)},discovery:{},toolchain:{node:process.version}};
+  workspace.workspaces.target.gitlinks["clients/web"]=companion;workspace.workspaces.target.submodules["clients/web"]=authority;
+  workspace.workspaces.web.remotes=[{url:mirror,revision:companion,status:"fetchable",source:"caller_reported",observedAt:new Date().toISOString()}];
+  validateWorkspace(workspace);
+  const mirrored=compositionCoverage(plan,workspace);
+  assert.deepEqual(mirrored.order,["sdk","web","target"]);
+  assert.ok(mirrored.missing.some(item=>item.reason==="authoritative_revision_not_fetchable"));
+  const remote={url:authority,revision:companion,status:"fetchable",source:"caller_reported",observedAt:new Date().toISOString(),mergeRef:"refs/heads/main",merged:false};
+  workspace.workspaces.web.remotes.push(remote);
+  assert.ok(compositionCoverage(plan,workspace).missing.some(item=>item.reason==="child_merge_required"));
+  remote.merged=true;
+  const proof=execution(plan);proof.workspace=workspace;
+  assert.equal(executionCoverage(plan,proof).status,"complete");assert.equal(executionCoverage(plan,proof).independentlyVerified,false);
+  workspace.workspaces.target.submodules["clients/web"]=mirror;
+  assert.ok(compositionCoverage(plan,workspace).missing.some(item=>item.reason==="gitmodules_authority_mismatch"));
+  workspace.workspaces.target.submodules["clients/web"]=authority;workspace.workspaces.target.gitlinks["clients/web"]=sdk;
+  assert.ok(compositionCoverage(plan,workspace).missing.some(item=>item.reason==="parent_gitlink_mismatch"));
+  workspace.workspaces.target.gitlinks["clients/web"]=companion;remote.observedAt=new Date(Date.now()-360000).toISOString();
+  assert.ok(compositionCoverage(plan,workspace).missing.some(item=>item.reason==="authoritative_revision_not_fetchable"));
+  remote.observedAt=new Date().toISOString();
+  indexed.components.sdk={...indexed.components.sdk,parent:"web",gitlink:"vendor/sdk",authoritativeRemote:"https://github.com/example/sdk.git"};
+  workspace.workspaces.web.gitlinks["vendor/sdk"]=sdk;workspace.workspaces.web.submodules["vendor/sdk"]="https://github.com/example/sdk.git";
+  workspace.workspaces.sdk.remotes=[{url:"https://github.com/example/sdk.git",revision:sdk,status:"fetchable",source:"caller_reported",observedAt:new Date().toISOString()}];
+  const nested=projectPlan(indexed,fingerprint(JSON.stringify(indexed)),plan.targets,undefined,{fixture:"v1"});
+  assert.equal(compositionCoverage(nested,workspace).status,"complete");
+  assert.equal(compositionCoverage(nested,workspace).components.find(item=>item.component==="sdk").gitlink.parent,"web");
+  indexed.components.sdk.dependsOn=["web"];
+  assert.throws(()=>validateManifest(indexed),/acyclic/);
+  const state=fixture(),configured=structuredClone(manifest);configured.components.web.authoritativeRemote=authority;state.raw=JSON.stringify(configured);
+  await assert.rejects(govern({repository:"example/api",components:{web:{repository:"example/web",ref:"topic",authoritativeRemote:mirror}}},{github:state.get}),/only its ref/);
+});
+
+test("replan cannot shrink an existing feature verification scope",async()=>{
+  const state=fixture(),indexed=structuredClone(manifest);
+  indexed.features.push({...indexed.features[0],id:"clubs.other"});state.raw=JSON.stringify(indexed);
+  const start=await govern({repository:"example/api",task:"fix"},{github:state.get});
+  await assert.rejects(govern({repository:"example/api",action:"replan",task:"refactor",checkpoint:start.checkpoint,
+    features:[indexed.features[0].id],replanReason:"Change methods"},{github:state.get}),/cannot reduce/);
+});
 const manifest = {version:1,components:{web:{repository:"example/web",ref:"main"}},inputs:["fixture"],
   features:[{id:"clubs.publish",description:"Preserve edits on conflicts",documentation:["docs/clubs.md"],checks:["conflicts"]}],
   checks:[{id:"conflicts",kind:"command",command:["node","check.mjs"],properties:["clubs.preserves_input"],requires:[],timeoutSeconds:60}]};
@@ -256,6 +340,32 @@ test("product failures remain visible on record and resume",async()=>{
     report:{summary:"Observed product failure",steps:steps(start),execution:proof}},{github:state.get});
   assert.equal(saved.status,"verification_failed");
   assert.equal((await govern({repository:"example/api",action:"status",checkpoint:saved.checkpoint},{github:state.get})).status,"verification_failed");
+});
+
+test("Python preflight pins the interpreter and child, discovers dependencies and blocks checks before missing imports",async()=>{
+  const root=await mkdtemp(join(tmpdir(),"governance-python-"));
+  const git=args=>execFileSync("git",args,{cwd:root,encoding:"utf8",stdio:["pipe","pipe","pipe"],env:{...process.env,GIT_AUTHOR_NAME:"Synthetic test",GIT_AUTHOR_EMAIL:"synthetic@example.invalid",GIT_COMMITTER_NAME:"Synthetic test",GIT_COMMITTER_EMAIL:"synthetic@example.invalid"}}).trim();
+  git(["init"]);git(["remote","add","origin","https://github.com/example/api.git"]);
+  const local=structuredClone(manifest);local.components={};local.inputs=[];local.toolchain={python:">=3.11",pythonModules:["json"]};
+  local.checks[0].command=["python3","check.py"];local.checks[0].testFiles=["check.py"];
+  await writeFile(join(root,"governance.json"),JSON.stringify(local));await writeFile(join(root,".gitignore"),".verification/\n");
+  await writeFile(join(root,"pyproject.toml"),'[project]\nrequires-python = ">=3.11"\n');
+  await writeFile(join(root,"check.py"),'import os,sys,subprocess\nassert os.path.samefile(sys.executable,os.environ["PYTHON"])\nchild=subprocess.check_output([os.environ["PYTHON"],"-c","import sys; print(sys.executable)"],text=True).strip()\nassert os.path.samefile(child,sys.executable)\nprint("python-property-observed")\n');
+  git(["add","."]);git(["commit","-m","synthetic Python environment"]);
+  const result=await verifyProject([],root);
+  assert.equal(result.status,"passed");assert.equal(result.report.execution.python.modules.json.available,true);
+  assert.equal(result.report.execution.python.executable,result.report.execution.python.subprocess.executable);
+  const plan=projectPlan(local,fingerprint(JSON.stringify(local)),{target:{repository:"example/api",revision:git(["rev-parse","HEAD"])}});
+  assert.equal(executionCoverage(plan,result.report.execution).status,"complete");
+  const mismatched=structuredClone(result.report.execution);mismatched.python.subprocess.executable="different-python";
+  assert.ok(executionCoverage(plan,mismatched).missing.some(item=>item.reason==="python_environment_not_met"));
+  const omitted=structuredClone(result.report.execution);delete omitted.python;
+  assert.ok(executionCoverage(plan,omitted).missing.some(item=>item.reason==="python_preflight_not_reported"));
+  local.toolchain.pythonModules.push("governance_missing_fixture_module");await writeFile(join(root,"governance.json"),JSON.stringify(local));
+  git(["add","."]);git(["commit","-m","synthetic missing dependency"]);
+  const blocked=await verifyProject([],root);assert.equal(blocked.status,"incomplete");assert.equal(blocked.report.execution.checks[0].exitCode,null);
+  const log=await readFile(blocked.report.execution.checks[0].artifacts[0],"utf8");
+  assert.match(log,/Python module unavailable/);assert.ok(!log.includes("python-property-observed"));
 });
 
 test("caller runner executes real commands, records failures, rejects dirty coverage and never treats skips as a pass",async()=>{
