@@ -46,11 +46,15 @@ Lean 调用使用同一客户端密钥头，每次通过 GitHub `/user` 重新�
 
 ## 先判断场景，再加载方法
 
+先结合用户原话、前文和仓库事实确定目标、覆盖范围、分析深度、允许的动作与推进节奏。“全局”“深入”“增量”是可同时成立的维度；增量治理可能覆盖全仓并分批落地，不能仅凭词语缩成diff，也不能把全局扫描升级成修改。信息不足时先做共同需要的调查，再澄清会改变方向的分歧。
+
 选择方法时，先用governance_list_skills浏览kind=skill；可按当前phase缩小范围，或用中英文短场景查询。目录中的selection.useWhen说明何时使用，notWhen说明容易误选的边界，related给出相邻技能及切换条件；inputs、mode及requirements也在加载正文前可见。搜索返回match分数和命中词，仅帮助定位候选，不替调用方决定；无匹配时去掉query浏览，不推断没有可用方法。阶段也不代表权限。
 
 how用于当前源码机制，why用于历史动机；verify-this核验明确主张，审查方法寻找未知缺陷；arena比较同题候选，swarm侧重独立切片覆盖；已有验证材料才选择maintain，否则先发现再决定create。仅需代码质量或正确性审查时选对应thermos叶方法，两者都需要才选thermos；需要多模型对抗及运行淘汰未证实发现时选interrogate。CI单次修复用fix-ci，持续监控并在授权范围内处理后续失败用loop-on-ci，后者纯watch分支不要求推送。
 
 任务计划给出粗流程的最低组合，不能代替全部技能的选择表。已有明确具体方法时可直接加载；进入workflow时仍遵守该task的最低计划，并用additionalSkills加入确实适用的辅助方法。任务进入新阶段或出现新症状时重新检查候选，例如冲突、CI失败、性能测量、文档或PR交付；不要为调用数量叠加技能。kind=principle是命中场景时的辅助原则，不是每次必跑的方法。
+
+架构分析可用explain/investigate；只提出目标设计时可加入只读architect。局部、边界明确的结构调整用refactor；跨模块职责、依赖或状态所有权迁移用architecture_refactor，最低顺序为how → architect → figure-it-out → verify-this，figure-it-out拥有分阶段执行。先固定行为基线和目标架构，再分批迁移调用方、核对旧路径并验证整体；五项架构产物与原有七项执行产物都要报告。具体阶段、条件辅助方法及示例见[架构治理主线](skill-usage.md#架构治理与重构)。
 
 phase值为understand（理解）、design（设计）、implement（实现）、verify（验证）、review（审查）、deliver（交付）。阶段不确定时省略，按完整适用条件选择。命中后必须用governance_get_skill读取原文和前置资料，不能把目录描述或搜索结果当成执行步骤。
 
