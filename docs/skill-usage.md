@@ -13,6 +13,7 @@
 | 当前源码如何运行、组件归属 | pstack/how | 历史设计原因用why |
 | 为什么这样设计、回归及约束来源 | pstack/why | 当前运行机制用how |
 | 实现前确定类型、签名和边界 | pstack/architect | 同题竞争候选和择优用arena |
+| 跨模块架构重构、职责或状态所有权迁移 | pstack/figure-it-out，以architecture_refactor组织 | 只读设计用architect，局部结构调整用refactor |
 | 对比同题方案、按rubric择优 | pstack/arena | 并行切片覆盖和汇总优先swarm |
 | 划分独立区域并行探索或实施 | pstack/swarm | 同题候选择优和移植强项优先arena |
 | 对抗审查并实际证明未知缺陷 | pstack/interrogate | 已明确主张的核验用verify-this |
@@ -51,6 +52,7 @@ task表保留粗任务的最低组合；具体技能可独立发现和加载，�
 | fix | 修复 | pstack/how → pstack/poteto-mode → cursor-team-kit/verify-this；精确读取 bug-fix.md | reproduction、root_cause、rejected_hypotheses、fix_scope |
 | feature | 新增功能 | pstack/how → pstack/architect → pstack/poteto-mode → cursor-team-kit/verify-this；精确读取 feature.md | acceptance_criteria、data_shape、throughput_checkpoint、implementation |
 | refactor | 结构调整 | pstack/how → pstack/poteto-mode → cursor-team-kit/verify-this；精确读取 refactoring.md | behavior_contract、baseline_pin、target_shape、equivalence_evidence、reader_load_delta |
+| architecture_refactor | 跨模块架构重构 | pstack/how → pstack/architect → pstack/figure-it-out → cursor-team-kit/verify-this | figure-it-out原有七项，以及behavior_contract、target_architecture、migration_plan、consumer_migration、architecture_acceptance |
 | performance | 性能 | pstack/how → pstack/benchmark-checklist → pstack/poteto-mode → cursor-team-kit/verify-this；精确读取 perf-issue.md | baseline_trace、limiter、treatment_trace、performance_verdict |
 | verify | 行为验证 | pstack/how → 发现后选择创建或维护 | repo_interview、generated_skill、feature_map、end_to_end_proof、cleanup_evidence |
 | maintain | 行为验证维护 | pstack/how → 发现后选择创建或维护 | feature_source_coverage、live_feature_coverage、drift_classification、cleanup_evidence、maintenance_outcome |
@@ -62,9 +64,46 @@ how 的 source_map、runtime_flow、boundaries、gaps 是源码调研底线；wh
 
 计划顺序是读取和启动顺序，不要求把每个辅助技能完整执行结束后才启动主方法。主playbook拥有执行阶段：TDD的先红后绿、benchmark-checklist的前后测量和statechart的模型运行嵌入对应阶段，阶段结束后再记录其产物。
 
-why 只在动机、回归、防御逻辑或历史契约问题触发。architect 在新增功能必需，在跨函数边界等分支触发；大型或争议设计再进入arena。界面/终端行为应分别加入control-ui/control-cli。条件在 plan.conditional 返回；命中后用 additionalSkills 加入计划，使对应能力和产物也成为必需。review/investigate/explain/rationale 拒绝加入会修改工作区或外部系统的技能。
+why 只在动机、回归、防御逻辑或历史契约问题触发。architect 在新增功能和架构重构必需，在跨函数边界等分支触发；大型或争议设计再进入arena。界面/终端行为应分别加入control-ui/control-cli。条件在 plan.conditional 返回；命中后用 additionalSkills 加入计划，使对应能力和产物也成为必需。review/investigate/explain/rationale 拒绝加入会修改工作区或外部系统的技能。
 
 verify-this 与playbook共享同一组baseline/treatment工件，不重复启动测量。既有验证技能必须实际执行：发现正文不是验证通过。形式验证必须记录覆盖代码、边界、破坏变体和sync commit，阻塞时不推进同步提交。
+
+## 架构治理与重构
+
+先从用户原话、对话和仓库事实理解目标，再选择执行任务。范围、深度、动作和推进节奏分别判断：“全局扫描”通常先调查；“深入清理”需要追到实际职责与约束；“增量治理”可能是全仓目标下的分批交付，不必局限于diff。调用方先推进共同需要的调查，只对无法从上下文判断且会改变工作方向的分歧提问。词法搜索只帮助发现方法，不自动解释指令。
+
+| 实际目标 | 选择 |
+|---|---|
+| 解释架构、调查职责与依赖 | explain/investigate，最低how |
+| 只提出目标结构、比较类型或模块形状 | 在只读任务中加入architect |
+| 边界明确、局部到中等规模的行为保持调整 | refactor，跨函数边界时加入architect |
+| 重划跨模块职责、依赖或状态所有权，并实施分阶段迁移 | architecture_refactor，主方法figure-it-out |
+
+architecture_refactor最低读取/启动顺序为how → architect → figure-it-out → verify-this。figure-it-out负责整体范围、完成判据、风险强度和执行阶段；下列工作嵌入其流程，读取方法不等于已经完成该阶段。
+
+1. **现状与约束。** 固定版本，追踪入口、职责、依赖方向、状态读写和真实调用方。历史契约或防御逻辑不清时加入why；跨服务、存储、协议或依赖边界时加入blast-radius，先核实安全事实。
+2. **目标架构。** architect比较至少两种具体形状，说明状态所有者、接口及调用方需要知道什么，将结构收益写成可检查条件。大型或争议设计加入arena，在实施前完成候选比较。
+3. **基线与迁移计划。** 先固定可观察行为、外部兼容义务和实际旧状态。把迁移分成按依赖排序、可独立验证的单元，每批明确调用方、旧路径、检查入口及失败后的恢复方式。行为变化单独具名，不混入等价性声明。
+4. **分批迁移。** 按figure-it-out的假设、最小改动、检查、保留或撤销循环执行，逐批核对真实调用方及残留引用。已有清晰隔离边界且共享写入已分离时，可加入swarm。对外仍有真实消费者的兼容路径记录其义务，未完成部分保留在open_work。
+5. **双重验收。** 核对目标职责、依赖和状态归属是否达成，再用verify-this与项目已有检查验证真实前后行为。共用同一组有效baseline/treatment。界面和交互终端分别加入control-ui/control-cli。文件拆分、行数减少、编译或测试为绿都不能单独证明架构目标达成。
+
+主方法保留figure-it-out的七项产物：done_predicate、quantified_scope、rigor_level、designed_playbook、decision_trail、verification_verdict、open_work。任务合约通过additionalOutputs追加以下五项，由record一并检查；已有技能的原文与产物不被替换。
+
+| 追加产物 | 必须说明 |
+|---|---|
+| behavior_contract | 迁移前的可观察行为、外部契约、基线及单独具名的行为变化 |
+| target_architecture | 现状和目标的职责、依赖、接口、状态所有权，以及具体完成条件 |
+| migration_plan | 各批次的依赖、调用方、兼容义务、验证入口和恢复方式 |
+| consumer_migration | 实际调用方与旧路径的迁移结果，保留路径的真实消费者及未完事项 |
+| architecture_acceptance | 逐项对应目标的源码、调用关系或执行证据，以及阅读负担的实际变化 |
+
+只报告通用执行结果、行为测试或结构草图，缺少上述产物时仍为report_incomplete。完整报告仍是caller_reported，服务不把引用当成独立验证。
+
+```json
+{"name":"governance_workflow","arguments":{"target":"owner/repo","task":"architecture_refactor","action":"start","capabilities":["command_execution","subagents","current_session_transcript","cross_vendor_models"]}}
+```
+
+capabilities只声明当前真实能力。完整figure-it-out审计需要本次会话transcript、子代理和跨厂商模型能力；session_history和multiple_models不能替代这两项精确要求。缺项返回capability_required，调用方说明降级范围。原文中的外部提交与PR步骤仍按用户授权执行。
 
 ## 一次具体调用
 
@@ -307,11 +346,11 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 ### pstack/figure-it-out
 
 - 输入：普通playbook覆盖不了的大型或跨阶段任务；实际范围、风险、可证伪完成标准和现有验证路径。
-- 能力：repository_read、command_execution、session_history、subagents、multiple_models；执行边界：workspace_write。
+- 能力：repository_read、command_execution、current_session_transcript、subagents、cross_vendor_models；执行边界：workspace_write。
 - 配套必读：[pstack/skills/poteto-mode/SKILL.md](../pstack/skills/poteto-mode/SKILL.md)；[pstack/skills/show-me-your-work/SKILL.md](../pstack/skills/show-me-your-work/SKILL.md)。
 - 调用：先完成范围、完成判据和风险强度定义。 设计独立可验证小单元，优先解决最高风险未知。 先建验证和baseline，再按假设-最小改动-测量-保留或撤销循环。 复用show-me-your-work记录并审计每个决策点。 按最初判据检查整个真实交付物并报告未完项。
 - 最低产物：`done_predicate`：外部可检查的完成判据；`quantified_scope`：粗略工作单元、成本和实际blockers；`rigor_level`：与风险对应的检查门和工件；`designed_playbook`：先于实现形成的具体phase列表；`decision_trail`：贯穿运行的规范决策日志；`verification_verdict`：各单元和整体实际工件的结果；`open_work`：未通过或未验证部分。
-- 限制：一向门设计条件读pstack/skills/architect/SKILL.md及必要arena。 session_history/subagents/multiple_models来自完整show-me-your-work审计要求，不能只生成一个TSV便宣称完成整套流程。 不要用于已有简单playbook能覆盖的任务；外部提交、PR仍需相应git_write/github_write和授权。
+- 限制：一向门设计条件读pstack/skills/architect/SKILL.md及必要arena。 current_session_transcript/subagents/cross_vendor_models来自完整show-me-your-work审计要求，不能只生成一个TSV便宣称完成整套流程。 不要用于已有简单playbook能覆盖的任务；外部提交、PR仍需相应git_write/github_write和授权。
 
 ### pstack/how
 
@@ -379,7 +418,7 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 ### pstack/show-me-your-work
 
 - 输入：多阶段或无人值守运行的实际决策和证据；当前运行的transcript以及宿主真实跨厂商评审能力。
-- 能力：command_execution、session_history、subagents、multiple_models；执行边界：workspace_write。
+- 能力：command_execution、current_session_transcript、subagents、cross_vendor_models；执行边界：workspace_write。
 - 配套必读：[pstack/skills/show-me-your-work/references/decision-log-template.tsv](../pstack/skills/show-me-your-work/references/decision-log-template.tsv)；[pstack/skills/unslop/SKILL.md](../pstack/skills/unslop/SKILL.md)；[pstack/skills/poteto-mode/SKILL.md](../pstack/skills/poteto-mode/SKILL.md)。
 - 调用：建立一个规范日志，只记录决策和检查点。 每次追加前识别自己的run范围与其他run的start行。 结束前只审计自己运行的transcript和日志区间，核对证据实际存在。 由真实另一厂商模型审查，输出Attention及其模型身份。
 - 最低产物：`decision_trail`：append-only TSV；每行有时间、阶段、决策、原因、证据指针和结果；`transcript_audit`：每一行与本运行真实行为及证据核对，错误仅用新行更正；`cross_vendor_review`：另一厂商模型检查trail与transcript的实际结果；`attention_flags`：指向具体行或时刻的风险、证据缺口及未验证事项。

@@ -53,6 +53,8 @@ Token 保存在 MCP 客户端的秘密变量中，不能作为工具参数或聊
 
 共享执行器支持 `--collect` 采集工作树、锁文件和测试发现摘要，并提示证据过期；components 可声明依赖、权威远端、镜像、gitlink 和父仓合并前提，见[项目验收](docs/project-verification.md#本地采集与失效提示)。本地采集及当前能力观察始终为调用方声明。
 
+跨模块职责、依赖或状态所有权迁移使用 `task=architecture_refactor`，最低顺序为 `how → architect → figure-it-out → verify-this`。主方法负责分批迁移，并要求行为契约、目标架构、迁移计划、调用方迁移和结构验收证据；只读架构分析和局部重构按各自范围选择方法，见[架构治理主线](docs/skill-usage.md#架构治理与重构)。
+
 必须实际执行远程 Lean 的任务在开始时声明 `requiredChecks:["remote_lean"]`。仅完成方法时可能返回 `completion.status=methods_only`；必跑检查缺失时返回 `verification_required`。`caller_reported` 表示报告结构及版本匹配，`independentlyVerified=false`，不能据此声称行为或数学结论已独立验证。完整协议见[治理流程](docs/governance-workflow.md)和[项目验收](docs/project-verification.md)。
 
 ## Lean 远程检查

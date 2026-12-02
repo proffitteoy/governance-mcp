@@ -218,7 +218,7 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
   ],properties:{...targetProperties,
     action:{enum:["inspect","start","resume","status","record","replan"],default:"inspect"},
     responseMode:responseModeSchema,replanReason:{type:"string",minLength:1,maxLength:1000},
-    task:{enum:tasks,default:"govern",description:"The user's intended work. verify/maintain discover existing project verification before choosing create or maintain. Omit to load the task router."},
+    task:{enum:tasks,default:"govern",description:"Execution task after interpreting the user's goal, scope and depth. architecture_refactor uses figure-it-out for cross-module architecture migration. verify/maintain discover existing verification before choosing create or maintain. Omit to load the task router."},
     capabilities:capabilitiesSchema,
     capabilityStates:capabilityStatesSchema,
     requiredChecks:requiredChecksSchema,
@@ -723,7 +723,8 @@ function taskPlan(task,selected,additional=[]) {
     const book=id===selected.skill.id && definition.playbook ? playbookContracts[definition.playbook] : undefined;
     return {skill:id,sha256:skill.sha256,readWith:{tool:"governance_get_skill",arguments:{name:id}},
       ...usage,mode:book?.mode??usage.mode,requirements:[...new Set([...skill.requirements,...(book?.requirements??[])])],
-      outputs:book?.outputs??(id===selected.skill.id&&definition.primaryOutputs?definition.primaryOutputs:usage.outputs),
+      outputs:{...(book?.outputs??(id===selected.skill.id&&definition.primaryOutputs?definition.primaryOutputs:usage.outputs)),
+        ...(id===selected.skill.id?definition.additionalOutputs:{})},
       readBefore:[...usage.readBefore,...(book?.readBefore??[]).map(path=>({path,readWith:{tool:"governance_read_resource",arguments:{path}}}))]};
   });
   return {primarySkill:selected.skill.id,order:"read_and_start_order",steps,conditional:definition.conditional??[],
