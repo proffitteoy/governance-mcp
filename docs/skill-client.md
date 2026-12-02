@@ -103,6 +103,12 @@ GitHub 获取失败时读取结构化 diagnostics；404 的存在性/权限原�
 
 ## 避免重复正文
 
+workflow的status/record默认compact。先展示receipt中的方法完成、验证范围、来源、未配置项和阻断项，再处理next。保存返回的checkpoint；checkpointUnchanged=true时继续使用已保存版本。需要完整计划时传responseMode=full，外部模式继续补交externalContext。get_skill首次完整读取后，可以提交已保存的knownHashes省去匹配正文和adapter；必须真正保留并读完该摘要对应的内容。
+
+get_skill默认不重复附公共adapter正文，首次通过adapter.readWith读取并保留哈希。长任务及时以responseMode=recovery或共享执行器的--save-recovery保存恢复包，重启后使用--recover生成续接参数，刷新能力和外部资料。需要跨PR关系时使用read_context的section=stack，不把“提交已在main”误作“开放PR已经关闭”，也不自动修改base。工具发现先用短query、phase和小limit定位候选，避免先打印整个目录或两份完整MCP表示。
+
+产物也可用evidenceRefs引用report.evidence中的具体观察、命令和结果，不必反复复制同一摘要。replan需要旧checkpoint和原因，不能减少requiredChecks或已有项目功能验收范围。动态capabilityStates区分支持、当前可用和已观察，最长5分钟有效；multiple_models/session_history不能代替cross_vendor_models/current_session_transcript。协议和示例见[治理流程](governance-workflow.md#精简回执和共享证据)。
+
 MCP 为兼容客户端，同时返回 structuredContent 和一份等价的文本 content。优先选择 structuredContent；只在缺失时解析单份文本，不拼接或重复打印两者：
 
 ```js
