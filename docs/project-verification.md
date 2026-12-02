@@ -4,7 +4,7 @@
 
 ## 从功能找到验证
 
-索引 `version` 为 1，包含 `features`、`checks`，以及可选 `components`、`inputs`、`outputDirectory`、`toolchain`。每个 feature 有稳定 `id`、业务 `description`、现有文档路径 `documentation` 和必跑检查 `checks`。每个检查有 `id`、`kind`（command/browser）、命令参数数组 `command`、性质标识 `properties`、必要环境变量名 `requires` 和 `timeoutSeconds`；可选 testFiles、coverage 和 category 加强执行记录。索引引用现有代码与检查，不复制模块清单或安全策略。
+索引 `version` 为 1，包含 `features`、`checks`，以及可选 `components`、`inputs`、`outputDirectory`、`toolchain`。每个 feature 有稳定 `id`、业务 `description`、现有文档路径 `documentation` 和必跑检查 `checks`。每个检查有 `id`、`kind`（command/browser）、非空命令参数数组 `command`、性质标识 `properties`、必要环境变量名 `requires` 和 `timeoutSeconds`；可选 testFiles、coverage 和 category 加强执行记录。索引引用现有代码与检查，不复制模块清单或安全策略。
 
 ```json
 {
@@ -35,11 +35,13 @@ node scripts/verify-feature.mjs clubs.publish --component web=/absolute/web --in
 
 上面命令使用项目已维护的副本；使用 MCP 当前资源时可将脚本路径换为客户端临时目录中的绝对路径，保持 cwd 和功能参数不变。报告缺少当前预检字段时按资源入口更新客户端调用方式，不能把旧副本的 passed 继续当作完成证据。
 
-先按项目文档安装冻结依赖、准备合成环境和构建。companion checkout 必须具有正确 GitHub origin、准确 HEAD 与干净工作树。执行器把每个命令的 stdout/stderr 写入项目忽略目录，生成 `execution.json`；`--output` 可指定工件目录。运行前后检查所有 workspace，源码/版本变化使结果为 incomplete。未提交版本可运行检查，但不会获得固定远端版本的完成覆盖。
+fork PR 的 checkout 可以保留 fork 的 `origin`，并用 `--repository owner/upstream --base FULL_BASE_SHA` 指定原治理目标仓库和完整 base SHA。省略 `--repository` 时继续使用 `origin`；`plan.sourceRepository` 记录 checkout 实际来源。该参数不修改 Git remote，也不证明 fork 关系或仓库访问权限。先用 `--plan` 核对目标、head/base 和检查命令。
+
+先按项目文档安装冻结依赖、准备合成环境和构建。companion checkout 必须具有正确 GitHub origin、准确 HEAD 与干净工作树。执行器把每个命令的 stdout/stderr 写入项目忽略目录，生成 `execution.json`；`--output` 可指定工件目录。运行前后检查所有 workspace，源码/版本变化使结果为 incomplete。未提交版本可运行检查，但不会获得固定远端版本的完成覆盖。干净目标工作树的索引摘要取自固定 HEAD 的 Git blob，保留提交中的换行与尾换行；checkout 的 CRLF 转换不改变这一身份。
 
 执行前读取目标和各 companion 的 `.nvmrc`、`.node-version`、`package.json/engines.node`，与可选 `toolchain.node` 一起比较实际 `process.version`。所有要求均须满足；支持数字固定/部分版本、x/* 通配、比较符、^、~、空格连接及 `||`，例如 `22.23.5` 或 `>=24 <25`。`lts/*` 等未支持别名或范围保持 incomplete，要求项目先解析为明确版本。Node 约束冲突同样阻止执行，日志记录要求来源、实际版本和可执行文件；直接 Node 检查及其 PATH 子命令使用该可执行文件所在目录。
 
-`checks[].testFiles` 可声明测试文件或仓库相对 glob；直接 `node --test` 的文件参数也会自动纳入检查。每个模式须至少匹配一个文件；任何显式计划文件缺失都在子进程启动前阻止该检查，exitCode=null，failureType=environment。Node 测试参数中的 glob 展开为固定文件列表后再执行。`--plan` 和 `execution.json` 的 plan.preflight 保留实际 Node、要求来源、解析出的文件清单和实际命令；日志保留相同信息。封装脚本应显式声明 testFiles。文件清单证明执行器选择了哪些输入，测试是否真正加载了声明的消费者还需要下述覆盖证据。
+`checks[].testFiles` 可声明测试文件或仓库相对 glob；直接 `node --test` 的文件参数也会自动纳入检查。每个模式须至少匹配一个文件；任何显式计划文件缺失都在子进程启动前阻止该检查，exitCode=null，failureType=environment。Node 测试文件参数中的 glob 展开为固定文件列表后再执行；`--test-name-pattern`、`--test-skip-pattern` 等选项的值保持原样，不作为测试文件或展开位置。显式 testFiles 和 coverage.tests 只增加预检文件，不会改写其它参数。`--plan` 和 `execution.json` 的 plan.preflight 保留实际 Node、要求来源、解析出的文件清单和实际命令；日志保留相同信息。封装脚本应显式声明 testFiles。文件清单证明执行器选择了哪些输入，测试是否真正加载了声明的消费者还需要下述覆盖证据。
 
 可选 category 为 synthetic、database、http、browser，按检查的真实环境选择。执行器按声明类别生成 report.coverage；没有声明的类别保持未报告，不自动把任意命令解释为真实 DB 或浏览器验收。
 
