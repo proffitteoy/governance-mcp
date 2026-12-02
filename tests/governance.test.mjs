@@ -513,7 +513,7 @@ test("client documentation links resolve through the same paginated and hashed r
   assert.equal(readResource({path:"skill-client.md",relativeTo:workflow.path}).sha256,client.sha256);
   const runner=readResource({path:"verify-project.mjs"});
   assert.equal(readResource({path:"../scripts/verify-project.mjs",relativeTo:"governance/project-verification.md"}).sha256,runner.sha256);
-  assert.equal(runner.content,readFileSync("scripts/verify-project.mjs","utf8").replaceAll("\r\n","\n"));
+  assert.equal(readMcpResource(runner.uri).contents[0].text,readFileSync("scripts/verify-project.mjs","utf8").replaceAll("\r\n","\n"));
   const first=readResource({path:"governance",limit:1});
   assert.equal(first.entries[0].type,"file");
   assert.match(first.entries[0].sha256,/^[a-f0-9]{64}$/);
