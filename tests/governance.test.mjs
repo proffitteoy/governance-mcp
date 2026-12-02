@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { govern,readContext,getSkill,normalizeTarget,githubClient } from "../src/coordinator.mjs";
+import { govern,readContext,getSkill,normalizeTarget,githubClient,governanceInputSchema } from "../src/coordinator.mjs";
 import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog } from "../src/skills.mjs";
 
 test("feedback: GitHub failures identify the failed stage without guessing the cause of a 404 or leaking upstream text",async()=> {
@@ -387,6 +387,9 @@ test("situation discovery separates neighbouring methods in Chinese and English"
     ["为什么","understand","pstack/why"],
     ["架构","understand","pstack/how"],
     ["架构设计","design","pstack/architect"],
+    ["架构重构","design","pstack/figure-it-out"],
+    ["架构迁移","design","pstack/figure-it-out"],
+    ["architectural refactor","implement","pstack/figure-it-out"],
     ["design rationale","understand","pstack/why"],
     ["review","review","pstack/interrogate"],
     ["代码质量审查","review","thermos/thermo-nuclear-code-quality-review"],
@@ -686,6 +689,11 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
     return result.result.structuredContent;
   };
   const review=await call("governance_workflow",{...request,task:"review",capabilities:["subagents","command_execution"]});
+  const architectureRequest={...request,task:"architecture_refactor",capabilities:["command_execution","subagents","session_history","multiple_models"]};
+  const architecture=await call("governance_workflow",architectureRequest);
+  assert.deepEqual(architecture,await (await post("workflow",architectureRequest)).json());
+  assert.equal(architecture.routing.primarySkill,"pstack/figure-it-out");
+  assert.ok(architecture.plan.steps.find(step=>step.skill==="pstack/figure-it-out").outputs.architecture_acceptance);
   const report={summary:"Reviewed the fixed target; another model is still unavailable."};
   const recording={target:request.target,action:"record",checkpoint:review.checkpoint,report};
   const recorded=await (await post("workflow",recording)).json();
@@ -771,6 +779,7 @@ test("task plans require actual research and combine playbook capabilities",asyn
     fix:["pstack/how","pstack/poteto-mode","cursor-team-kit/verify-this"],
     feature:["pstack/how","pstack/architect","pstack/poteto-mode","cursor-team-kit/verify-this"],
     refactor:["pstack/how","pstack/poteto-mode","cursor-team-kit/verify-this"],
+    architecture_refactor:["pstack/how","pstack/architect","pstack/figure-it-out","cursor-team-kit/verify-this"],
     performance:["pstack/how","pstack/benchmark-checklist","pstack/poteto-mode","cursor-team-kit/verify-this"],
     verify:["pstack/how","pstack/create-verification-skill"],
     formal_verify:["pstack/how","pstack/create-formal-verification-skill"],
@@ -797,6 +806,68 @@ test("task plans require actual research and combine playbook capabilities",asyn
   await assert.rejects(govern({repository:state.repository,task:"review",additionalSkills:["pstack/no-comments"]},options),/Read-only/);
   await assert.rejects(govern({repository:state.repository,additionalSkills:null},options));
   assert.equal(getSkill({name:"pstack/architect",capabilities:[]}).execution.status,"reported_available");
+});
+
+test("architecture refactors require migration and structural evidence in addition to the original execution contract",async()=> {
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"architecture_refactor"};
+  assert.ok(governanceInputSchema.properties.task.enum.includes(input.task));
+  const unavailable=await govern({...input,capabilities:["command_execution","subagents"]},options);
+  assert.equal(unavailable.routing.primarySkill,"pstack/figure-it-out");
+  assert.equal(unavailable.status,"capability_required");
+  assert.deepEqual(unavailable.execution.missing,["session_history","multiple_models"]);
+  const capabilities=["command_execution","subagents","session_history","multiple_models"];
+  const start=await govern({...input,action:"start",capabilities},options);
+  const work=start.plan.steps.find(step=>step.skill==="pstack/figure-it-out");
+  const originalOutputs=getSkill({name:work.skill}).usage.outputs;
+  for(const name of Object.keys(originalOutputs)) assert.equal(work.outputs[name],originalOutputs[name],name);
+  const architectureOutputs=["behavior_contract","target_architecture","migration_plan","consumer_migration","architecture_acceptance"];
+  assert.equal(Object.keys(work.outputs).length,Object.keys(originalOutputs).length+architectureOutputs.length);
+  assert.ok(work.readBefore.some(resource=>resource.readWith.arguments.name==="pstack/show-me-your-work"));
+  const steps=start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Fixture architecture evidence for "+name,evidence:["fixture://architecture/"+name]}))}));
+  const record=reported=>govern({...input,action:"record",capabilities,checkpoint:start.checkpoint,
+    report:{summary:"Fixture migration report",steps:reported}},options);
+  const generic=structuredClone(steps);
+  generic.find(step=>step.skill===work.skill).outputs=generic.find(step=>step.skill===work.skill).outputs.filter(output=>!architectureOutputs.includes(output.name));
+  const partial=await record(generic);
+  assert.equal(partial.status,"report_incomplete");
+  assert.deepEqual(partial.reportValidation.missing[0].outputs,architectureOutputs);
+  assert.equal(partial.next.arguments.name,work.skill);
+  for(const name of architectureOutputs) {
+    const missing=structuredClone(steps);
+    const reportedWork=missing.find(step=>step.skill===work.skill);
+    reportedWork.outputs=reportedWork.outputs.filter(output=>output.name!==name);
+    assert.deepEqual((await record(missing)).reportValidation.missing[0].outputs,[name]);
+  }
+  const complete=await record(steps);
+  assert.equal(complete.status,"caller_reported");
+  assert.equal(complete.reportValidation.executionVerified,false);
+  assert.equal(complete.independentlyVerified,false);
+  assert.equal(complete.next,null);
+  const resumed=await govern({...input,action:"resume",capabilities,checkpoint:complete.checkpoint},options);
+  assert.deepEqual(resumed.checkpoint.steps,steps);
+  assert.deepEqual(resumed.plan,start.plan);
+  const local=await govern({...input,task:"refactor",capabilities},options);
+  const upgraded=await govern({...input,action:"resume",capabilities,checkpoint:local.checkpoint},options);
+  assert.equal(upgraded.status,"context_changed");
+  assert.equal(upgraded.previousCheckpoint.task,"refactor");
+});
+
+test("architecture helpers follow design and verification boundaries without upgrading read-only analysis to migration",async()=> {
+  const state=fixture(),options={github:state.get};
+  const additionalSkills=["cursor-team-kit/control-ui","pstack/arena","pstack/blast-radius","pstack/why"];
+  const input={repository:state.repository,task:"architecture_refactor",additionalSkills};
+  const start=await govern(input,options);
+  const ids=start.plan.steps.map(step=>step.skill);
+  for(const helper of ["pstack/why","pstack/blast-radius"]) assert.ok(ids.indexOf(helper)<ids.indexOf("pstack/architect"));
+  assert.ok(ids.indexOf("pstack/architect")<ids.indexOf("pstack/arena"));
+  assert.ok(ids.indexOf("pstack/arena")<ids.indexOf("pstack/figure-it-out"));
+  assert.ok(ids.indexOf("cursor-team-kit/control-ui")<ids.indexOf("cursor-team-kit/verify-this"));
+  const resumed=await govern({...input,action:"resume",checkpoint:start.checkpoint,additionalSkills:[...additionalSkills].reverse()},options);
+  assert.deepEqual(resumed.plan,start.plan);
+  const design=await govern({repository:state.repository,task:"explain",additionalSkills:["pstack/architect"]},options);
+  assert.ok(design.plan.steps.every(step=>step.mode==="read_only"));
+  await assert.rejects(govern({repository:state.repository,task:"explain",additionalSkills:["pstack/figure-it-out"]},options),/Read-only/);
 });
 
 test("recording checks named outputs, skill versions, blocked steps and evidence without claiming execution",async()=> {

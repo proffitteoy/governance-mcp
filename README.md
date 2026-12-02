@@ -47,6 +47,8 @@ Token 保存在 MCP 客户端的秘密变量中，不能作为工具参数或聊
 
 按返回的 `plan.steps`、`readBefore` 和 `next` 工作。`capabilities` 只声明宿主实际能力，不授予权限。读取上下文携带 checkpoint 的 `expectedRevision`；PR 还需 `expectedBaseRevision`。报告逐步骤提交具名 outputs 和证据引用；目标、资源或合约变化会使旧覆盖失效。
 
+跨模块职责、依赖或状态所有权迁移使用 `task=architecture_refactor`，最低顺序为 `how → architect → figure-it-out → verify-this`。主方法负责分批迁移，并要求行为契约、目标架构、迁移计划、调用方迁移和结构验收证据；只读架构分析和局部重构按各自范围选择方法，见[架构治理主线](docs/skill-usage.md#架构治理与重构)。
+
 必须实际执行远程 Lean 的任务在开始时声明 `requiredChecks:["remote_lean"]`。仅完成方法时可能返回 `completion.status=methods_only`；必跑检查缺失时返回 `verification_required`。`caller_reported` 表示报告结构及版本匹配，`independentlyVerified=false`，不能据此声称行为或数学结论已独立验证。完整协议见[治理流程](docs/governance-workflow.md)和[项目验收](docs/project-verification.md)。
 
 ## Lean 远程检查

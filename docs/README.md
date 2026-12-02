@@ -7,6 +7,7 @@
 | 添加 MCP、了解能力及限制 | [项目 README](../README.md) |
 | 配置凭据、检查私仓权限、映射宿主工具 | [客户端执行约定](skill-client.md) |
 | 选择技能、读取前置资料、形成具名产物 | [逐技能调用指南](skill-usage.md) |
+| 分析架构、设计目标结构、分批实施架构重构 | [架构治理主线](skill-usage.md#架构治理与重构) |
 | 续接任务、提交报告、处理版本漂移及批量目标 | [治理流程](governance-workflow.md) |
 | 使用 governance.json 和项目执行器、解释覆盖状态 | [项目验收](project-verification.md) |
 | 安装依赖、运行测试、修改代码和贡献 PR | [开发与贡献](development.md) |
