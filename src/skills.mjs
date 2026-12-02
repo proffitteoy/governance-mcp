@@ -31,7 +31,13 @@ export const clientAdapter = {path:"governance/client.md",uri:"governance://libr
   mimeType:"text/markdown",sha256:digest(adapterBytes),content:adapterBytes.toString("utf8")};
 export const capabilityNames = ["repository_read","history_read","command_execution","git_write","github_write",
   "browser_control","terminal_control","subagents","multiple_models","session_history","host_hooks",
-  "cursor_canvas","cursor_sdk","cursor_cloud","cursor_automations","media_generation","issue_tracker","slack"];
+  "cursor_canvas","cursor_sdk","cursor_cloud","cursor_automations","media_generation","issue_tracker","slack",
+  "cross_vendor_models","current_session_transcript"];
+export const capabilityStatesSchema={type:"array",maxItems:capabilityNames.length,items:{type:"object",additionalProperties:false,
+  required:["capability","supported","available","observed","observedAt","source"],properties:{
+    capability:{enum:capabilityNames},supported:{type:"boolean"},available:{type:"boolean"},observed:{type:"boolean"},
+    observedAt:{type:"string",format:"date-time"},expiresAt:{type:"string",format:"date-time"},
+    source:{type:"string",minLength:1,maxLength:500},reason:{type:"string",minLength:1,maxLength:500}}}};
 
 function metadata(content,key) {
   const header=content.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1]?.split(/\r?\n/) ?? [];
@@ -104,12 +110,30 @@ export function skillByName(name) {
     : "Unknown skill. Search governance_list_skills and use its plugin-qualified id.");
   return matches[0];
 }
-export function executionRequirements(required,capabilities) {
-  if(capabilities===undefined) return {status:"unreported",required};
-  if(!Array.isArray(capabilities) || capabilities.length>capabilityNames.length || new Set(capabilities).size!==capabilities.length ||
-    capabilities.some(c=>!capabilityNames.includes(c))) throw new TypeError("Use distinct capabilities from the tool schema.");
-  const available=new Set(["repository_read","history_read",...capabilities]),missing=required.filter(c=>!available.has(c));
-  return {status:missing.length ? "capability_required" : "reported_available",required,missing,
+export function executionRequirements(required,capabilities,states) {
+  if(capabilities!==undefined && (!Array.isArray(capabilities) || capabilities.length>capabilityNames.length || new Set(capabilities).size!==capabilities.length ||
+    capabilities.some(c=>!capabilityNames.includes(c)))) throw new TypeError("Use distinct capabilities from the tool schema.");
+  if(states!==undefined && (!Array.isArray(states) || states.length>capabilityNames.length || new Set(states.map(item=>item?.capability)).size!==states.length))
+    throw new TypeError("Use distinct capabilityStates from the tool schema.");
+  for(const state of states??[]) {
+    if(!state || Object.keys(state).some(key=>!Object.hasOwn(capabilityStatesSchema.items.properties,key)) || !capabilityNames.includes(state.capability) ||
+        [state.supported,state.available,state.observed].some(value=>typeof value!=="boolean") || state.available && !state.supported ||
+        !/^\d{4}-\d\d-\d\dT/.test(state.observedAt??"") || !Number.isFinite(Date.parse(state.observedAt)) || Date.parse(state.observedAt)>Date.now()+5000 ||
+        state.expiresAt!==undefined && (typeof state.expiresAt!=="string" || !Number.isFinite(Date.parse(state.expiresAt)) || Date.parse(state.expiresAt)<Date.parse(state.observedAt)) ||
+        typeof state.source!=="string" || !state.source.trim() || state.source.length>500 ||
+        state.reason!==undefined && (typeof state.reason!=="string" || !state.reason.trim() || state.reason.length>500))
+      throw new TypeError("Capability state needs support, current availability, observation time and source.");
+  }
+  if(capabilities===undefined && states===undefined) return {status:"unreported",required};
+  const available=new Set(["repository_read","history_read",...(capabilities??[])]);
+  const details=required.map(capability=> {
+    const state=states?.find(item=>item.capability===capability);
+    if(!state) return {capability,supported:available.has(capability),available:available.has(capability),observed:false,source:"caller_reported_capabilities"};
+    const stale=Date.now()>Math.min(Date.parse(state.observedAt)+300000,state.expiresAt?Date.parse(state.expiresAt):Infinity);
+    return {...state,available:state.available&&!stale,...(stale?{reason:"capability_observation_expired"}:{}),source:state.source,evidenceSource:"caller_reported"};
+  });
+  const unavailable=details.filter(item=>!item.available).map(item=>item.capability);
+  return {status:unavailable.length ? "capability_required" : "reported_available",required,missing:unavailable,details,
     evidence:"caller_reported_capabilities"};
 }
 export function skillUsage(name) {
@@ -120,14 +144,14 @@ export function skillUsage(name) {
       {tool:"governance_read_resource",arguments:{path}}};
   })};
 }
-export function readGovernanceSkill(name,capabilities) {
+export function readGovernanceSkill(name,capabilities,states) {
   const skill=skillByName(name);
   return {...skill,content:fileBytes(skill.path).toString("utf8"),format:"markdown",libraryVersion,
-    usage:skillUsage(skill.id),execution:executionRequirements(skill.requirements,capabilities),adapter:clientAdapter,
+    usage:skillUsage(skill.id),execution:executionRequirements(skill.requirements,capabilities,states),adapter:clientAdapter,
     resources:{path:posix.dirname(skill.path),readWith:{tool:"governance_read_resource",arguments:{path:posix.dirname(skill.path)}}}};
 }
 
-export function resolveExecution(steps,capabilities) {
+export function resolveExecution(steps,capabilities,states) {
   const dependencies=new Map(),visited=new Set();
   const visit=(resource,requiredBy)=> {
     const path=resource.path,key=path+"\0"+requiredBy;
@@ -148,12 +172,14 @@ export function resolveExecution(steps,capabilities) {
     visit({path:skillByName(step.skill).path,readWith:step.readWith},step.skill);
     for(const resource of step.readBefore)visit(resource,step.skill);
   }
-  const required=[...new Set(steps.flatMap(step=>step.requirements))],available=new Set(["repository_read","history_read",...(capabilities??[])]);
+  const required=[...new Set(steps.flatMap(step=>step.requirements))],execution=executionRequirements(required,capabilities,states);
+  const available=new Set((execution.details??[]).filter(item=>item.available).map(item=>item.capability));
   return {scope:"contract_dependencies_only",basis:"caller_reported_capabilities",libraryVersion,
-    requirements:required.map(capability=>({capability,status:capabilities===undefined?"unreported":available.has(capability)?"reported_available":"missing"})),
+    requirements:required.map(capability=>({capability,status:execution.status==="unreported"?"unreported":available.has(capability)?"reported_available":"missing",
+      ...execution.details?.find(item=>item.capability===capability)})),
     dependencies:[...dependencies.values()],
     mappings:contracts.hostAdapter.mappings.map(mapping=>({...mapping,required:required.includes(mapping.capability),
-      status:capabilities===undefined?"unreported":available.has(mapping.capability)?"reported_available":"unavailable"})),
+      status:execution.status==="unreported"?"unreported":available.has(mapping.capability)?"reported_available":"unavailable"})),
     skillLocations:contracts.hostAdapter.skillLocations,unsupported:contracts.hostAdapter.unsupported,
     instructions:"Read each unique dependency once at its recorded hash. This is a resolved reading list, not extra method steps or execution permission. Load complete originals and follow target instructions; do not recursively trigger every skill mentioned in their prose. Missing capabilities and unsupported branches remain explicit; fallback observations cannot be labeled equivalent evidence."};
 }

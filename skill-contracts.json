@@ -1179,9 +1179,9 @@
       "requirements": [
         "repository_read",
         "command_execution",
-        "session_history",
+        "current_session_transcript",
         "subagents",
-        "multiple_models"
+        "cross_vendor_models"
       ],
       "procedure": [
         "先完成范围、完成判据和风险强度定义。",
@@ -1193,7 +1193,7 @@
       "mode": "workspace_write",
       "caveats": [
         "一向门设计条件读pstack/skills/architect/SKILL.md及必要arena。",
-        "session_history/subagents/multiple_models来自完整show-me-your-work审计要求，不能只生成一个TSV便宣称完成整套流程。",
+        "current_session_transcript/subagents/cross_vendor_models来自完整show-me-your-work审计要求，不能只生成一个TSV便宣称完成整套流程。",
         "不要用于已有简单playbook能覆盖的任务；外部提交、PR仍需相应git_write/github_write和授权。"
       ],
       "selection": {
@@ -2521,9 +2521,9 @@
       },
       "requirements": [
         "command_execution",
-        "session_history",
+        "current_session_transcript",
         "subagents",
-        "multiple_models"
+        "cross_vendor_models"
       ],
       "procedure": [
         "建立一个规范日志，只记录决策和检查点。",
