@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, writeFile, mkdir, readFile } from "node:fs/promises";
+import { mkdtemp, writeFile, mkdir, readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -401,4 +401,145 @@ test("caller runner executes real commands, records failures, rejects dirty cove
   assert.equal(dirty.status,"incomplete");
   assert.ok(dirty.plan.issues.length);
   assert.ok(JSON.parse(await readFile(join(root,".verification/feature/execution.json"),"utf8")));
+});
+
+async function runnerRepository(local, files = {}, repository = "example/api") {
+  const root=await mkdtemp(join(tmpdir(),"governance-self-"));
+  const git=args=>execFileSync("git",["-c","core.autocrlf=false",...args],{cwd:root,stdio:["pipe","pipe","pipe"],
+    env:{...process.env,GIT_AUTHOR_NAME:"Synthetic test",GIT_AUTHOR_EMAIL:"synthetic@example.invalid",GIT_COMMITTER_NAME:"Synthetic test",GIT_COMMITTER_EMAIL:"synthetic@example.invalid"}});
+  git(["init"]);git(["remote","add","origin",`https://github.com/${repository}.git`]);
+  for(const [path,content] of Object.entries({".gitignore":".verification/\n",".gitattributes":"* -text\n",
+    "governance.json":JSON.stringify(local),"check.mjs":"import assert from 'node:assert/strict'; assert.equal(2 + 2, 4);\n",...files}))
+    await writeFile(join(root,path),content);
+  git(["add","."]);git(["commit","-m","synthetic self-governance fixture"]);
+  return {root,git};
+}
+
+function standaloneNodeTests(t) {
+  const inherited=process.env.NODE_TEST_CONTEXT;
+  delete process.env.NODE_TEST_CONTEXT;
+  t.after(()=>{if(inherited!==undefined) process.env.NODE_TEST_CONTEXT=inherited;});
+}
+
+test("self-governance: project indexes reject an empty execution command",()=>{
+  assert.throws(()=>validateManifest({...manifest,checks:[{...manifest.checks[0],command:[]}]}),TypeError);
+});
+
+for(const mode of ["CRLF checkout from an LF blob","committed CRLF blob with trailing newlines"]) {
+  test(`self-governance: runner round-trips a clean ${mode}`,async()=>{
+    const local={...manifest,components:{},inputs:[]};
+    const lf=JSON.stringify(local,null,2)+"\n\n";
+    const checkout=mode.startsWith("CRLF checkout");
+    const {root,git}=await runnerRepository(local,{"governance.json":checkout?lf:lf.replaceAll("\n","\r\n"),
+      ".gitattributes":checkout?"* -text\ngovernance.json text eol=crlf\n":"* -text\n"});
+    if(checkout) {
+      await unlink(join(root,"governance.json"));git(["checkout-index","--force","--","governance.json"]);
+      git(["add","--","governance.json"]);
+      assert.equal(git(["diff","--cached","--numstat"]).toString(),"");
+    }
+    const committed=git(["show","HEAD:governance.json"]).toString("utf8");
+    assert.equal(committed,checkout?lf:lf.replaceAll("\n","\r\n"));
+    assert.match(await readFile(join(root,"governance.json"),"utf8"),/\r\n/);
+    assert.equal(git(["status","--porcelain"]).toString().trim(),"");
+    const result=await verifyProject([],root);
+    assert.equal(result.status,"passed");
+    assert.equal(result.plan.manifestSha256,fingerprint(committed));
+    const plan=projectPlan(local,fingerprint(committed),{target:{repository:"example/api",revision:git(["rev-parse","HEAD"]).toString().trim()}});
+    assert.equal(result.report.execution.identity,plan.identity);
+    assert.equal(executionCoverage(plan,result.report.execution).status,"complete");
+  });
+}
+
+test("self-governance: a new uncommitted project index can execute without claiming fixed coverage",async()=>{
+  const local={...manifest,components:{},inputs:[]};
+  const {root,git}=await runnerRepository(local);
+  git(["rm","--cached","governance.json"]);git(["commit","-m","synthetic checkout before adding an index"]);
+  const result=await verifyProject([],root);
+  assert.equal(result.report.execution.checks[0].exitCode,0);
+  assert.equal(result.status,"incomplete");
+  assert.ok(result.plan.issues.some(issue=>issue.includes("Uncommitted target workspace")));
+});
+
+for(const option of ["--test-name-pattern","--test-skip-pattern"]) for(const equals of [false,true]) {
+  test(`self-governance: Node ${option} ${equals?"equal":"split"} values are not planned files`,async t=>{
+    standaloneNodeTests(t);
+    const command=["node","--test",...(equals?[`${option}=user.js`]:[option,"user.js"]),"unit.test.mjs"];
+    const local={...manifest,components:{},inputs:[],checks:[{...manifest.checks[0],command}]};
+    const name=option==="--test-name-pattern"?"validates user.js":"keeps the observable behavior";
+    const {root,git}=await runnerRepository(local,{"unit.test.mjs":`import test from 'node:test'; import assert from 'node:assert/strict'; test('${name}',()=>assert.equal(2 + 2, 4));\n`});
+    assert.match(execFileSync(process.execPath,command.slice(1),{cwd:root,encoding:"utf8"}),/(?:#|ℹ)\s*pass\s+1/);
+    const result=await verifyProject([],root);
+    assert.deepEqual(result.plan.preflight.checks[0].testFiles,[{pattern:"unit.test.mjs",files:["unit.test.mjs"]}]);
+    assert.deepEqual(result.plan.preflight.checks[0].command,command);
+    assert.equal(result.status,"passed");
+    const plan=projectPlan(local,fingerprint(git(["show","HEAD:governance.json"]).toString("utf8")),
+      {target:{repository:"example/api",revision:git(["rev-parse","HEAD"]).toString().trim()}});
+    assert.equal(executionCoverage(plan,result.report.execution).status,"complete");
+  });
+}
+
+test("self-governance: runner expands test globs without rewriting an equal name pattern",async t=>{
+  standaloneNodeTests(t);
+  const command=["node","--test","--test-name-pattern","smoke.*.mjs","smoke.*.mjs"];
+  const local={...manifest,components:{},inputs:[],checks:[{...manifest.checks[0],command}]};
+  const files=Object.fromEntries(["a","b"].map(name=>[`smoke.${name}.mjs`,
+    `import test from 'node:test'; import assert from 'node:assert/strict'; test('smoke.${name}.mjs',()=>assert.equal(2 + 2, 4));\n`]));
+  const {root,git}=await runnerRepository(local,files);
+  const result=await verifyProject([],root);
+  assert.deepEqual(result.plan.preflight.checks[0].command,
+    ["node","--test","--test-name-pattern","smoke.*.mjs","smoke.a.mjs","smoke.b.mjs"]);
+  assert.deepEqual(result.plan.preflight.checks[0].testFiles,[{pattern:"smoke.*.mjs",files:["smoke.a.mjs","smoke.b.mjs"]}]);
+  assert.equal(result.status,"passed");
+  const plan=projectPlan(local,fingerprint(git(["show","HEAD:governance.json"]).toString("utf8")),
+    {target:{repository:"example/api",revision:git(["rev-parse","HEAD"]).toString().trim()}});
+  assert.equal(executionCoverage(plan,result.report.execution).status,"complete");
+});
+
+test("self-governance: service validates expanded file positions while preserving equal option values",()=>{
+  const command=["node","--test","--test-name-pattern","smoke.*.mjs","smoke.*.mjs"];
+  const local={...manifest,components:{},inputs:[],checks:[{...manifest.checks[0],command}]};
+  const plan=projectPlan(local,fingerprint(JSON.stringify(local)),{target:{repository:"example/api",revision}});
+  const proof=execution(plan);
+  proof.checks[0].preflight.testFiles=[{pattern:"smoke.*.mjs",files:["smoke.a.mjs","smoke.b.mjs"]}];
+  proof.checks[0].preflight.command=["node","--test","--test-name-pattern","smoke.*.mjs","smoke.a.mjs","smoke.b.mjs"];
+  assert.equal(executionCoverage(plan,proof).status,"complete");
+});
+
+test("self-governance: declared test and consumer files do not make option values expandable",async()=>{
+  const command=["node","--test","--test-name-pattern","smoke.*.mjs","unit.test.mjs"];
+  const check={...manifest.checks[0],command,testFiles:["smoke.*.mjs"],
+    coverage:[{property:"clubs.preserves_input",targets:["unit.test.mjs"],tests:["smoke.*.mjs"]}]};
+  const local={...manifest,components:{},inputs:[],checks:[check]};
+  const {root}=await runnerRepository(local,{"unit.test.mjs":"import test from 'node:test'; test('smoke.a.mjs',()=>{});\n",
+    "smoke.a.mjs":"export const fixture = 1;\n","smoke.b.mjs":"export const fixture = 2;\n"});
+  const {plan}=await verifyProject(["--plan"],root);
+  assert.deepEqual(plan.preflight.checks[0].command,command);
+  assert.deepEqual(plan.preflight.checks[0].testFiles,
+    [{pattern:"smoke.*.mjs",files:["smoke.a.mjs","smoke.b.mjs"]},{pattern:"unit.test.mjs",files:["unit.test.mjs"]}]);
+});
+
+test("self-governance: a fork checkout can bind the upstream repository and exact PR base",async()=>{
+  const local={...manifest,components:{},inputs:[]};
+  const {root,git}=await runnerRepository(local,{},"example/fork");
+  const baseRevision=git(["rev-parse","HEAD"]).toString().trim();
+  await writeFile(join(root,"fork-change.mjs"),"export const changed = 1;\n");
+  git(["add","."]);git(["commit","-m","synthetic fork head"]);
+  assert.equal((await verifyProject(["--plan"],root)).plan.targets.target.repository,"example/fork");
+  const result=await verifyProject(["--repository","example/upstream","--base",baseRevision],root);
+  assert.equal(result.plan.sourceRepository,"example/fork");
+  assert.equal(result.plan.targets.target.repository,"example/upstream");
+  assert.equal(result.status,"passed");
+  const plan=projectPlan(local,fingerprint(git(["show","HEAD:governance.json"]).toString("utf8")),
+    {target:{repository:"example/upstream",revision:git(["rev-parse","HEAD"]).toString().trim(),baseRevision}});
+  assert.equal(result.report.execution.identity,plan.identity);
+  assert.equal(executionCoverage(plan,result.report.execution).status,"complete");
+});
+
+test("self-governance: repository overrides reject missing, invalid and duplicate identities",async()=>{
+  const local={...manifest,components:{},inputs:[]};
+  const {root}=await runnerRepository(local,{"check.mjs":"import {writeFileSync} from 'node:fs'; writeFileSync('executed.txt','unexpected execution');\n"});
+  for(const args of [["--repository"],["--repository","https://github.com/example/upstream"],
+    ["--repository","--plan"],["--repository","example/upstream","--repository","example/other"]])
+    await assert.rejects(verifyProject(args,root),/--repository owner\/repo|duplicate.*repository/i);
+  await assert.rejects(readFile(join(root,"executed.txt")),{code:"ENOENT"});
 });

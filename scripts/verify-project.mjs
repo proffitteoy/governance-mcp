@@ -42,10 +42,34 @@ export function matchesNode(constraint,version=process.versions.node) {
   });
 }
 
+export function resolveNodeTestCommand(command,resolvedFiles=[]) {
+  if(command[0]!=="node") return {patterns:[],command};
+  const valueOptions=new Set(["--test-name-pattern","--test-skip-pattern","--test-reporter","--test-reporter-destination",
+    "--test-shard","--test-concurrency","--test-isolation","--test-timeout","--test-coverage-lines","--test-coverage-branches",
+    "--test-coverage-functions","--test-coverage-include","--test-coverage-exclude","--import","--require","-r",
+    "--loader","--experimental-loader","--conditions","-C","--env-file","--env-file-if-exists"]);
+  const positions=new Set();
+  let nodeTest=false,literal=false;
+  for(let index=1;index<command.length;index++) {
+    const value=command[index];
+    if(!literal) {
+      if(value==="--") { literal=true; continue; }
+      if(value==="--test") { nodeTest=true; continue; }
+      if(valueOptions.has(value)) { index++; continue; }
+      if(value.startsWith("-")) continue;
+      if(!nodeTest) return {patterns:[],command};
+    }
+    if(/(?:\.[cm]?[jt]sx?)$/.test(value) || /[*?\[]/.test(value)) positions.add(index);
+  }
+  if(!nodeTest) return {patterns:[],command};
+  const expanded=new Map(resolvedFiles.map(entry=>[entry.pattern,entry.files]));
+  return {patterns:[...new Set([...positions].map(index=>command[index]))],
+    command:command.flatMap((value,index)=>positions.has(index) && expanded.has(value)?expanded.get(value):[value])};
+}
+
 export function plannedTestFiles(check) {
-  const nodeTest=check.command[0]==="node" && check.command.includes("--test");
-  const argumentsToExpand=nodeTest?check.command.slice(1).filter(value=>!value.startsWith("-") && (/(?:\.[cm]?[jt]sx?)$/.test(value) || /[*?\[]/.test(value))):[];
-  return [...new Set([...(check.testFiles??[]),...argumentsToExpand,...(check.coverage??[]).flatMap(binding=>binding.tests)])];
+  return [...new Set([...(check.testFiles??[]),...resolveNodeTestCommand(check.command).patterns,
+    ...(check.coverage??[]).flatMap(binding=>binding.tests)])];
 }
 
 async function preflight(check,root) {
@@ -63,9 +87,8 @@ async function preflight(check,root) {
     try { if(!(await stat(join(root,path))).isFile()) issues.push(`Consumer target is not a file: ${path}`); }
     catch(error) { if(error.code!=="ENOENT") throw error; issues.push(`Missing consumer target: ${path}`); }
   }
-  return {check:check.id,testFiles:[...expanded].map(([pattern,files])=>({pattern,files})),issues,
-    command:check.command[0]==="node" && check.command.includes("--test")?
-      check.command.flatMap((value,index)=>index>0 && expanded.has(value)?expanded.get(value):[value]):check.command};
+  const testFiles=[...expanded].map(([pattern,files])=>({pattern,files}));
+  return {check:check.id,testFiles,issues,command:resolveNodeTestCommand(check.command,testFiles).command};
 }
 
 async function pythonPreflight(manifest,workspaces,checks) {
@@ -236,7 +259,7 @@ async function recoveryCommand(args) {
 export async function verifyProject(args = process.argv.slice(2), root = process.cwd()) {
   if(["--save-recovery","--recover"].includes(args[0]))return recoveryCommand(args);
   const features = [], components = {}, inputVersions = {};
-  let output, planOnly = false, baseRevision, collectOnly=false, probeRemotes=false,previousFile;
+  let output, planOnly = false, baseRevision, targetRepository, collectOnly=false, probeRemotes=false,previousFile;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--plan") { planOnly = true; continue; }
@@ -245,6 +268,12 @@ export async function verifyProject(args = process.argv.slice(2), root = process
     if (arg === "--previous") {previousFile=resolve(args[++index]);continue;}
     if (arg === "--output") { output = resolve(args[++index]); continue; }
     if (arg === "--base") { baseRevision = args[++index]; if (!/^[a-f0-9]{40}$/.test(baseRevision ?? "")) throw Error("Use a full base commit"); continue; }
+    if (arg === "--repository") {
+      const value=args[++index];
+      if(targetRepository!==undefined || !/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/.test(value??"") || value.includes(".."))
+        throw Error("Use --repository owner/repo once, for example --repository example/upstream --plan");
+      targetRepository=value; continue;
+    }
     if (arg === "--component" || arg === "--input") {
       const value = args[++index], at = value?.indexOf("=");
       if (!(at > 0)) throw Error("Use name=value for components and input versions");
@@ -303,9 +332,12 @@ export async function verifyProject(args = process.argv.slice(2), root = process
     if (!repository) throw Error("Expected a GitHub origin or a declared companion authoritative/mirror remote");
     if (expectedRepository && repository.toLowerCase() !== expectedRepository.toLowerCase()) throw Error(`Wrong repository for ${name}`);
     targets[name] = {repository,revision:git(directory,["rev-parse","HEAD"])};
-    if (git(directory,["status","--porcelain","--untracked-files=normal"])) issues.push(`Uncommitted ${name} workspace; commit before claiming coverage of a remote revision`);
+    const clean=!git(directory,["status","--porcelain","--untracked-files=normal"]);
+    if (!clean) issues.push(`Uncommitted ${name} workspace; commit before claiming coverage of a remote revision`);
+    return clean;
   };
-  capture("target",root);
+  const targetClean=capture("target",root),sourceRepository=targets.target.repository;
+  if (targetRepository) targets.target.repository=targetRepository;
   if (baseRevision) targets.target.baseRevision = baseRevision;
   for (const [name, declaration] of Object.entries(manifest.components ?? {})) {
     if (!components[name] || !isAbsolute(components[name])) {
@@ -335,8 +367,10 @@ export async function verifyProject(args = process.argv.slice(2), root = process
   const preflights=await Promise.all(checks.map(check=>preflight(check,root)));
   const workspace=await collectWorkspace(root,{components:collectorComponents,checks,probeRemotes,python});
   const runnerSha256=hash((await readFile(new URL(import.meta.url),"utf8")).replaceAll("\r\n","\n"));
-  const identity = {manifestSha256:hash(raw),runnerSha256,targets:sorted(targets),features:selected,inputVersions:sorted(inputVersions)};
-  const plan = {...identity,identity:hash(JSON.stringify(identity)),checks,issues,workspace,
+  const manifestSource=targetClean?execFileSync("git",["show",`${targets.target.revision}:governance.json`],
+    {cwd:root,encoding:"utf8",stdio:["pipe","pipe","pipe"]}):raw;
+  const identity = {manifestSha256:hash(manifestSource),runnerSha256,targets:sorted(targets),features:selected,inputVersions:sorted(inputVersions)};
+  const plan = {...identity,identity:hash(JSON.stringify(identity)),sourceRepository,checks,issues,workspace,
     preflight:{node:process.version,executable:process.execPath,requirements,...(python?{python}:{}),checks:preflights}};
   if (planOnly) return {plan};
   await mkdir(output,{recursive:true});

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { matchesNode, plannedTestFiles } from "../scripts/verify-project.mjs";
+import { matchesNode, plannedTestFiles, resolveNodeTestCommand } from "../scripts/verify-project.mjs";
 
 const id = /^[a-z][a-z0-9_.-]{0,99}$/;
 const digest = /^[a-f0-9]{64}$/;
@@ -116,7 +116,7 @@ export function validateManifest(manifest) {
   const checks = new Set(), features = new Set();
   for (const check of manifest.checks) {
     keys(check,["id","command","properties","requires","kind","timeoutSeconds","platforms","testFiles","coverage","category"]);
-    requireValue(id.test(check.id) && !checks.has(check.id) && strings(check.command,40) && strings(check.properties,30) && check.properties.length > 0 &&
+    requireValue(id.test(check.id) && !checks.has(check.id) && strings(check.command,40) && check.command.length > 0 && strings(check.properties,30) && check.properties.length > 0 &&
       new Set(check.properties).size === check.properties.length && check.properties.every(x => id.test(x)) && ["command","browser"].includes(check.kind) &&
       strings(check.requires ?? [],20) && (check.requires ?? []).every(x => /^[A-Z][A-Z0-9_]*$/.test(x)) &&
       (check.platforms === undefined || strings(check.platforms,3) && check.platforms.length > 0 && check.platforms.every(x => ["linux","darwin","win32"].includes(x))) &&
@@ -333,9 +333,7 @@ export function executionCoverage(plan, execution) {
       if(preflight.testFiles.some(entry=>!patterns.includes(entry.pattern))) missing.push({check:expected.id,reason:"unplanned_test_files"});
       if(patterns.some(pattern=>!preflight.testFiles.some(entry=>entry.pattern===pattern && entry.files.length>0)))
         missing.push({check:expected.id,reason:"planned_test_files_missing"});
-      const resolved=new Map(preflight.testFiles.map(entry=>[entry.pattern,entry.files]));
-      const command=expected.command[0]==="node" && expected.command.includes("--test")?
-        expected.command.flatMap((value,index)=>index>0 && resolved.has(value)?resolved.get(value):[value]):expected.command;
+      const command=resolveNodeTestCommand(expected.command,preflight.testFiles).command;
       if(JSON.stringify(command)!==JSON.stringify(preflight.command)) missing.push({check:expected.id,reason:"preflight_command_changed"});
     }
     for(const binding of expected.coverage??[]) if(!result.assertions.some(item=>item.property===binding.property && item.coverage))
