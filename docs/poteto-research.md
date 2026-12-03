@@ -29,10 +29,10 @@
 
 原始材料及本地复现留在忽略目录：
 
-- [来源正文缓存](../.verification/poteto-research-20261126/sources.json)
-- [配套文件缓存](../.verification/poteto-research-20261126/support-sources.json)
-- [逐文件来源与 Git blob](../.verification/poteto-research-20261126/source-ledger.json)
-- [路由夹具](../.verification/poteto-research-20261126/route-probe.mjs)与[观察结果](../.verification/poteto-research-20261126/route-evidence.json)
+- 来源正文缓存（本地工件：`.verification/poteto-research-20261126/sources.json`）
+- 配套文件缓存（本地工件：`.verification/poteto-research-20261126/support-sources.json`）
+- 逐文件来源与 Git blob（本地工件：`.verification/poteto-research-20261126/source-ledger.json`）
+- 路由夹具（本地工件：`.verification/poteto-research-20261126/route-probe.mjs`）与观察结果（本地工件：`.verification/poteto-research-20261126/route-evidence.json`）
 
 这些缓存是本地研究证据，不属于服务部署产物。远程复查可使用本文固定提交链接。
 

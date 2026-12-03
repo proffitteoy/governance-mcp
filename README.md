@@ -1,10 +1,25 @@
 # governance-mcp
 
-面向调用方 AI 的代码治理 MCP 服务：读取 GitHub 固定版本上下文，提供技能原文及调用合约，规划最低任务流程，检查带版本和具名产物的报告。调用方使用自己的工具执行任务、保存 checkpoint；服务不内置模型或目标任务数据库。
+**为编程 AI 提供可追溯的方法、仓库上下文和任务报告。**
 
-**确定目标 → 读取仓库规范和源码 → 选择方法 → 执行与验证 → 保存报告及 checkpoint。**
+An MCP server for coding agents: curated skills, revision-pinned GitHub context, and structured review, fix, and verification workflows.
 
-## 接入
+governance-mcp 通过 [Model Context Protocol（MCP）](https://modelcontextprotocol.io/) 把代码理解、审查、修复和验证方法交给你正在使用的 AI 客户端。服务分发固定版本的技能和资料，读取 GitHub 上下文，规划任务需要的方法及产物，并在续接时检查版本和报告是否完整。客户端使用自己已获授权的工具执行任务、保存 checkpoint 和证据；服务不内置模型或目标任务数据库。
+
+[快速接入](#快速接入) · [文档](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [MIT 许可](LICENSE)
+
+## 可以用来做什么
+
+- **为任务选择方法。** 按场景和阶段检索技能，比较适用条件，再读取完整原文、配套资料和调用要求。
+- **围绕固定版本工作。** 读取仓库规范、源码、PR 差异、讨论、历史和 CI 元数据，发现版本变化时要求重新检查。
+- **让任务留下明确产物。** 为解释、审查、修复、重构和验证规划最低步骤，检查具名产物和证据引用，用 checkpoint 续接；支持最多 8 个独立目标。
+- **接入项目已有验收。** 用 `governance.json` 关联功能、性质及检查，分别记录源码、实验、数据库、HTTP、浏览器和 CI 覆盖。
+
+当前选取 4 个来源的 **41 个操作技能、24 条原则及 655 份上游文件**，来自 pstack、cursor-team-kit、thermos 和 cli-for-agent。原文固定版本并保留原始字节和许可证，服务自己的调用合约独立维护。详见[技能指南](docs/skill-usage.md)和[第三方来源](THIRD_PARTY_NOTICES.md)。
+
+服务不替客户端推送代码、合并 PR 或部署项目。`caller_reported` 表示报告结构和版本匹配，`independentlyVerified=false`；不能据此声称行为或数学结论已独立验证。
+
+## 快速接入
 
 将下面的地址添加到支持 Streamable HTTP 的 MCP 客户端：
 
@@ -12,94 +27,105 @@
 https://governance-mcp.vercel.app/api/mcp
 ```
 
-公开技能、资源和公开仓库读取无需登录、GitHub 账号或服务密钥。[服务首页](https://governance-mcp.vercel.app/)提供地址复制及权限说明。协议版本为 `2025-06-18`；REST 入口为 `/api/workflow`。
+读取技能、资源和公开仓库无需登录、GitHub 账号或服务密钥。[服务首页](https://governance-mcp.vercel.app/)提供地址复制和权限说明。各客户端的配置格式不同；例如本地 Codex：
+
+```toml
+[mcp_servers.governance]
+url = "https://governance-mcp.vercel.app/api/mcp"
+```
+
+连接后，可以让 AI 开始选择方法：
+
+> 使用 governance 查找适合这次代码审查的方法。比较适用条件后读取原文，按方法检查代码，并分别报告已验证的问题和未执行的检查。
+
+客户端先完成 MCP `initialize`，再发现工具；协议版本为 `2025-06-18`，REST 入口为 `/api/workflow`。本文描述当前源码，托管实例的工具和配置以实际发现及诊断结果为准。
+
+### 私仓与执行权限
 
 | 使用场景 | 配置与边界 |
-|---|---|
-| 技能、方法、资源及公开仓库 | 仅配置 MCP URL；GitHub 匿名额度可能按出口 IP 共享 |
-| 私有仓库 | 优先用客户端已有 GitHub 工具或 checkout 提供 `externalContext`；也可通过秘密请求头 `X-Governance-Github-Token` 提供自己的只读凭据 |
-| 远程 Lean 执行 | 客户端凭据须通过 GitHub 身份核验，账号还须列入部署方执行允许名单；维护密钥独立可用 |
+| --- | --- |
+| 技能、资源及公开仓库 | 只配置 MCP URL；GitHub 匿名额度可能按出口 IP 共享 |
+| 私有仓库 | 优先用客户端 GitHub 工具或固定 checkout 提供 `externalContext`；也可通过秘密请求头 `X-Governance-Github-Token` 提供自己的只读凭据 |
 | Lean 配置诊断 | `action=status` 可公开查询，不启动 Sandbox；配置存在不等于环境已实际验证 |
+| Lean 执行 | 客户端 GitHub 凭据须通过身份核验，账号还须列入部署方允许名单；维护密钥独立可用 |
 
-Token 保存在 MCP 客户端的秘密变量中，不能作为工具参数或聊天内容发送。GitHub Token 使用专用请求头；`Authorization: Bearer` 仅用于维护密钥或受限 Actions 身份。旧网页登录和 `gov1.` 服务令牌已移除。示例、权限检查和迁移步骤见[客户端执行约定](docs/skill-client.md#私仓凭据与连接检查)。
+`externalContext` 让凭据留在客户端，提交的资料仍会交给服务处理。Token 保存在客户端秘密变量中，不写入工具参数、URL、聊天内容或 checkpoint。GitHub Token 使用专用请求头；`Authorization: Bearer` 仅用于维护密钥或受限 Actions 身份。旧 OAuth 登录和 `gov1.` 令牌已移除。配置示例、权限检查和迁移方式见[客户端执行约定](docs/skill-client.md#私仓凭据与连接检查)。
 
-## 工具与任务
+## 一次任务如何进行
+
+1. 用 `governance_list_skills` 浏览或搜索，比较 `selection.useWhen`、`notWhen` 和 `related`。
+2. 用 `governance_get_skill` 读取完整原文，再按 `readBefore` 获取前置资料；分页按 `nextOffset` 继续。
+3. 需要任务计划和续接时调用 `governance_workflow`，保存返回的 checkpoint，按 `plan.steps` 执行。`capabilities` 只声明宿主实际能力，不授予权限。
+4. 用原 checkpoint 提交 `report.steps` 和证据引用。项目有验收索引时，还要执行计划内检查并提交 `report.execution`。
+
+下面是工具调用示例，`owner/repo` 和 PR 编号须替换为实际目标：
+
+```json
+{
+  "name": "governance_workflow",
+  "arguments": {
+    "target": "https://github.com/owner/repo/pull/123",
+    "task": "review",
+    "action": "start"
+  }
+}
+```
+
+读取方法不等于完成执行。读取上下文需携带 checkpoint 的 `expectedRevision`，PR 还需 `expectedBaseRevision`；目标、资源或合约变化会使旧覆盖失效。报告分别呈现方法完成、项目验收、来源和阻断项，必跑检查未完成时不能把方法报告当作任务完成。
+
+`status/record` 默认返回 compact 回执，详情用 `responseMode=full`；长任务可用 `responseMode=recovery` 导出恢复包。共享执行器支持保存、恢复和 `--collect` 本地采集，`section=stack` 可分析堆叠 PR。字段及边界见[治理流程](docs/governance-workflow.md)和[项目验收](docs/project-verification.md)。
+
+跨模块职责、依赖或状态所有权迁移使用 `task=architecture_refactor`；只读架构分析和局部重构按各自范围选择方法。必跑远程 Lean 的任务开始时声明 `requiredChecks:["remote_lean"]`。详见[架构治理主线](docs/skill-usage.md#架构治理与重构)和[技能调用指南](docs/skill-usage.md)。
+
+## 工具入口
 
 | 工具 | 用途 |
-|---|---|
-| `governance_workflow` | 创建、续接和记录任务；返回最低方法计划、能力缺项、验收要求及 checkpoint，支持外部上下文和最多 8 个目标 |
-| `governance_list_skills` | 按阶段、插件、类别浏览，或用中英文短查询定位候选 |
-| `governance_get_skill` | 读取完整原文、来源及独立的 usage 调用合约 |
-| `governance_read_resource` | 读取配套资料及自有文档，支持相对引用、分页和图片 |
-| `governance_read_context` | 读取固定版本文件、规范、PR patch、讨论、历史及 CI 元数据 |
-| `governance_check_access` | 检查连接身份；给定目标时实际验证仓库元数据和根目录 Contents 权限 |
-| `governance_verify_lean` | 查询配置，或在 Vercel Sandbox 中执行受限 Lean 检查和证明图表生成 |
+| --- | --- |
+| `governance_list_skills` | 浏览、检索方法及适用条件 |
+| `governance_get_skill` | 读取完整原文、来源和调用合约 |
+| `governance_read_resource` | 读取固定配套资料和自有文档，支持相对引用、分页和图片 |
+| `governance_read_context` | 读取 GitHub 规范、源码、PR、历史和 CI 元数据 |
+| `governance_check_access` | 检查连接身份及目标的实际读取权限 |
+| `governance_workflow` | 创建或续接计划，核对 checkpoint、报告与项目验收 |
+| `governance_verify_lean` | 查询配置，或在 Vercel Sandbox 中运行受限 Lean 检查及图表生成 |
 
-方法不确定时先查询目录，根据 `selection.useWhen`、`notWhen` 和 `related` 选择，再读取原文及前置资料。搜索分数不代表自动选用或授权。
+服务同时提供标准 MCP resources。历史业务工具保留兼容，新集成使用上表中的通用入口。
 
-```json
-{"name":"governance_list_skills","arguments":{"kind":"skill","phase":"review","query":"代码质量审查"}}
-```
+### Lean 远程检查
 
-```json
-{"name":"governance_workflow","arguments":{"target":"https://github.com/owner/repo/pull/123","task":"fix","action":"start","capabilities":["command_execution","subagents"]}}
-```
+调用方无需安装 Lean。执行权限与两套快照由部署方配置；实际计算消耗部署方的 Vercel Sandbox 额度。
 
-按返回的 `plan.steps`、`readBefore` 和 `next` 工作。`capabilities` 只声明宿主实际能力，不授予权限。读取上下文携带 checkpoint 的 `expectedRevision`；PR 还需 `expectedBaseRevision`。报告逐步骤提交具名 outputs 和证据引用；目标、资源或合约变化会使旧覆盖失效。
-
-`status/record` 默认返回 compact 回执，详情用 `responseMode=full`；无变化的 status 不重复返回 checkpoint。`receipt` 并列显示方法、验证范围、证据来源和阻断项。报告可用共享 evidence 对象减少重复填写；选错方法时用 `action=replan` 留下转换记录，并保留必需检查。完整字段见[治理流程](docs/governance-workflow.md#精简回执和共享证据)。
-
-公共适配说明默认只返回引用；技能原文首次仍完整提供。长任务可用 `responseMode=recovery` 导出可落盘恢复包，共享执行器支持保存和恢复。`governance_read_context` 的 `section=stack` 分析堆叠PR依赖、提交覆盖及合并后需要核对/改base的事项，见[恢复与堆叠分析](docs/governance-workflow.md#可直接保存的恢复包)。
-
-共享执行器支持 `--collect` 采集工作树、锁文件和测试发现摘要，并提示证据过期；components 可声明依赖、权威远端、镜像、gitlink 和父仓合并前提，见[项目验收](docs/project-verification.md#本地采集与失效提示)。本地采集及当前能力观察始终为调用方声明。
-
-跨模块职责、依赖或状态所有权迁移使用 `task=architecture_refactor`，最低顺序为 `how → architect → figure-it-out → verify-this`。主方法负责分批迁移，并要求行为契约、目标架构、迁移计划、调用方迁移和结构验收证据；只读架构分析和局部重构按各自范围选择方法，见[架构治理主线](docs/skill-usage.md#架构治理与重构)。
-
-必须实际执行远程 Lean 的任务在开始时声明 `requiredChecks:["remote_lean"]`。仅完成方法时可能返回 `completion.status=methods_only`；必跑检查缺失时返回 `verification_required`。`caller_reported` 表示报告结构及版本匹配，`independentlyVerified=false`，不能据此声称行为或数学结论已独立验证。完整协议见[治理流程](docs/governance-workflow.md)和[项目验收](docs/project-verification.md)。
-
-## Lean 远程检查
-
-调用方无需安装 Lean；执行权限和两套快照均由部署方配置。
-
-| 动作 | 工具链 | 输入与产物 |
-|---|---|---|
+| 动作 | 工具链 | 范围 |
+| --- | --- | --- |
 | `status` | 不启动计算 | 返回安全的身份、权限和 check/chart 配置诊断 |
-| `check`（默认） | Lean 4.36.0 | 最多 12KiB 基础库源码、1–8 个完整声明名；返回编译诊断和逐声明公理 |
-| `chart` | Lean 4.34.1 | 最多 12KiB 基础库源码、一个完整 ASCII 定理名；返回依赖图、可用时的证明树、报告和 facts，附 SHA-256 |
+| `check`（默认） | Lean 4.36.0 | 最多 12KiB 基础库源码、1–8 个完整声明名；返回编译诊断及逐声明公理 |
+| `chart` | Lean 4.34.1 | 最多 12KiB 基础库源码、一个完整 ASCII 定理名；返回依赖图、可用时的证明树、报告及 facts，附 SHA-256 |
 
-远程入口无 Mathlib，不运行 Lake 或任意仓库命令。`checked`、`rejected`、`incomplete` 分别表示动作完成并满足规则、被规则拒绝、检查未完成；图表仅审计目标定理。完整项目依赖和自定义 view 使用调用方自己的隔离环境，见[技能调用指南](docs/skill-usage.md#pstackstatechart)。
+远程入口无 Mathlib，不运行 Lake 或任意仓库命令。结果区分 `checked`、`rejected` 和 `incomplete`，范围限于对应编译、公理检查或目标图表审计，不构成独立证明认证。完整项目依赖及自定义 view 使用客户端自己的隔离环境，见[图表调用指南](docs/skill-usage.md#pstackstatechart)。
 
-```json
-{"name":"governance_verify_lean","arguments":{"action":"status"}}
-```
+配置、资源限制和真实执行验收见[部署与运维](docs/deployment.md#lean-执行环境)。[可行性调研](docs/formal-verification-feasibility.md)保留注明日期的历史实验，不能用于判断当前生产配置。
 
-快照准备、资源限制、配置及部署验收见[部署与运维](docs/deployment.md#lean-执行环境)。[可行性调研](docs/formal-verification-feasibility.md)保留历史预览和实验记录，不能用于判断当前生产配置。
+## 本地开发与自托管
 
-## 构建和验证
-
-需要 Node.js 24+、npm 和 Python 3.11+；图表 CLI 回归需要 Linux/WSL。CI 使用 Node 24.11.1。从仓库根目录执行：
+需要 **Node.js 24+、npm 和 Python 3.11+**；图表 CLI 回归需要 Linux/WSL。从仓库根目录执行：
 
 ```sh
+git clone https://github.com/proffitteoy/governance-mcp.git
+cd governance-mcp
 npm ci --ignore-scripts
 npm test
 npm run test:statechart
 npm run build
 ```
 
-构建校验固定上游资源并生成 `.vercel/output`，含两个 Node 24 Functions 和一个静态页。输出目录必须是新目录；重复构建可用 `npm run build -- /absolute/fresh-output` 指定新位置。Windows 的 Python 选择、打包测试及真实服务验收见[开发与贡献](docs/development.md)。公开层构建和离线测试无需凭据；普通构建不创建 Lean 快照。
+公开层构建和离线测试无需凭据，普通构建不创建 Lean 快照。构建核对上游资源，生成两个 Node 24 Functions 和一个静态首页；输出目录必须不存在，重复构建可用 `npm run build -- /absolute/fresh-output` 指定新目录。Windows Python 配置、打包检查和真实服务验收见[开发指南](docs/development.md)。
 
-## 仓库与资料
+当前通过源码和 HTTP 服务交付；`package.json` 的 `private: true` 用于避免误发 npm。自托管使用 Vercel Build Output API，公开层无需认证变量；执行权限、快照、限流、fork 身份配置和上线验收见[部署文档](docs/deployment.md)。
 
-| 路径 | 内容 |
-|---|---|
-| `api/`、`src/` | Vercel 协议入口和服务实现；旧业务适配按需加载 |
-| `tests/`、`scripts/` | 服务测试、构建及共享项目验收执行器 |
-| `public/` | 静态接入页 |
-| `docs/` | 接入、协议、开发、部署说明及注明日期的历史调研 |
-| `pilot/` | 服务验收客户端、Sandbox 监督器及历史固定目标夹具 |
-| `pstack/`、`plugins/` | 固定上游资源，保留原始字节和各自 MIT 许可证 |
-| `skill-library.json`、`skill-contracts.json` | 来源身份清单和逐技能调用合约 |
+## 文档、贡献与许可
 
-当前选取 4 个来源的 **65 项技能（41 个操作技能、24 条原则）及 655 份上游文件**。pstack 固定于 cursor/plugins `913efebac5e15f9dfb53407b24473275efa72d26`（0.15.49）；其余三个插件固定于 poteto/plugins `74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12`。已移除的专用运行时及其旧引用不构成支持承诺。
+[文档索引](docs/README.md)按接入、方法、协议、项目验收、开发和部署组织。自有文档通过 MCP 分发并参与 `libraryVersion`；旧资源 URI 和 `verify-project.mjs` 资源名继续可读，物理执行器位于 `scripts/verify-project.mjs`。本地 `.verification/` 工件不随仓库或服务分发。
 
-从[文档索引](docs/README.md)选择需要的指南。[技能调用指南](docs/skill-usage.md)记录使用边界和删除理由；[来源调研](docs/poteto-research.md)保留导入决策。自有文档也通过 MCP 分发并参与 `libraryVersion`；旧资源 URI 和 `verify-project.mjs` 资源名继续可读，物理脚本位于 `scripts/verify-project.mjs`。本机 `.verification/` 缓存和测试回执不随仓库或服务分发。
+问题与建议请提交 [Issue](https://github.com/proffitteoy/governance-mcp/issues)，代码贡献见[贡献指南](CONTRIBUTING.md)，凭据、授权或隔离问题按[安全说明](SECURITY.md)处理。
+
+项目自有代码和文档采用 [MIT License](LICENSE)。选取的上游内容保留各自版权声明及 MIT 许可证；分发时同时保留[第三方声明](THIRD_PARTY_NOTICES.md)和对应目录的许可证。

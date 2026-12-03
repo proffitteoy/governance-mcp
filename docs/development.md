@@ -69,6 +69,8 @@ node pilot/verify-service.mjs --private owner/private
 
 修改接口、权限、任务产物或配置时同步指南及示例。自有文档参与 `libraryVersion`，更新也可能使旧 checkpoint 要求复查。新文档通过 MCP 分发须同时加入 `src/skills.mjs` 的 `ownedPaths` 和构建脚本的 `SHARED`，保持旧 URI 可读。
 
-`pstack/` 和 `plugins/` 保留各自 MIT 许可证与原始字节，宿主适配写在自有文档和调用合约中。更新来源须核对清单的 blob、摘要、大小及模式，并运行对应回归；不能从上游许可证推断本服务自有代码的授权。
+项目自有代码与文档采用 [MIT License](https://github.com/proffitteoy/governance-mcp/blob/main/LICENSE)。`pstack/` 和 `plugins/` 保留各自版权声明、MIT 许可证与原始字节，宿主适配写在自有文档和调用合约中。更新来源须核对清单的 blob、摘要、大小及模式，同步[第三方声明](https://github.com/proffitteoy/governance-mcp/blob/main/THIRD_PARTY_NOTICES.md)，并运行对应回归。
 
 PR 说明包括具体问题、改后行为、验证证据及未运行范围。不得提交 Token、私仓正文、本机缓存或秘密请求头；发现凭据问题时先撤销，再提供脱敏复现。
+
+问题与 PR 的参与约定见[贡献指南](https://github.com/proffitteoy/governance-mcp/blob/main/CONTRIBUTING.md)，身份、凭据或执行隔离漏洞按[安全说明](https://github.com/proffitteoy/governance-mcp/blob/main/SECURITY.md)报告。以上根目录文件通过 GitHub 阅读；MCP 中继续使用本指南获取开发命令。

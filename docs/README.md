@@ -12,6 +12,8 @@
 | 使用 governance.json 和项目执行器、解释覆盖状态 | [项目验收](project-verification.md) |
 | 安装依赖、运行测试、修改代码和贡献 PR | [开发与贡献](development.md) |
 | 配置 Vercel、Lean 快照、权限和上线验收 | [部署与运维](deployment.md) |
+| 报告问题、提交 PR 或查看开源许可 | [贡献指南](https://github.com/proffitteoy/governance-mcp/blob/main/CONTRIBUTING.md)、[MIT 许可](https://github.com/proffitteoy/governance-mcp/blob/main/LICENSE) |
+| 查看第三方版权或报告安全问题 | [来源声明](https://github.com/proffitteoy/governance-mcp/blob/main/THIRD_PARTY_NOTICES.md)、[安全说明](https://github.com/proffitteoy/governance-mcp/blob/main/SECURITY.md) |
 
 ## 历史记录
 

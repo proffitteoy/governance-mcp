@@ -6,6 +6,8 @@
 
 函数包保留 src/、scripts/、docs/、pilot/ 和上游资源的相对目录。revision 来自 `VERCEL_GIT_COMMIT_SHA`，本地回退到 Git HEAD。构建校验固定资源、精确输出清单，并在禁用实验性 `require(ESM)` 的 Node 下检查 Sandbox SDK 的 ESM bundle。
 
+fork 后自托管时，更新 [src/deployment.mjs](../src/deployment.mjs) 中 `serviceIdentity` 的仓库名、仓库 ID、所有者 ID和 audience，再调整[生产验收 workflow](../.github/workflows/production-acceptance.yml) 的 endpoint 和默认目标。静态首页、README 与客户端示例中的 MCP 地址也应指向自己的域名。原仓库的 Actions OIDC 信任不会自动适用于 fork；历史 `governance-pilot.yml` 的固定业务目标也不属于通用服务部署步骤。
+
 ## 配置与凭据
 
 公开访问、普通构建和离线测试无需认证变量。私仓凭据由客户端提供，见[客户端约定](skill-client.md#私仓凭据与连接检查)，不要当作部署变量。[.env.example](../.env.example) 仅列可选部署变量；服务和构建读取进程环境，不自动加载 `.env`。
