@@ -52,15 +52,15 @@ Hobby 有 Sandbox 免费额度；达到额度后暂停创建，不是无限免�
 | 无法完成的 `False` 证明 | `rejected`，Lean 退出 1并返回诊断 | 5.438 秒 |
 | 执行 30 秒 sleep | `incomplete` / `timeout`，25 秒墙钟限制结束进程 | 28.721 秒 |
 
-五例均实际执行，返回 `executionVerified: true`、`independentlyVerified: false`，且停止 VM 的调用成功。耗时包含 Sandbox 启动、检查与停止，不含客户端 CLI 和 HTTP 开销，也不是性能保证。原始输入摘要、诊断及结果保存在本地忽略工件 [lean-cloud-acceptance.json](../.verification/lean-cloud-acceptance.json)。本地实际监督器的正确/错误证明、公理、降权、输出限制与超时共 7 例通过，源码及打包产物的 63 项自动检查通过，最终 `npm audit` 为 0 漏洞。
+五例均实际执行，返回 `executionVerified: true`、`independentlyVerified: false`，且停止 VM 的调用成功。耗时包含 Sandbox 启动、检查与停止，不含客户端 CLI 和 HTTP 开销，也不是性能保证。原始输入摘要、诊断及结果保存在本地忽略工件 lean-cloud-acceptance.json（本地工件：`.verification/lean-cloud-acceptance.json`）。本地实际监督器的正确/错误证明、公理、降权、输出限制与超时共 7 例通过，源码及打包产物的 63 项自动检查通过，最终 `npm audit` 为 0 漏洞。
 
 云端验收发现 Vercel 的 Node 运行时关闭实验性 `require(ESM)`；Sandbox SDK 的传递依赖不能直接按 CJS 加载。构建现将 SDK 固定版本打成 ESM，并在相同 Node 开关下检查加载后再部署。此前预览在 `load_sdk / ERR_REQUIRE_ESM` 阶段失败；修复后的同项目预览完成上述五例，证明执行链路可用，不据此声称性能改善。
 
 验收结束后已撤销 CLI 自动新增的临时 Automation Protection Bypass，剩余 bypass 为 0，原有 SSO `all_except_custom_domains` 保持不变；本地测试密钥与鉴权 header 文件已删除。预览现仍受保护，不能将测试时的有权限访问解释为公开可用。预览不等于生产发布，也不能替代任意项目、并发和长期容量验收。
 
-本地包体及输入实验位于 `.verification/lean-vercel-20261128/`。完整包与精简 profile 大小见 [profile-summary.json](../.verification/lean-vercel-20261128/profile-summary.json)；实验脚本为 [probe.py](../.verification/lean-vercel-20261128/probe.py)。这些文件为 Git 忽略的调研工件，不会随普通 checkout 分发。
+本地包体及输入实验位于 `.verification/lean-vercel-20261128/`。完整包与精简 profile 大小见 profile-summary.json（本地工件：`.verification/lean-vercel-20261128/profile-summary.json`）；实验脚本为 probe.py（本地工件：`.verification/lean-vercel-20261128/probe.py`）。这些文件为 Git 忽略的调研工件，不会随普通 checkout 分发。
 
-在 WSL Linux 中以 Lean `4.36.0`、`--memory=1024` 运行了以下自建样例，原始命令输出和资源测量见 [Lean results.json](../.verification/lean-vercel-20261128/results.json)。这是本地样例结果，未施加与 Vercel 相同的宿主内存边界，也不作为云端性能保证。
+在 WSL Linux 中以 Lean `4.36.0`、`--memory=1024` 运行了以下自建样例，原始命令输出和资源测量见 Lean results.json（本地工件：`.verification/lean-vercel-20261128/results.json`）。这是本地样例结果，未施加与 Vercel 相同的宿主内存边界，也不作为云端性能保证。
 
 | 样例 | 观察 |
 | --- | --- |
@@ -148,7 +148,7 @@ Lean 的成功编译不排除 `sorry` 和自定义公理，Lake 配置和元程�
 
 `-continue` 的观察与上游[问题 #1385](https://github.com/tlaplus/tlaplus/issues/1385)一致。另一次兼容性探测发现：[当前 TLC Wiki](https://docs.tlapl.us/using:tlc:start)介绍的 `-dumpTrace` 在本次固定的稳定发布中不受支持，直接返回未知选项。版本、可用参数和输出格式必须一起验证；不能照最新文档猜测固定二进制支持的功能。
 
-原始结果、输入摘要、完整 stdout/stderr 和命令保存在 [results.json](../.verification/formal-feasibility-20261128/results.json)；首次不兼容命令另存 [compatibility-probe.json](../.verification/formal-feasibility-20261128/compatibility-probe.json)。[probe.mjs](../.verification/formal-feasibility-20261128/probe.mjs) 重跑基础 8 例，[continue-probe.mjs](../.verification/formal-feasibility-20261128/continue-probe.mjs) 增加第 9 例。这些文件与下载包均未纳入 Git，其他 checkout 不会自动具备它们。9 项观察已按原始结果核对；小输入的运行时间不作为性能基准。
+原始结果、输入摘要、完整 stdout/stderr 和命令保存在 results.json（本地工件：`.verification/formal-feasibility-20261128/results.json`）；首次不兼容命令另存 compatibility-probe.json（本地工件：`.verification/formal-feasibility-20261128/compatibility-probe.json`）。probe.mjs（本地工件：`.verification/formal-feasibility-20261128/probe.mjs`） 重跑基础 8 例，continue-probe.mjs（本地工件：`.verification/formal-feasibility-20261128/continue-probe.mjs`） 增加第 9 例。这些文件与下载包均未纳入 Git，其他 checkout 不会自动具备它们。9 项观察已按原始结果核对；小输入的运行时间不作为性能基准。
 
 ## 接入设计
 

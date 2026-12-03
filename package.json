@@ -21,10 +21,22 @@
   "devDependencies": {
     "esbuild": "0.28.2"
   },
-  "description": "Versioned code-governance skills, GitHub context, task reports and isolated Lean checks over MCP.",
+  "description": "MCP server for coding agents: curated skills, revision-pinned GitHub context, and structured review, fix, and verification workflows.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/proffitteoy/governance-mcp.git"
   },
-  "homepage": "https://governance-mcp.vercel.app/"
+  "homepage": "https://github.com/proffitteoy/governance-mcp#readme",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/proffitteoy/governance-mcp/issues"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "ai-agents",
+    "code-review",
+    "github",
+    "verification"
+  ]
 }
