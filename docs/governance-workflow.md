@@ -30,6 +30,8 @@ Token 通过 MCP 客户端的秘密变量及请求头配置，不通过治理工
 
 默认govern只做目标分流；explain/investigate至少how，rationale至少why，review至少how与interrogate。fix/refactor包含对应playbook及verify-this；feature增加architect；performance增加benchmark-checklist。correct要求重复错误的历史证据、约束选择、旧错失败证明和规则执行表。
 
+repository_cleanup用于用户明确要求的一次全面仓库清理，最低组合为how → figure-it-out → thermos/thermos → verify-this。主方法保留整轮范围和问题闭环，追加调查清单、完整问题队列、覆盖矩阵、修改结果和整轮验收；thermos保留原有审查产物并追加六方面的独立审查产物。缺少任何具名产物或步骤blocked时报告不完整。它不由首次使用、缺少governance.json或只读全仓扫描自动触发，见[全面仓库治理](skill-usage.md#全面仓库治理)。
+
 architecture_refactor明确组织跨模块架构重构：how调查现状，architect确定目标，figure-it-out制定并执行分批迁移，verify-this比较真实前后工件。主方法原有产物继续有效，并追加行为契约、目标架构、迁移计划、调用方迁移和结构验收五项；缺少任何一项都返回report_incomplete。具体选择与执行见[架构治理主线](skill-usage.md#架构治理与重构)。只读架构分析或设计继续使用explain/investigate及按需architect。
 
 govern的intent保留用户原话及上下文解释，scope说明范围、深度和批次，selected_task依据仓库事实选择执行任务。全局范围、深入分析和增量落地可以并存；搜索词法匹配不替代这个判断。

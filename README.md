@@ -75,6 +75,8 @@ url = "https://governance-mcp.vercel.app/api/mcp"
 
 `status/record` 默认返回 compact 回执，详情用 `responseMode=full`；长任务可用 `responseMode=recovery` 导出恢复包。共享执行器支持保存、恢复和 `--collect` 本地采集，`section=stack` 可分析堆叠 PR。字段及边界见[治理流程](docs/governance-workflow.md)和[项目验收](docs/project-verification.md)。
 
+明确要求对混乱仓库做一次全面清理时，使用 `task=repository_cleanup`。`figure-it-out` 组织整轮调查、问题队列、实际清理与最终验收，覆盖代码架构、历史冗余、工程配置、正确性可靠性、测试验证和文档示例；六方面分别要求审查产物。首次使用 MCP 或只读全仓扫描本身不触发修改，见[全面仓库治理](docs/skill-usage.md#全面仓库治理)。
+
 跨模块职责、依赖或状态所有权迁移使用 `task=architecture_refactor`；只读架构分析和局部重构按各自范围选择方法。必跑远程 Lean 的任务开始时声明 `requiredChecks:["remote_lean"]`。详见[架构治理主线](docs/skill-usage.md#架构治理与重构)和[技能调用指南](docs/skill-usage.md)。
 
 ## 工具入口
