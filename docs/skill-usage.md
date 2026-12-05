@@ -13,6 +13,7 @@
 | 当前源码如何运行、组件归属 | pstack/how | 历史设计原因用why |
 | 为什么这样设计、回归及约束来源 | pstack/why | 当前运行机制用how |
 | 实现前确定类型、签名和边界 | pstack/architect | 同题竞争候选和择优用arena |
+| 明确要求对混乱仓库开展一次全面治理与实际清理 | pstack/figure-it-out，以repository_cleanup组织 | 首次使用和只读扫描不自动触发；局部任务使用对应方法 |
 | 跨模块架构重构、职责或状态所有权迁移 | pstack/figure-it-out，以architecture_refactor组织 | 只读设计用architect，局部结构调整用refactor |
 | 对比同题方案、按rubric择优 | pstack/arena | 并行切片覆盖和汇总优先swarm |
 | 划分独立区域并行探索或实施 | pstack/swarm | 同题候选择优和移植强项优先arena |
@@ -45,6 +46,7 @@ task表保留粗任务的最低组合；具体技能可独立发现和加载，�
 | task | 用途 | 最少技能读取/启动顺序 | 主要方法的最低产物 |
 |---|---|---|---|
 | govern | 目标分流 | pstack/poteto-mode | intent、scope、selected_task |
+| repository_cleanup | 全面仓库清理 | pstack/how → pstack/figure-it-out → thermos/thermos → cursor-team-kit/verify-this | 主方法原有七项及cleanup_inventory、cleanup_backlog、coverage_matrix、change_results、cleanup_acceptance；审查另需六方面产物 |
 | investigate | 源码调查 | pstack/how；精确读取 investigation.md | source_map、runtime_flow、boundaries、gaps |
 | explain | 架构解释 | pstack/how | source_map、runtime_flow、boundaries、gaps |
 | rationale | 历史动机 | pstack/why | decision_history、tradeoffs、inferences、record_gaps |
@@ -67,6 +69,49 @@ how 的 source_map、runtime_flow、boundaries、gaps 是源码调研底线；wh
 why 只在动机、回归、防御逻辑或历史契约问题触发。architect 在新增功能和架构重构必需，在跨函数边界等分支触发；大型或争议设计再进入arena。界面/终端行为应分别加入control-ui/control-cli。条件在 plan.conditional 返回；命中后用 additionalSkills 加入计划，使对应能力和产物也成为必需。review/investigate/explain/rationale 拒绝加入会修改工作区或外部系统的技能。
 
 verify-this 与playbook共享同一组baseline/treatment工件，不重复启动测量。既有验证技能必须实际执行：发现正文不是验证通过。形式验证必须记录覆盖代码、边界、破坏变体和sync commit，阻塞时不推进同步提交。
+
+## 全面仓库治理
+
+当用户明确要求把一个混乱仓库完整整理到可持续开发和维护的状态时，选择repository_cleanup。是否首次使用MCP只是背景；缺少governance.json、全仓阅读或只读扫描都不能单独推导修改范围。局部修复、局部重构和专门架构迁移继续使用各自方法。
+
+最低读取/启动顺序为how → figure-it-out → thermos/thermos → verify-this。figure-it-out负责整轮目标、完整问题队列和执行阶段，thermos负责正确性与维护性两种审查角色，verify-this核对实际前后行为。辅助方法嵌入相应阶段并共享工件，方法列表不表示先完成全部清理再开始审查。
+
+六方面都需要形成调查、处理或有依据保留、最终复查的记录，按模块追踪覆盖。不适用时提供依据，第三方原始资源、生成物等排除范围也要具名。
+
+| 方面 | 实际检查与处理 | thermos追加产物 |
+|---|---|---|
+| 代码与架构 | 主业务链、职责、依赖方向、状态所有权、重复规则与无效复杂度；落实必要重构 | code_architecture_review |
+| 历史残留与冗余 | 核实真实调用方，清理死代码、重复实现、遗留入口与过时路径，记录兼容义务 | legacy_cleanup_review |
+| 仓库工程 | 目录、依赖、配置、构建和开发脚本的一致性及可运行性 | engineering_review |
+| 正确性与可靠性 | 错误处理、边界、状态一致性、恢复行为和已确认缺陷的实际修复 | reliability_review |
+| 测试与验证 | 现有测试和CI、有效基线、关键行为覆盖及真实使用链路 | verification_review |
+| 文档与示例 | README、开发说明、配置及命令示例与最终实现的一致性和残留引用 | documentation_review |
+
+执行阶段：
+
+1. **摸清实际仓库。** 固定提交及工作区改动，读取规范，追踪全部自有模块和主要业务链，发现实际启动、构建和验证方法。未用过MCP不代表没有测试；优先复用已有检查。
+2. **建立整轮队列和基线。** 六方面逐项调查，按证据、严重性和依赖安排处理批次。实际运行基线，区分已有产品问题与环境阻塞；写出整轮完成判据和需要执行的检查，再声明requiredChecks或使用真实项目验收索引。
+3. **分批落实。** 每批从完整队列取明确问题，执行清理、修复和必要重构，核对调用方、旧路径、配置及文档。需要时读取具体bug-fix/refactoring方法；职责或状态迁移加入architect并复用架构重构的验收要求，历史契约不明用why，跨边界影响用blast-radius。多候选设计或独立切片分别按需选择arena、swarm，不为调用数量叠加方法。
+4. **审查与逐批验证。** thermos的两个角色使用相同明确范围及真实源码上下文，合并优先级发现并核实分歧；既检查基线问题，也审查修改后的回归。按最小实际表面验证本批结果，行为修复单独具名，避免把既有bug冻结为正确契约。失败则修正或撤销当前单元并保留证据。
+5. **按整轮目标收敛。** 再检查六方面、完整问题队列、全部已声明模块和主要使用链路，核对必跑验证、构建、文档示例与遗留路径。小批次是实施节奏；完成一批不能代替整轮验收。关键未覆盖或阻塞项写入open_work，并将主步骤保持blocked。每批保存checkpoint及证据，长任务保存恢复包。
+
+主方法保留figure-it-out原有七项产物，通过additionalOutputs追加以下五项。thermos原有四项审查产物也保留，additionalStepOutputs仅为本任务追加上表六项，不改变普通审查方法的调用合约。
+
+| 主方法追加产物 | 必须说明 |
+|---|---|
+| cleanup_inventory | 版本、工作区、全部自有模块、主链路和六方面清单，及排除范围依据 |
+| cleanup_backlog | 每个问题的证据、根因、严重性、依赖、批次、基线、处理状态与验收入口 |
+| coverage_matrix | 按六方面及模块记录已调查、已修改、有依据保留、阻塞和未覆盖；后两项不计为完成 |
+| change_results | 问题与实际修改、调用方和旧路径迁移、配置文档同步及共享前后证据的对应关系 |
+| cleanup_acceptance | 对照最初整轮目标的验收结果、必跑验证、剩余问题和未完成范围 |
+
+record检查这些具名产物、步骤状态和声明的必跑检查，不读取引用文件来独立认证清理效果。缺少任一产物或主步骤blocked时为report_incomplete；方法报告完整但必跑验证未通过时仍不能完成。没有声明用户检查和项目验收时仅得到methods_only，不能扩大为整仓已验证。各方面的关键遗漏应由实际审查如实标为blocked，不用一份总评覆盖未知项。
+
+```json
+{"name":"governance_workflow","arguments":{"target":"owner/repo","task":"repository_cleanup","action":"start","capabilities":["command_execution","subagents","current_session_transcript","cross_vendor_models"]}}
+```
+
+只声明当前真实能力；完整figure-it-out审计的能力缺项须披露，不能冒称完整执行。调用方在已有授权内推进可逆修改，提交、PR、合并和部署按各自授权执行。
 
 ## 架构治理与重构
 

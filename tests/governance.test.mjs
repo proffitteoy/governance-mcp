@@ -542,6 +542,10 @@ test("situation discovery separates neighbouring methods in Chinese and English"
     ["架构重构","design","pstack/figure-it-out"],
     ["架构迁移","design","pstack/figure-it-out"],
     ["architectural refactor","implement","pstack/figure-it-out"],
+    ["全面治理","understand","pstack/poteto-mode"],
+    ["全面治理","design","pstack/figure-it-out"],
+    ["全仓清理","implement","pstack/figure-it-out"],
+    ["repository cleanup","design","pstack/figure-it-out"],
     ["design rationale","understand","pstack/why"],
     ["review","review","pstack/interrogate"],
     ["代码质量审查","review","thermos/thermo-nuclear-code-quality-review"],
@@ -846,6 +850,11 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.deepEqual(architecture,await (await post("workflow",architectureRequest)).json());
   assert.equal(architecture.routing.primarySkill,"pstack/figure-it-out");
   assert.ok(architecture.plan.steps.find(step=>step.skill==="pstack/figure-it-out").outputs.architecture_acceptance);
+  const cleanupRequest={...architectureRequest,task:"repository_cleanup"};
+  const cleanup=await call("governance_workflow",cleanupRequest);
+  assert.deepEqual(cleanup,await (await post("workflow",cleanupRequest)).json());
+  assert.equal(cleanup.routing.primarySkill,"pstack/figure-it-out");
+  assert.ok(cleanup.plan.steps.find(step=>step.skill==="pstack/figure-it-out").outputs.coverage_matrix);
   const report={summary:"Reviewed the fixed target; another model is still unavailable."};
   const recording={target:request.target,action:"record",checkpoint:review.checkpoint,report};
   const recorded=await (await post("workflow",recording)).json();
@@ -947,6 +956,7 @@ test("task plans require actual research and combine playbook capabilities",asyn
     feature:["pstack/how","pstack/architect","pstack/poteto-mode","cursor-team-kit/verify-this"],
     refactor:["pstack/how","pstack/poteto-mode","cursor-team-kit/verify-this"],
     architecture_refactor:["pstack/how","pstack/architect","pstack/figure-it-out","cursor-team-kit/verify-this"],
+    repository_cleanup:["pstack/how","pstack/figure-it-out","thermos/thermos","cursor-team-kit/verify-this"],
     performance:["pstack/how","pstack/benchmark-checklist","pstack/poteto-mode","cursor-team-kit/verify-this"],
     verify:["pstack/how","pstack/create-verification-skill"],
     formal_verify:["pstack/how","pstack/create-formal-verification-skill"],
@@ -1020,6 +1030,93 @@ test("architecture refactors require migration and structural evidence in additi
   const upgraded=await govern({...input,action:"resume",capabilities,checkpoint:local.checkpoint},options);
   assert.equal(upgraded.status,"context_changed");
   assert.equal(upgraded.previousCheckpoint.task,"refactor");
+});
+
+test("repository cleanup requires whole-scope evidence, dual review and declared checks beyond a complete method report",async()=> {
+  const state=fixture(),options={github:state.get};
+  const capabilities=["command_execution","subagents","current_session_transcript","cross_vendor_models"];
+  const input={repository:state.repository,task:"repository_cleanup",capabilities};
+  assert.ok(governanceInputSchema.properties.task.enum.includes(input.task));
+  const unavailable=await govern({...input,capabilities:["command_execution","subagents"]},options);
+  assert.deepEqual(unavailable.execution.missing,["current_session_transcript","cross_vendor_models"]);
+  const start=await govern({...input,action:"start"},options);
+  assert.equal(start.routing.primarySkill,"pstack/figure-it-out");
+  const work=start.plan.steps.find(step=>step.skill===start.routing.primarySkill);
+  const original=getSkill({name:work.skill}).usage.outputs;
+  for(const [name,description] of Object.entries(original)) assert.equal(work.outputs[name],description);
+  const required=["cleanup_inventory","cleanup_backlog","coverage_matrix","change_results","cleanup_acceptance"];
+  assert.equal(Object.keys(work.outputs).length,Object.keys(original).length+required.length);
+  const audit=start.plan.steps.find(step=>step.skill==="thermos/thermos");
+  const auditOriginal=getSkill({name:audit.skill}).usage.outputs;
+  for(const [name,description] of Object.entries(auditOriginal)) assert.equal(audit.outputs[name],description);
+  const areas=["code_architecture_review","legacy_cleanup_review","engineering_review","reliability_review","verification_review","documentation_review"];
+  assert.equal(Object.keys(audit.outputs).length,Object.keys(auditOriginal).length+areas.length);
+  const steps=start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Fixture cleanup evidence for "+name,evidence:["fixture://cleanup/"+name]}))}));
+  const record=reported=>govern({...input,action:"record",checkpoint:start.checkpoint,report:{summary:"Fixture cleanup",steps:reported}},options);
+  for(const omitted of [required,...required.map(name=>[name])]) {
+    const partial=structuredClone(steps);
+    const reported=partial.find(step=>step.skill===work.skill);
+    reported.outputs=reported.outputs.filter(output=>!omitted.includes(output.name));
+    const result=await record(partial);
+    assert.equal(result.status,"report_incomplete");
+    assert.deepEqual(result.reportValidation.missing[0].outputs,omitted);
+  }
+  const unaudited=await record(steps.filter(step=>step.skill!=="thermos/thermos"));
+  assert.equal(unaudited.status,"report_incomplete");
+  assert.equal(unaudited.next.arguments.name,"thermos/thermos");
+  for(const area of areas) {
+    const partial=structuredClone(steps);
+    const reportedAudit=partial.find(step=>step.skill===audit.skill);
+    reportedAudit.outputs=reportedAudit.outputs.filter(output=>output.name!==area);
+    const result=await record(partial);
+    assert.equal(result.status,"report_incomplete");
+    assert.deepEqual(result.reportValidation.missing[0].outputs,[area]);
+  }
+  const blocked=structuredClone(steps);blocked.find(step=>step.skill===work.skill).status="blocked";
+  assert.equal((await record(blocked)).reportValidation.missing[0].reason,"step_blocked");
+  const methodsOnly=await record(steps);
+  assert.equal(methodsOnly.completion.status,"methods_only");
+  assert.ok(methodsOnly.receipt.unconfigured.includes("project_verification"));
+  assert.equal(methodsOnly.independentlyVerified,false);
+  const checkedInput={...input,requiredChecks:["source","synthetic"]};
+  const checkedStart=await govern({...checkedInput,action:"start"},options);
+  const pending=await govern({...checkedInput,action:"record",checkpoint:checkedStart.checkpoint,report:{summary:"Methods only",steps}},options);
+  assert.equal(pending.status,"verification_required");
+  const coverage=["source","synthetic"].map(category=>({category,status:"passed",summary:"Fixture declared check",evidence:["fixture://cleanup/"+category]}));
+  const complete=await govern({...checkedInput,action:"record",checkpoint:checkedStart.checkpoint,report:{summary:"Declared checks reported",steps,coverage}},options);
+  assert.equal(complete.completion.status,"complete");
+  assert.equal(complete.completion.scope,"declared_requirements_only");
+  assert.equal(complete.independentlyVerified,false);
+});
+
+test("repository cleanup is explicit, keeps helper order and invalidates narrower architecture obligations on replan",async()=> {
+  const state=fixture(),options={github:state.get};
+  const firstUse=await govern({repository:state.repository,action:"start"},options);
+  assert.equal(firstUse.task,"govern");
+  assert.deepEqual(firstUse.plan.steps.map(step=>step.skill),["pstack/poteto-mode"]);
+  const scan=await govern({repository:state.repository,task:"investigate"},options);
+  assert.ok(scan.plan.steps.every(step=>step.mode==="read_only"));
+  const additionalSkills=["cursor-team-kit/control-ui","pstack/architect","pstack/blast-radius","pstack/why"];
+  const cleanupInput={repository:state.repository,task:"repository_cleanup",additionalSkills};
+  const cleanup=await govern(cleanupInput,options);
+  const ids=cleanup.plan.steps.map(step=>step.skill);
+  for(const helper of ["pstack/why","pstack/blast-radius","pstack/architect"]) assert.ok(ids.indexOf(helper)<ids.indexOf("pstack/figure-it-out"));
+  assert.ok(ids.indexOf("cursor-team-kit/control-ui")<ids.indexOf("cursor-team-kit/verify-this"));
+  const resumed=await govern({...cleanupInput,action:"resume",checkpoint:cleanup.checkpoint,additionalSkills:[...additionalSkills].reverse()},options);
+  assert.deepEqual(resumed.plan,cleanup.plan);
+  const architectureInput={repository:state.repository,task:"architecture_refactor",requiredChecks:["http"],
+    capabilities:["command_execution","subagents","current_session_transcript","cross_vendor_models"]};
+  const architecture=await govern(architectureInput,options);
+  const steps=architecture.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Fixture architecture evidence",evidence:["fixture://architecture/"+name]}))}));
+  const saved=await govern({...architectureInput,action:"record",checkpoint:architecture.checkpoint,report:{summary:"Architecture work reported",steps}},options);
+  const replanned=await govern({repository:state.repository,task:"repository_cleanup",action:"replan",checkpoint:saved.checkpoint,
+    replanReason:"User explicitly requested whole-repository cleanup, including engineering, reliability, verification and documentation"},options);
+  assert.equal(replanned.status,"replanned");
+  assert.deepEqual(replanned.checkpoint.requiredChecks,["http"]);
+  assert.ok(replanned.replan.invalidated.some(step=>step.skill==="pstack/figure-it-out"));
+  assert.ok(!replanned.checkpoint.steps.some(step=>step.skill==="pstack/figure-it-out"));
 });
 
 test("architecture helpers follow design and verification boundaries without upgrading read-only analysis to migration",async()=> {

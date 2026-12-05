@@ -218,7 +218,7 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
   ],properties:{...targetProperties,
     action:{enum:["inspect","start","resume","status","record","replan"],default:"inspect"},
     responseMode:responseModeSchema,replanReason:{type:"string",minLength:1,maxLength:1000},
-    task:{enum:tasks,default:"govern",description:"Execution task after interpreting the user's goal, scope and depth. architecture_refactor uses figure-it-out for cross-module architecture migration. verify/maintain discover existing verification before choosing create or maintain. Omit to load the task router."},
+    task:{enum:tasks,default:"govern",description:"Execution task after interpreting the user's goal, scope and depth. repository_cleanup is explicitly requested comprehensive repository cleanup; architecture_refactor is cross-module architecture migration. First use or read-only whole-repository scanning does not select cleanup. verify/maintain discover existing verification before choosing create or maintain. Omit to load the task router."},
     capabilities:capabilitiesSchema,
     capabilityStates:capabilityStatesSchema,
     requiredChecks:requiredChecksSchema,
@@ -724,7 +724,7 @@ function taskPlan(task,selected,additional=[]) {
     return {skill:id,sha256:skill.sha256,readWith:{tool:"governance_get_skill",arguments:{name:id}},
       ...usage,mode:book?.mode??usage.mode,requirements:[...new Set([...skill.requirements,...(book?.requirements??[])])],
       outputs:{...(book?.outputs??(id===selected.skill.id&&definition.primaryOutputs?definition.primaryOutputs:usage.outputs)),
-        ...(id===selected.skill.id?definition.additionalOutputs:{})},
+        ...(id===selected.skill.id?definition.additionalOutputs:{}),...definition.additionalStepOutputs?.[id]},
       readBefore:[...usage.readBefore,...(book?.readBefore??[]).map(path=>({path,readWith:{tool:"governance_read_resource",arguments:{path}}}))]};
   });
   return {primarySkill:selected.skill.id,order:"read_and_start_order",steps,conditional:definition.conditional??[],

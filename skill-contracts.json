@@ -1164,7 +1164,7 @@
     },
     "pstack/figure-it-out": {
       "inputs": [
-        "普通playbook覆盖不了的跨模块架构重构、大型迁移或跨阶段任务",
+        "普通playbook覆盖不了的整仓全面清理、跨模块架构重构、大型迁移或跨阶段任务",
         "实际范围、风险、可证伪完成标准和现有验证路径"
       ],
       "readBefore": [
@@ -1201,13 +1201,17 @@
         "不要用于已有简单playbook能覆盖的任务；外部提交、PR仍需相应git_write/github_write和授权。"
       ],
       "selection": {
-        "useWhen": "跨模块架构重构、职责或状态所有权重划、大型迁移及跨阶段改造没有更窄playbook可用，需要制定可审计执行方案时。",
-        "notWhen": "只分析或设计架构时用how或architect；已有局部调查、修复、功能或重构playbook足够时不要升级到此流程。",
+        "useWhen": "明确要求对混乱仓库全面治理和实际清理，或跨模块架构重构、大型迁移及跨阶段改造没有更窄playbook可用，需要制定可审计执行方案时。",
+        "notWhen": "首次使用MCP或只读全仓扫描本身不触发全面清理；只分析或设计架构时用how或architect，局部任务已有playbook足够时使用对应方法。",
         "phases": [
           "design",
           "implement"
         ],
         "keywords": [
+          "全面治理",
+          "全仓清理",
+          "完整清理",
+          "repository cleanup",
           "架构重构",
           "架构迁移",
           "architectural refactor",
@@ -1218,6 +1222,10 @@
           "figure it out"
         ],
         "related": [
+          {
+            "skill": "thermos/thermos",
+            "when": "全面清理需要对相同明确范围同时核对正确性与维护性，并在修改后审查回归时。"
+          },
           {
             "skill": "pstack/architect",
             "when": "需要确定目标职责、依赖、接口与状态所有权；在迁移实施前形成具体目标架构时。"
@@ -1597,6 +1605,7 @@
         ],
         "keywords": [
           "任务分流",
+          "全面治理",
           "修复bug",
           "新增功能",
           "保持行为重构",
@@ -1608,7 +1617,7 @@
         "related": [
           {
             "skill": "pstack/figure-it-out",
-            "when": "架构重构需要跨模块或分阶段迁移，或所有更窄playbook都不覆盖的大型跨阶段任务时。"
+            "when": "明确要求整仓全面清理、架构重构需要跨模块迁移，或更窄playbook不覆盖的大型跨阶段任务时。"
           }
         ]
       }
@@ -3121,9 +3130,62 @@
       "primaryOutputs": {
         "intent": "用户原话、承接上下文的目标解释、授权范围和未确定事项",
         "scope": "目标版本、覆盖区域、分析深度、推进批次和成功判据；区分增量推进与仅限diff",
-        "selected_task": "依据目标和仓库事实选择具体task；区分只读架构分析或设计、局部refactor与跨模块architecture_refactor，仍不明确时先调查并记录会改变方向的歧义"
+        "selected_task": "依据用户目标和仓库事实选择task；明确要求整仓全面清理时选repository_cleanup，跨模块架构迁移选architecture_refactor，其余按实际目标分流；首次使用或只读全仓扫描不自动升级为清理"
       },
       "conditional": []
+    },
+    "repository_cleanup": {
+      "primary": "pstack/figure-it-out",
+      "steps": [
+        "pstack/how",
+        "pstack/figure-it-out",
+        "thermos/thermos",
+        "cursor-team-kit/verify-this"
+      ],
+      "additionalOutputs": {
+        "cleanup_inventory": "固定版本与工作区改动、全部自有模块和真实业务链路；覆盖代码架构、历史冗余、工程配置、正确性可靠性、测试验证、文档示例，并记录第三方或生成物等排除范围与依据",
+        "cleanup_backlog": "六方面的完整问题队列；每项有证据、根因、严重性、依赖批次、行为基线、处理结果及验收入口，阻塞或未处理项保持未完成",
+        "coverage_matrix": "按六方面及模块列出已调查、已修改、有依据保留、阻塞和未覆盖情况及证据；不适用须说明，局部修复不能代表全仓覆盖",
+        "change_results": "逐项关联问题与真实清理、修复、必要重构和文档配置同步结果；核对调用方、旧路径和兼容义务，共享前后证据，行为变化单独具名",
+        "cleanup_acceptance": "对照最初整轮目标复查六方面、实际构建测试和主要使用链路，核对必跑验证及剩余问题；关键缺项写入open_work并保持步骤blocked，报告结构完整不等于整仓已验证"
+      },
+      "additionalStepOutputs": {
+        "thermos/thermos": {
+          "code_architecture_review": "核对实际职责、依赖、状态归属和复杂度，以及必要重构后的结构收益与兼容义务",
+          "legacy_cleanup_review": "核对真实调用方、死代码、重复实现、遗留入口和旧路径的处理或保留依据",
+          "engineering_review": "核对目录、依赖、配置、构建与开发脚本的一致性及实际可用性",
+          "reliability_review": "核对错误处理、边界条件、状态一致性、故障恢复和已确认缺陷的处理证据",
+          "verification_review": "核对测试的行为覆盖、基线、真实运行结果和未执行项，防止弱化检查或用编译代替行为验证",
+          "documentation_review": "核对README、开发文档、配置与命令示例和最终实现的一致性及残留引用"
+        }
+      },
+      "conditional": [
+        {
+          "skill": "pstack/why",
+          "when": "历史约束、防御逻辑、旧接口或重复规则的来源不清楚",
+          "before": "$selected"
+        },
+        {
+          "skill": "pstack/blast-radius",
+          "when": "清理或职责迁移跨服务、存储、协议或依赖边界，需核实真实消费者",
+          "before": "$selected"
+        },
+        {
+          "skill": "pstack/architect",
+          "when": "确认需要调整职责、模块边界、接口或状态所有权",
+          "before": "$selected"
+        },
+        {
+          "skill": "cursor-team-kit/control-ui",
+          "when": "验收涉及真实Web或GUI界面行为",
+          "before": "cursor-team-kit/verify-this"
+        },
+        {
+          "skill": "cursor-team-kit/control-cli",
+          "when": "验收涉及真实CLI或TUI交互行为",
+          "before": "cursor-team-kit/verify-this"
+        }
+      ]
     },
     "investigate": {
       "primary": "pstack/how",

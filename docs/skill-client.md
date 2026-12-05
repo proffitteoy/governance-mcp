@@ -54,6 +54,8 @@ how用于当前源码机制，why用于历史动机；verify-this核验明确主
 
 任务计划给出粗流程的最低组合，不能代替全部技能的选择表。已有明确具体方法时可直接加载；进入workflow时仍遵守该task的最低计划，并用additionalSkills加入确实适用的辅助方法。任务进入新阶段或出现新症状时重新检查候选，例如冲突、CI失败、性能测量、文档或PR交付；不要为调用数量叠加技能。kind=principle是命中场景时的辅助原则，不是每次必跑的方法。
 
+明确要求对混乱仓库做一次完整清理时，选择repository_cleanup，最低顺序为how → figure-it-out → thermos/thermos → verify-this。figure-it-out持有整轮目标和完整问题队列，thermos对正确性与维护性做双重审查，并分别报告六方面的覆盖；具体清理、修复、必要重构、测试与文档同步分批落实，最终按整轮目标验收。仅首次使用MCP、全仓阅读或只读扫描不自动进入清理。方法、产物与完成边界见[全面仓库治理](skill-usage.md#全面仓库治理)。
+
 架构分析可用explain/investigate；只提出目标设计时可加入只读architect。局部、边界明确的结构调整用refactor；跨模块职责、依赖或状态所有权迁移用architecture_refactor，最低顺序为how → architect → figure-it-out → verify-this，figure-it-out拥有分阶段执行。先固定行为基线和目标架构，再分批迁移调用方、核对旧路径并验证整体；五项架构产物与原有七项执行产物都要报告。具体阶段、条件辅助方法及示例见[架构治理主线](skill-usage.md#架构治理与重构)。
 
 phase值为understand（理解）、design（设计）、implement（实现）、verify（验证）、review（审查）、deliver（交付）。阶段不确定时省略，按完整适用条件选择。命中后必须用governance_get_skill读取原文和前置资料，不能把目录描述或搜索结果当成执行步骤。
