@@ -10,7 +10,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { govern,readContext,getSkill,normalizeTarget,githubClient,governanceInputSchema,contextInputSchema } from "../src/coordinator.mjs";
 import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog } from "../src/skills.mjs";
-import { verifyProject, makeRecoveryPackage } from "../scripts/verify-project.mjs";
+import { verifyProject, makeRecoveryPackage, applyCheckpointDelta } from "../scripts/verify-project.mjs";
 
 test("self-review: continuation uses the requested fixed ref and discards stale branch revisions",async()=>{
   const repository="example/private",first="a".repeat(40),second="b".repeat(40);
@@ -39,6 +39,45 @@ test("self-review: private commit 404 retains access ambiguity after metadata su
     assert.equal(error.diagnostics.repositoryReadable,undefined);
     return true;
   });
+});
+
+test("self-review: delta survives independent JSON key ordering of checkpoint and report",async()=>{
+  const repository="example/reordered",revision="c".repeat(40),input={repository,task:"explain",capabilities:["subagents"],externalContext:{revision,evidence:["audit/source.json"],files:[]}};
+  const start=await govern(input),report={summary:"Observed fixed source",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed "+name,evidence:["audit/source.md"]}))}))};
+  const reorder=value=>Array.isArray(value)?value.map(reorder):value && typeof value==="object"?
+    Object.fromEntries(Object.keys(value).sort().reverse().map(key=>[key,reorder(value[key])])):value;
+  const normal=await govern({...input,action:"record",checkpoint:start.checkpoint,report});
+  for(const [checkpoint,submitted] of [[reorder(start.checkpoint),report],[start.checkpoint,reorder(report)],[reorder(start.checkpoint),reorder(report)]]) {
+    const receipt=await govern({...input,action:"record",checkpoint,report:submitted,checkpointMode:"delta"});
+    assert.deepEqual(applyCheckpointDelta(start.checkpoint,receipt.checkpointDelta,report,receipt.checkpointSha256),normal.checkpoint);
+  }
+  const status=await govern({...input,action:"status",checkpoint:reorder(normal.checkpoint)});
+  assert.equal(status.checkpointUnchanged,true);
+  assert.deepEqual(status.changes,{updated:[],removed:[]});
+});
+
+test("self-review: delta references a saved previous checkpoint during drift and replan",async()=>{
+  const repository="example/drift",input={repository,task:"explain",capabilities:["subagents"],externalContext:{revision:"d".repeat(40),evidence:["audit/source.json"],files:[]}};
+  const start=await govern(input),report={summary:"S".repeat(2000),steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"O".repeat(1000),evidence:["audit/source.md"]}))}))};
+  const saved=await govern({...input,action:"record",checkpoint:start.checkpoint,report});
+  const variants=[{...input,action:"status",externalContext:{...input.externalContext,revision:"e".repeat(40)}},
+    {...input,action:"replan",task:"investigate",replanReason:"Use the investigation playbook for the same source",responseMode:"compact"}];
+  for(const variant of variants) {
+    const request={...variant,checkpoint:saved.checkpoint},full=await govern(request),delta=await govern({...request,checkpointMode:"delta"});
+    assert.equal(delta.previousCheckpoint,undefined);
+    assert.equal(delta.previousCheckpointHash,delta.checkpointDelta.baseHash);
+    assert.ok(!JSON.stringify(delta).includes(report.steps[0].outputs[0].summary));
+    assert.ok(JSON.stringify(delta).length<JSON.stringify(full).length*0.7);
+    const recovered=makeRecoveryPackage(delta,{checkpoint:saved.checkpoint});
+    assert.deepEqual(recovered.previousCheckpoint,saved.checkpoint);
+    assert.deepEqual(recovered.request.checkpoint,full.checkpoint);
+    for(const previousCheckpointHash of ["0".repeat(64),"",null,false,0])
+      assert.throws(()=>makeRecoveryPackage({...delta,previousCheckpointHash},{checkpoint:saved.checkpoint}),/previous checkpoint hash/);
+    const recovery=await govern({...request,responseMode:"recovery"});
+    assert.deepEqual(recovery.previousCheckpoint,saved.checkpoint);
+  }
 });
 
 test("discoverable field schemas reject invalid arguments with paths before GitHub access",async()=>{
@@ -118,6 +157,37 @@ test("an unresolved remote ref is distinct from denied access and transport fail
     });
   }
   await assert.rejects(govern(input,{github:githubClient(null,async()=>{throw Error("offline");})}),error=>error.diagnostics.code==="github_network_error");
+});
+
+test("compact deltas reuse submitted reports and safely reconstruct recovery state",async t=>{
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"]};
+  const start=await govern(input,options),report={summary:"Source reviewed",findings:[],steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed source. ".repeat(50),evidence:["audit/repeated-evidence.md"]}))}))};
+  const request={...input,action:"record",checkpoint:start.checkpoint,report};
+  const full=await govern(request,options),delta=await govern({...request,checkpointMode:"delta"},options);
+  assert.equal(delta.checkpoint,undefined);assert.ok(delta.checkpointDelta.fromReport.includes("steps"));
+  assert.ok(!JSON.stringify(delta).includes(report.steps[0].outputs[0].summary));
+  assert.ok(JSON.stringify(delta).length<JSON.stringify(full).length*0.65);
+  const rebuilt=applyCheckpointDelta(start.checkpoint,delta.checkpointDelta,report,delta.checkpointSha256);
+  assert.deepEqual(rebuilt,full.checkpoint);
+  assert.throws(()=>applyCheckpointDelta({...start.checkpoint,summary:"Wrong base"},delta.checkpointDelta,report,delta.checkpointSha256),/baseHash mismatch/);
+  assert.throws(()=>applyCheckpointDelta(start.checkpoint,delta.checkpointDelta,undefined,delta.checkpointSha256),/requires submitted report/);
+  assert.throws(()=>applyCheckpointDelta(start.checkpoint,delta.checkpointDelta,{...report,summary:"Changed"},delta.checkpointSha256),/result hash mismatch/);
+  assert.equal((await govern({...input,action:"resume",checkpoint:rebuilt},options)).status,"in_progress");
+  for(const responseMode of ["full","recovery"]) {
+    const result=await govern({...request,checkpointMode:"delta",responseMode},options);
+    assert.deepEqual(result.checkpoint??result.request.checkpoint,full.checkpoint);assert.equal(result.checkpointDelta,undefined);
+  }
+  const root=mkdtempSync(resolve(tmpdir(),"governance-delta-"));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  for(const [name,data] of [["response",{result:{structuredContent:delta,content:[{type:"text",text:JSON.stringify(delta)}]}}],["base",start.checkpoint],["report",report]])
+    writeFileSync(resolve(root,name+".json"),JSON.stringify(data));
+  const destination=resolve(root,"recovery.json");
+  await verifyProject(["--save-recovery",destination,"--receipt",resolve(root,"response.json"),"--base-checkpoint",resolve(root,"base.json"),"--report",resolve(root,"report.json")]);
+  assert.deepEqual((await verifyProject(["--recover",destination])).resumeRequest.checkpoint,full.checkpoint);
+  state.revision="f".repeat(40);
+  const changed=await govern({...input,action:"status",checkpointMode:"delta",checkpoint:rebuilt},options);
+  assert.ok(changed.checkpointDelta.removed.includes("steps"));
+  assert.equal(applyCheckpointDelta(rebuilt,changed.checkpointDelta,undefined,changed.checkpointSha256).steps,undefined);
 });
 
 test("compact receipts preserve resumability, show scope and avoid repeating unchanged checkpoints",async()=>{

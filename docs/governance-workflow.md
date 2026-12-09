@@ -146,6 +146,16 @@ HTTP请求体限制32KiB，报告最多16个步骤、每步12个产物，每个�
 
 `status`、`record` 默认 `responseMode=compact`；其它动作默认 full。compact 返回状态、并列 `receipt`、缺项、`next`、`changes` 和 `resourceHashes`，省略完整计划、技能目录和适配说明。record 保留一份可续接 checkpoint；status 没有状态变化时返回 `checkpointUnchanged=true` 和摘要，调用方继续保存原 checkpoint。需要详情时按 `details.arguments` 重新传入保存的 checkpoint；外部模式仍须重新提交 externalContext，并可重新声明当前能力。
 
+已保存原 checkpoint 和本次 report 的客户端可显式传 `checkpointMode=delta`。compact 此时用 checkpointDelta 代替完整 checkpoint：baseHash 绑定原 checkpoint，set 保存其它变化，fromReport 只列出复用本次报告的字段名，removed 列出删除字段。长摘要、outputs 和证据引用可直接从已提交报告复用，无需再回传。共享执行器统一提供 checkpointHash，递归按对象键排序、保留数组顺序后计算 SHA-256；SDK 改变对象键顺序不会改变该哈希。`applyCheckpointDelta(base, delta, report, checkpointSha256)` 检查基线哈希和重建结果，拒绝错基线、缺报告或被修改的报告。必须先成功重建和保存，再续接；不能直接把 delta 当 checkpoint。
+
+上下文变化或 replan 的增量回执用 previousCheckpointHash 引用调用方已保存的基线，不再重复旧摘要和产物。共享保存器先核对该哈希，再把基线写入恢复包的 previousCheckpoint；full/recovery 仍直接给出完整旧状态。客户端需使用当前分发的共享执行器；已有旧脚本不会随服务自动更新，默认完整 checkpoint 的路径继续兼容。
+
+默认 checkpointMode=full 保持旧客户端兼容；没有基线时仍返回完整 checkpoint。responseMode=full/recovery 始终返回完整状态，无变化 status 继续使用 checkpointUnchanged。增量回执可直接交给共享保存器：
+
+```sh
+node /absolute/verify-project.mjs --save-recovery /absolute/ignored/recovery.json --receipt /absolute/response.json --base-checkpoint /absolute/previous-checkpoint.json --report /absolute/submitted-report.json
+```
+
 `receipt` 始终并列展示 methods、verificationScope、requiredVerification、projectVerification、evidenceSource、unconfigured、blockers、本地绑定和组合状态。`complete` 的范围仍是已声明要求，不能盖过未配置项。当前通用报告没有受信 CI/执行器结果获取通道；包括 `source=ci` 的声明都不提升独立验证可信度。
 
 首次 `governance_get_skill` 仍返回完整技能原文；公共adapter默认只返回摘要和readWith，首次按引用读取或用responseMode=full展开一次。保存已完整读取的 SHA-256 后，可以通过 `knownHashes` 声明保留的技能和adapter摘要；仅匹配的原文被省略，并标记contentUnchanged。未知或改变的技能原文仍完整返回。

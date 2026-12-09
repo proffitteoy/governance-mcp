@@ -1,7 +1,7 @@
 import { readGovernanceSkill, capabilityNames, capabilityStatesSchema, executionRequirements, resolveExecution, libraryVersion, librarySummary, skillByName, skillUsage, taskWorkflows, playbookContracts } from "./skills.mjs";
 import { createHash } from "node:crypto";
 import { fingerprint, projectPlan, executionCoverage, compositionCoverage, validateExecution, validateSelection, validateWorkspace, workspaceSchema, executionSchema, projectFeaturesSchema, projectComponentsSchema, inputVersionsSchema } from "./project-verification.mjs";
-import { compareCollections, makeRecoveryPackage } from "../scripts/verify-project.mjs";
+import { compareCollections, makeRecoveryPackage, checkpointHash } from "../scripts/verify-project.mjs";
 
 const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 export class GovernanceError extends Error {
@@ -248,6 +248,7 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
   properties:{...targetProperties,
     action:{type:"string",enum:["inspect","start","resume","status","record","replan"],default:"inspect",description:"inspect/start: target required; resume/status: resupply saved checkpoint; record: checkpoint and report.summary required; replan: checkpoint and replanReason required, report forbidden."},
     responseMode:responseModeSchema,replanReason:{type:"string",minLength:1,maxLength:1000},
+    checkpointMode:{type:"string",enum:["full","delta"],default:"full",description:"Opt in to compact checkpointDelta. Apply to the exact prior checkpoint with the submitted report, then verify checkpointSha256. full/recovery retain the full checkpoint."},
     task:{enum:tasks,default:"govern",description:"Execution task after interpreting the user's goal, scope and depth. repository_cleanup is explicitly requested comprehensive repository cleanup; architecture_refactor is cross-module architecture migration. First use or read-only whole-repository scanning does not select cleanup. verify/maintain discover existing verification before choosing create or maintain. Omit to load the task router."},
     capabilities:capabilitiesSchema,
     capabilityStates:capabilityStatesSchema,
@@ -869,16 +870,29 @@ function workflowResponse(result,input) {
   if(result.responseMode==="full")return result;
   result.resourceHashes={library:checkpoint.libraryVersion,skills:checkpoint.skillVersions,stepContracts:checkpoint.stepContracts,
     project:checkpoint.project?.identity,context:fingerprint({target:checkpoint.target,context:checkpoint.context})};
-  result.changes={updated:Object.keys(checkpoint).filter(key=>JSON.stringify(checkpoint[key])!==JSON.stringify(input.checkpoint?.[key])),
+  result.changes={updated:Object.keys(checkpoint).filter(key=>checkpoint[key]!==input.checkpoint?.[key] &&
+      (input.checkpoint?.[key]===undefined || checkpointHash(checkpoint[key])!==checkpointHash(input.checkpoint[key]))),
     removed:Object.keys(input.checkpoint??{}).filter(key=>!Object.hasOwn(checkpoint,key))};
-  result.checkpointSha256=fingerprint(checkpoint);
+  result.checkpointSha256=checkpointHash(checkpoint);
   if(input.action==="status" && !result.changes.updated.length && !result.changes.removed.length) {
     delete result.checkpoint;result.checkpointUnchanged=true;
+  }
+  if(input.checkpointMode==="delta" && input.checkpoint && result.checkpoint) {
+    const fromReport=result.changes.updated.filter(key=>input.report?.[key]!==undefined && checkpointHash(input.report[key])===checkpointHash(checkpoint[key]));
+    result.checkpointDelta={baseHash:checkpointHash(input.checkpoint),
+      set:Object.fromEntries(result.changes.updated.filter(key=>!fromReport.includes(key)).map(key=>[key,checkpoint[key]])),
+      fromReport,removed:result.changes.removed};
+    delete result.checkpoint;
+    if(result.previousCheckpoint) {
+      result.previousCheckpointHash=checkpointHash(result.previousCheckpoint);
+      delete result.previousCheckpoint;
+    }
+    result.recovery.instructions="Apply checkpointDelta to the exact saved checkpoint and submitted report, verifying checkpointSha256, before saving. The shared saver accepts --base-checkpoint and --report; full/recovery exports a complete checkpoint.";
   }
   result.coverage={...result.coverage,categories:Object.fromEntries(Object.entries(result.coverage.categories).map(([category,item])=>[category,{category,status:item.status}]))};
   result.requiredVerification={...result.requiredVerification,checks:result.requiredVerification.checks.map(({check,status})=>({check,status}))};
   result.details={tool:"governance_workflow",arguments:{...normalizeTarget(input),action:"status",responseMode:"full"},
-    instructions:"Resupply the saved checkpoint and any externalContext to read full details. Keep the prior checkpoint when checkpointUnchanged=true."};
+    instructions:"Resupply the saved or reconstructed checkpoint and any externalContext to read full details. Keep the prior checkpoint when checkpointUnchanged=true."};
   for(const key of ["overview","plan","skills","library","instructions","workflow","routing","verification"])delete result[key];
   return result;
 }
@@ -929,7 +943,7 @@ function requiredCheckCoverage(required=[],checkpoint={}) {
 }
 
 async function governBatch(input,options) {
-  fields(input,["targets","action","task","capabilities","capabilityStates","additionalSkills","verificationPath","requiredChecks","responseMode","replanReason"]);
+  fields(input,["targets","action","task","capabilities","capabilityStates","additionalSkills","verificationPath","requiredChecks","responseMode","checkpointMode","replanReason"]);
   requireValue(input.responseMode!=="recovery","Export recovery one target at a time; each target has its own checkpoint.");
   requiredCheckCoverage(input.requiredChecks);
   requireValue(Array.isArray(input.targets) && input.targets.length>0 && input.targets.length<=8,"Use one to eight distinct batch targets.");
@@ -967,7 +981,7 @@ export async function govern(input,options={}) {
   try {
   validateArguments(input,governanceInputSchema);
   if(input && Object.hasOwn(input,"targets")) return governBatch(input,options);
-  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","capabilityStates","additionalSkills","verificationPath","checkpoint","report","workspace","runId","features","components","inputVersions","externalContext","requiredChecks","responseMode","replanReason"]);
+  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","capabilityStates","additionalSkills","verificationPath","checkpoint","report","workspace","runId","features","components","inputVersions","externalContext","requiredChecks","responseMode","checkpointMode","replanReason"]);
   try {validateWorkspace(input.workspace);}catch(error){throw new GovernanceError(error.message);}
   requiredCheckCoverage(input.requiredChecks);
   const selection=normalizeTarget(input),action=input.action ?? "inspect";
@@ -1111,7 +1125,7 @@ export async function govern(input,options={}) {
       same(previous.context??{source:"github"},context) && previous.verificationPath===verificationPath && evidenceReuse.status!=="stale" && !workspaceMismatch;
     const reused=(previous.steps??[]).filter(step=>stable && previous.stepContracts?.[step.skill]===stepContracts[step.skill] && step.sha256===versions[step.skill]);
     retained=stable?{...previous,steps:reused}:undefined;
-    checkpoint.replan={reason:input.replanReason,previousCheckpointSha256:fingerprint(previous),previousTask:previous.task??"govern",
+    checkpoint.replan={reason:input.replanReason,previousCheckpointSha256:checkpointHash(previous),previousTask:previous.task??"govern",
       added:Object.keys(versions).filter(skill=>!Object.hasOwn(previous.skillVersions,skill)),
       removed:Object.keys(previous.skillVersions).filter(skill=>!Object.hasOwn(versions,skill)),
       modified:Object.keys(versions).filter(skill=>Object.hasOwn(previous.skillVersions,skill) && previous.stepContracts?.[skill]!==stepContracts[skill]),reused:reused.map(step=>step.skill),
