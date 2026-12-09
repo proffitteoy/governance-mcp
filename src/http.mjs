@@ -8,7 +8,7 @@ import { verifyLean, leanPermission, leanInputSchema } from "./lean.mjs";
 const protocol = "2025-06-18";
 const governanceTool = {
   name:"governance_workflow",
-  description:"Start, resume, record or audit a replan for one repository or up to eight targets. status/record default to compact receipts; responseMode=full reads details. Save checkpoint when returned; checkpointUnchanged keeps the prior one. receipt shows methods, verification scope, evidence source, unconfigured items and blockers together. Replan needs the old checkpoint and replanReason and preserves requiredChecks and project scope. Outputs can reference shared report.evidence via evidenceRefs. Pass current workspace collection and capabilityStates to expose stale evidence or runtime gaps. Components can declare dependencies, authoritative remotes, mirrors, gitlinks and merge prerequisites. The caller executes and stores state; local collection and all report validation remain caller_reported, never independent verification.",
+  description:"Provide target/repository or up to eight targets. Actions: inspect, start, resume, status, record, replan. record requires checkpoint and report.summary (findings optional); replan requires checkpoint and replanReason without report. Batch entries carry checkpoint/report. status/record default to compact; full/recovery export complete checkpoints. Optional checkpointMode=delta reuses the exact prior checkpoint and submitted report via baseHash and fromReport; reconstruct and verify before saving. receipt separates codeGovernance from transcript/cross-vendor audit, preserving all blockers and declared verification scope. Replan preserves requiredChecks/project scope. evidenceRefs share report.evidence. Fresh workspace/capabilityStates expose stale evidence and runtime gaps. GitHub errors include diagnostics.continuation argument templates. The caller executes and stores state; all report validation remains caller_reported, never independent verification.",
   inputSchema:governanceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
 };
@@ -18,7 +18,7 @@ const skillTool = {name:"governance_get_skill",description:"Read a complete orig
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
 const resourceTool = {name:"governance_read_resource",description:"Read a bundled playbook, reference, agent definition, script, template, image or license. List directories; paginate text/items with nextOffset. Resolve original relative links by passing the containing file as relativeTo. Every file is pinned and hash checked; no code is executed.",inputSchema:resourceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
-const contextTool = {name:"governance_read_context",description:"Read fixed GitHub context, patches, discussions, history and CI metadata. section=stack lists PR dependencies, fixed-commit ancestry against the default branch, parents and a review-only post-merge/retarget plan; open PR state is distinct from commits already in main. Follow next for pagination and drift guards. Commit or CI metadata is not behavior proof.",inputSchema:contextInputSchema,
+const contextTool = {name:"governance_read_context",description:"Provide target or repository; optional pullRequest or repository ref. Sections: overview, files, discussion, history, ci, stack. limit is 1–30. Pass expectedRevision and PR expectedBaseRevision; follow next for fixed-version pagination and drift guards. stack reports PR dependencies, ancestry, parents and a review-only post-merge/retarget plan; open PR state differs from commits in main. GitHub failures include diagnostics.continuation with a fillable externalContext workflow request. Commit/CI metadata is not behavior proof.",inputSchema:contextInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
 const accessTool = {name:"governance_check_access",description:"Check the current MCP connection's credential source and verify the GitHub account when a caller token is supplied. Pass a target to verify live GitHub metadata and root Contents access. Tokens belong in the MCP client's X-Governance-Github-Token secret header, never tool arguments or chat. Returns no credentials; Lean separately checks its allowed-user list. If client headers are unavailable, use externalContext with the client's own authorized GitHub tools.",inputSchema:accessInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
@@ -42,7 +42,7 @@ async function rpc(body, options) {
     return {jsonrpc:"2.0",id:null,error:{code:-32600,message:"Invalid request"}};
   }
   const { method, params, id } = body;
-  const fail = (code,message) => ({jsonrpc:"2.0",id:id ?? null,error:{code,message}});
+  const fail = (code,message,data) => ({jsonrpc:"2.0",id:id ?? null,error:{code,message,...(data?{data}:{})}});
   if (body.jsonrpc !== "2.0" || typeof method !== "string" ||
       !(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) return fail(-32600,"Invalid request");
   let result;
@@ -86,7 +86,7 @@ async function rpc(body, options) {
       if (error instanceof GovernanceError && error.status !== 400) {
         const data=errorDetails(error);
         result = {isError:true,content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
-      } else if(error instanceof TypeError || error instanceof GovernanceError) return fail(-32602,error.message);
+      } else if(error instanceof TypeError || error instanceof GovernanceError) return fail(-32602,error.message,error.diagnostics);
       else result={isError:true,content:[{type:"text",text:"Dependency unavailable or bundled resource failed integrity checks; inspect the service build and retry."}]};
     }
   } else return fail(-32601,"Method or tool unavailable");

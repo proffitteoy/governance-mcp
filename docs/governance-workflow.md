@@ -1,5 +1,13 @@
 # 用户驱动的代码治理流程
 
+## 参数发现和字段错误
+
+`tools/list` 的 `governance_workflow` 和 `governance_read_context` 使用根级 object/properties，直接列出 action、section、报告和 externalContext 的结构及枚举。根级不再用只含 required 的 oneOf/anyOf 分支，避免部分客户端将整个工具转换成 unknown 或宽泛字典；旧客户端可能需要刷新工具发现缓存。客户端声明生成发生在服务之外，仍需在接入端确认实际呈现。
+
+单目标必须提供 target 或 repository；批量 targets 与其互斥。workflow 的 `$defs.record`、`$defs.replan`、`$defs.batchRecord`、`$defs.batchReplan` 保留按动作的条件要求，字段描述也列明这些规则，服务端继续强制校验：record 需要 checkpoint 和 report，report.summary 必填而 findings 可省略；replan 需要 checkpoint 和 replanReason，且不能同时提交 report。其它动作附 report 时也必须带 checkpoint。
+
+字段形状在读取 GitHub 前检查。缺少摘要会返回 `report.summary: required`；嵌套字段使用 `targets[0].report.summary` 或 `report.findings[0]` 等路径。REST 的 diagnostics 和 MCP 参数错误的 error.data 提供相同的 `code=invalid_arguments`、`issues=[{path,message}]`。结构有效仍须满足原有语义和版本要求。
+
 ## 范围与所有权
 
 调用方 AI 执行任务并保存 checkpoint；MCP 读取 GitHub、分发方法、给出最低流程并检查报告。可选 governance_verify_lean 在 Vercel Sandbox 的临时隔离环境执行指定 Lean 小文件，权限与启用方式见[部署文档](deployment.md#lean-执行环境)；不运行任意仓库命令。服务不持有客户端会话，不保存目标任务数据库。读取技能不会授权推送、合并、部署或对外发消息。
@@ -59,6 +67,10 @@ PR files接口本身跟随实时PR。服务读取前后比较head/base，发生�
 GitHub 错误在 REST JSON 和 MCP `structuredContent` 中提供相同的 `error`、`diagnostics`。后者包含 `code`、`stage`、`repository`（适用时）、`authentication`（provided/not_provided）、`upstreamStatus`（已有响应时）、`requestId`（可用时）、`retryable`、可能原因和下一步。阶段区分仓库、PR、提交、内容、目录树及 Actions；错误码区分认证拒绝、权限拒绝、限流、404、超时、网络及响应格式错误。限流时还返回 `retryAfterSeconds`，REST 状态为 429；MCP 工具返回 isError。实例并发上限返回 github_concurrency_limited，上游额度或冷却期返回 github_rate_limited。不会返回原始上游正文、请求头或凭据。
 
 404 不能单独证明目标不存在或凭据缺少权限；`possibleCauses` 保留两种可能。`authentication=provided` 也不证明凭据有效。先核对 MCP 本次使用的凭据和目标，再决定重试或用调用方已有的授权渠道获取资料。
+
+workflow/read_context 的 GitHub 失败还返回 `diagnostics.continuation`：包含 tool、保留 repository/PR/ref、任务与既有 checkpoint 的 arguments 骨架，以及 requiredMaterials。已知 head/base 会进入 externalContext；未知提交使用明确占位符，不猜测 SHA。revisionSource 区分 server_resolved、caller_supplied 和 not_resolved；来自 checkpoint 或 expectedRevision 的版本仍需调用方复核。isTemplate=true 表示先补齐占位符、证据路径、固定版本原文及项目 companion 提交，再执行下一次调用。该提示不读取私仓、不转交凭据，也不自动声明旧覆盖仍有效。
+
+仓库元数据已成功读取，而提交解析返回 404/422 时，单独报告 `github_ref_unavailable` 和 repositoryMetadataReadable。元数据权限不能证明具有 commit/Contents 权限，因此 404 仍保留 ref 缺失与权限不足的两种可能；422 提示检查远程 ref 或本地分支是否尚未推送。认证、限流和网络错误保持各自诊断。fixedBaseline 给出读取远程默认分支的调用，先取得其 target.revision，再以完整 SHA 开始工作；默认分支基线不能代表未推送变更。包含本地变更的任务可改用上述 externalContext 骨架。请求中显式提供的固定 SHA 优先于旧 checkpoint；切换分支时，旧分支的 revision 不会被填成新分支版本。
 
 externalContext 可直接作为私仓接入方式，也可在 GitHub 不可用或额度耗尽时续接，无需先尝试或完成服务登录。调用方仅传治理所需资料；源码会交给本服务处理，证据文件仍由客户端保存。外部续接是显式请求，不自动切换身份或读取渠道。例如：
 
@@ -128,11 +140,25 @@ record必须带checkpoint和report；其它action附report也必须带checkpoint
 
 能力来自当前声明。未报告为unreported，缺项为capability_required；整个计划合并主技能、辅助技能和选定playbook的要求。续接省略声明保留缺项，历史可用声明仍降为unreported。状态优先级为context_changed、context_required、capability_required、verification_failed、verification_required、report_incomplete及动作状态；细节分别在verification、execution、requiredVerification、reportValidation中保留。
 
+`completion` 和 `receipt` 另并列返回 `codeGovernance` 与 `audit`。前者检查代码方法产物、这些方法需要的能力、用户必跑项及项目验收；后者检查审计方法及其完整能力要求，包括执行命令和子代理。纯审计步骤所需的能力不阻塞代码层，共享能力按各方法的实际要求分别计入。代码层的 complete 仍仅覆盖 declared_requirements_only；没有声明验证要求时为 methods_only。顶层 status、methods 和完整审计门槛继续保留，审计受阻不会变成整轮通过。
+
+混合步骤确实只因轨迹或跨厂商审计受阻时，报告可用 `{"status":"blocked","blockedOn":"audit"}` 明确声明。服务只对原计划包含 current_session_transcript/cross_vendor_models 的步骤接受该标注，代码层仍须满足该步骤全部代码产物、版本和检查。省略 blockedOn、缺少任何代码产物、普通代码步骤 blocked、代码能力缺失或检查失败，都不会获得代码治理完成。独立的 show-me-your-work 步骤归入审计层；该分层仍为 caller_reported，不认证实际执行。
+
 HTTP请求体限制32KiB，报告最多16个步骤、每步12个产物，每个摘要1000字符、每个产物1–4个500字符证据引用。旧summary/findings仍可保存，但不足以完成最低流程。证据引用是客户端声明，服务不检查其真实性或存在性。
 
 ## 精简回执和共享证据
 
 `status`、`record` 默认 `responseMode=compact`；其它动作默认 full。compact 返回状态、并列 `receipt`、缺项、`next`、`changes` 和 `resourceHashes`，省略完整计划、技能目录和适配说明。record 保留一份可续接 checkpoint；status 没有状态变化时返回 `checkpointUnchanged=true` 和摘要，调用方继续保存原 checkpoint。需要详情时按 `details.arguments` 重新传入保存的 checkpoint；外部模式仍须重新提交 externalContext，并可重新声明当前能力。
+
+已保存原 checkpoint 和本次 report 的客户端可显式传 `checkpointMode=delta`。compact 此时用 checkpointDelta 代替完整 checkpoint：baseHash 绑定原 checkpoint，set 保存其它变化，fromReport 只列出复用本次报告的字段名，removed 列出删除字段。长摘要、outputs 和证据引用可直接从已提交报告复用，无需再回传。共享执行器统一提供 checkpointHash，递归按对象键排序、保留数组顺序后计算 SHA-256；SDK 改变对象键顺序不会改变该哈希。`applyCheckpointDelta(base, delta, report, checkpointSha256)` 检查基线哈希和重建结果，拒绝错基线、缺报告或被修改的报告。必须先成功重建和保存，再续接；不能直接把 delta 当 checkpoint。
+
+上下文变化或 replan 的增量回执用 previousCheckpointHash 引用调用方已保存的基线，不再重复旧摘要和产物。共享保存器先核对该哈希，再把基线写入恢复包的 previousCheckpoint；full/recovery 仍直接给出完整旧状态。客户端需使用当前分发的共享执行器；已有旧脚本不会随服务自动更新，默认完整 checkpoint 的路径继续兼容。
+
+默认 checkpointMode=full 保持旧客户端兼容；没有基线时仍返回完整 checkpoint。responseMode=full/recovery 始终返回完整状态，无变化 status 继续使用 checkpointUnchanged。增量回执可直接交给共享保存器：
+
+```sh
+node /absolute/verify-project.mjs --save-recovery /absolute/ignored/recovery.json --receipt /absolute/response.json --base-checkpoint /absolute/previous-checkpoint.json --report /absolute/submitted-report.json
+```
 
 `receipt` 始终并列展示 methods、verificationScope、requiredVerification、projectVerification、evidenceSource、unconfigured、blockers、本地绑定和组合状态。`complete` 的范围仍是已声明要求，不能盖过未配置项。当前通用报告没有受信 CI/执行器结果获取通道；包括 `source=ci` 的声明都不提升独立验证可信度。
 
@@ -184,6 +210,10 @@ afterMerge只建议先合并父项、核对已覆盖提交、重新比较diff后
 旧 capabilities 数组继续兼容。可选 capabilityStates 提供逐项 capability、supported、available、observed、ISO时间 observedAt、来源 source，以及 reason/expiresAt。支持某能力、当前可调用及本次已观察是不同字段；observed也是调用方声明。当前状态覆盖静态列表；不支持、额度耗尽、不可用或过期均保留缺项。观察最多有效5分钟，expiresAt可缩短期限；长期工作应在开始相应方法前刷新状态。
 
 cross_vendor_models明确表示可调用另一厂商；current_session_transcript明确表示可以读取本次会话完整记录。multiple_models/session_history不自动满足这两项。show-me-your-work及依赖其完整审计的方法在开始前暴露这些要求。省略当前能力声明时仍不把旧可用性提升为当前事实。
+
+## 检索与分页
+
+governance_list_skills 支持精确技能 ID（如 pstack/figure-it-out）及主方法的任务别名（如 repository_cleanup、architecture_refactor）；空结果提供可直接调用的 suggestions，不把词法得分当作方法选择。list_skills 的 limit 范围为 1–50，read_context 为 1–30，均在工具 Schema 中声明；按 nextOffset 或 next 续页。
 
 ## 验收范围
 

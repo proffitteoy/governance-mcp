@@ -212,10 +212,32 @@ export function compareCollections(previous,current) {
     instructions:stale.length?"Recollect and rerun affected checks; matching fields alone do not certify method conclusions.":"Version bindings match; reuse remains caller-reported."};
 }
 
-export function makeRecoveryPackage(receipt) {
+export const checkpointHash = checkpoint => hash(JSON.stringify(checkpoint,(_key,value)=>
+  value && typeof value==="object" && !Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value));
+
+export function applyCheckpointDelta(checkpoint,delta,report,checkpointSha256) {
+  if(!checkpoint || checkpointHash(checkpoint)!==delta?.baseHash)throw Error("Checkpoint delta baseHash mismatch; retain the original checkpoint or request full/recovery");
+  const next={...checkpoint,...delta.set};
+  for(const key of delta.fromReport??[]) {
+    if(!report || !Object.hasOwn(report,key))throw Error(`Checkpoint delta requires submitted report.${key}`);
+    Object.defineProperty(next,key,{value:report[key],enumerable:true,configurable:true,writable:true});
+  }
+  for(const key of delta.removed??[])delete next[key];
+  if(!/^[a-f0-9]{64}$/.test(checkpointSha256??"") || checkpointHash(next)!==checkpointSha256)
+    throw Error("Checkpoint delta result hash mismatch; use the original submitted report or request full/recovery");
+  return next;
+}
+
+export function makeRecoveryPackage(receipt,base={}) {
   if(receipt?.error || receipt?.result?.isError || receipt?.isError)throw Error("Cannot save a failed MCP response as recovery state");
   const result=receipt?.result??receipt;
-  const data=result?.structuredContent??(Array.isArray(result?.content)?JSON.parse(result.content.find(block=>block.type==="text")?.text??"null"):result);
+  let data=result?.structuredContent??(Array.isArray(result?.content)?JSON.parse(result.content.find(block=>block.type==="text")?.text??"null"):result);
+  if(data?.checkpointDelta) {
+    const checkpoint=applyCheckpointDelta(base.checkpoint,data.checkpointDelta,base.report,data.checkpointSha256);
+    const hasPrevious=Object.hasOwn(data,"previousCheckpointHash");
+    if(hasPrevious && checkpointHash(base.checkpoint)!==data.previousCheckpointHash)throw Error("Recovery previous checkpoint hash mismatch");
+    data={...data,checkpoint,...(hasPrevious?{previousCheckpoint:base.checkpoint}:{})};
+  }
   if(data?.format==="governance-recovery/1") {
     const {sha256,...payload}=data;if(sha256!==hash(JSON.stringify(payload)))throw Error("Recovery checksum mismatch");return data;
   }
@@ -244,12 +266,17 @@ async function recoveryCommand(args) {
     const request={...pack.request,...(args[2]?{externalContext:JSON.parse(await readFile(resolve(args[3]),"utf8"))}:{})};
     return {resumeRequest:request,next:pack.next};
   }
-  if(!args[1] || ![2,4].includes(args.length) || args.length===4 && args[2]!=="--receipt")throw Error("Use --save-recovery package.json [--receipt response.json], or pipe one MCP response on stdin");
+  const files={};
+  if(!args[1] || args.length%2)throw Error("Use --save-recovery package.json [--receipt response.json] [--base-checkpoint checkpoint.json] [--report report.json]");
+  for(let index=2;index<args.length;index+=2) {
+    if(!["--receipt","--base-checkpoint","--report"].includes(args[index]) || Object.hasOwn(files,args[index]))throw Error("Unknown or duplicate recovery input option");
+    files[args[index]]=JSON.parse(await readFile(resolve(args[index+1]),"utf8"));
+  }
   let raw="";
-  if(args[2])raw=await readFile(resolve(args[3]),"utf8");
-  else for await(const chunk of process.stdin) {raw+=chunk;if(Buffer.byteLength(raw)>2_000_000)throw Error("Recovery input exceeds 2 MB");}
-  const data=JSON.parse(raw);
-  const pack=data.format==="governance-recovery/1"?data:makeRecoveryPackage(data);
+  const hasReceipt=Object.hasOwn(files,"--receipt");
+  if(!hasReceipt)for await(const chunk of process.stdin) {raw+=chunk;if(Buffer.byteLength(raw)>2_000_000)throw Error("Recovery input exceeds 2 MB");}
+  const data=hasReceipt?files["--receipt"]:JSON.parse(raw);
+  const pack=data.format==="governance-recovery/1"?data:makeRecoveryPackage(data,{checkpoint:files["--base-checkpoint"],report:files["--report"]});
   const {sha256,...payload}=pack;if(sha256!==hash(JSON.stringify(payload)))throw Error("Recovery checksum mismatch");
   const path=resolve(args[1]);if(path.split(/[\\/]/).includes(".git"))throw Error("Do not save recovery state inside .git");
   await mkdir(dirname(path),{recursive:true});await writeFile(path,JSON.stringify(pack,null,2)+"\n");

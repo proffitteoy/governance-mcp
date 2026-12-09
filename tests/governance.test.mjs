@@ -8,9 +8,248 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { govern,readContext,getSkill,normalizeTarget,githubClient,governanceInputSchema } from "../src/coordinator.mjs";
-import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog } from "../src/skills.mjs";
-import { verifyProject, makeRecoveryPackage } from "../scripts/verify-project.mjs";
+import { govern,readContext,getSkill,normalizeTarget,githubClient,governanceInputSchema,contextInputSchema } from "../src/coordinator.mjs";
+import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog, listSkillInputSchema } from "../src/skills.mjs";
+import { verifyProject, makeRecoveryPackage, applyCheckpointDelta } from "../scripts/verify-project.mjs";
+
+test("self-review: continuation uses the requested fixed ref and discards stale branch revisions",async()=>{
+  const repository="example/private",first="a".repeat(40),second="b".repeat(40);
+  const start=await govern({repository,ref:first,task:"explain",externalContext:{revision:first,evidence:["audit/first.json"],files:[]}});
+  const github=githubClient(null,async()=>new Response(null,{status:404}));
+  for(const ref of [second,"feature/new"])await assert.rejects(govern({repository,ref,action:"resume",checkpoint:start.checkpoint},{github}),error=>{
+    const next=error.diagnostics.continuation;
+    assert.equal(next.arguments.ref,ref);
+    if(ref===second)assert.equal(next.arguments.externalContext.revision,second);
+    else {
+      assert.equal(next.revisionSource,"not_resolved");
+      assert.ok(next.requiredMaterials.includes("externalContext.revision"));
+    }
+    return true;
+  });
+});
+
+test("self-review: private commit 404 retains access ambiguity after metadata succeeds",async()=>{
+  const repository="example/metadata-only";
+  const github=githubClient("synthetic-credential",async url=>String(url).endsWith(repository)?
+    Response.json({full_name:repository,default_branch:"main"}):new Response(null,{status:404}));
+  await assert.rejects(govern({repository,ref:"main"},{github}),error=>{
+    assert.equal(error.diagnostics.authentication,"provided");
+    assert.ok(error.diagnostics.possibleCauses.includes("credential_repository_access"));
+    assert.equal(error.diagnostics.repositoryMetadataReadable,true);
+    assert.equal(error.diagnostics.repositoryReadable,undefined);
+    return true;
+  });
+});
+
+test("self-review: delta survives independent JSON key ordering of checkpoint and report",async()=>{
+  const repository="example/reordered",revision="c".repeat(40),input={repository,task:"explain",capabilities:["subagents"],externalContext:{revision,evidence:["audit/source.json"],files:[]}};
+  const start=await govern(input),report={summary:"Observed fixed source",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed "+name,evidence:["audit/source.md"]}))}))};
+  const reorder=value=>Array.isArray(value)?value.map(reorder):value && typeof value==="object"?
+    Object.fromEntries(Object.keys(value).sort().reverse().map(key=>[key,reorder(value[key])])):value;
+  const normal=await govern({...input,action:"record",checkpoint:start.checkpoint,report});
+  for(const [checkpoint,submitted] of [[reorder(start.checkpoint),report],[start.checkpoint,reorder(report)],[reorder(start.checkpoint),reorder(report)]]) {
+    const receipt=await govern({...input,action:"record",checkpoint,report:submitted,checkpointMode:"delta"});
+    assert.deepEqual(applyCheckpointDelta(start.checkpoint,receipt.checkpointDelta,report,receipt.checkpointSha256),normal.checkpoint);
+  }
+  const status=await govern({...input,action:"status",checkpoint:reorder(normal.checkpoint)});
+  assert.equal(status.checkpointUnchanged,true);
+  assert.deepEqual(status.changes,{updated:[],removed:[]});
+});
+
+test("self-review: delta references a saved previous checkpoint during drift and replan",async()=>{
+  const repository="example/drift",input={repository,task:"explain",capabilities:["subagents"],externalContext:{revision:"d".repeat(40),evidence:["audit/source.json"],files:[]}};
+  const start=await govern(input),report={summary:"S".repeat(2000),steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"O".repeat(1000),evidence:["audit/source.md"]}))}))};
+  const saved=await govern({...input,action:"record",checkpoint:start.checkpoint,report});
+  const variants=[{...input,action:"status",externalContext:{...input.externalContext,revision:"e".repeat(40)}},
+    {...input,action:"replan",task:"investigate",replanReason:"Use the investigation playbook for the same source",responseMode:"compact"}];
+  for(const variant of variants) {
+    const request={...variant,checkpoint:saved.checkpoint},full=await govern(request),delta=await govern({...request,checkpointMode:"delta"});
+    assert.equal(delta.previousCheckpoint,undefined);
+    assert.equal(delta.previousCheckpointHash,delta.checkpointDelta.baseHash);
+    assert.ok(!JSON.stringify(delta).includes(report.steps[0].outputs[0].summary));
+    assert.ok(JSON.stringify(delta).length<JSON.stringify(full).length*0.7);
+    const recovered=makeRecoveryPackage(delta,{checkpoint:saved.checkpoint});
+    assert.deepEqual(recovered.previousCheckpoint,saved.checkpoint);
+    assert.deepEqual(recovered.request.checkpoint,full.checkpoint);
+    for(const previousCheckpointHash of ["0".repeat(64),"",null,false,0])
+      assert.throws(()=>makeRecoveryPackage({...delta,previousCheckpointHash},{checkpoint:saved.checkpoint}),/previous checkpoint hash/);
+    const recovery=await govern({...request,responseMode:"recovery"});
+    assert.deepEqual(recovery.previousCheckpoint,saved.checkpoint);
+  }
+});
+
+test("self-review: pure audit requirements cannot block code or falsely complete audit",async()=>{
+  const input={repository:"example/audit",task:"govern",additionalSkills:["pstack/show-me-your-work"],requiredChecks:["source"],
+    capabilities:["current_session_transcript","cross_vendor_models"],externalContext:{revision:"f".repeat(40),evidence:["audit/source.json"],files:[]}};
+  const start=await govern(input),report={summary:"Source done; audit execution remains unavailable",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed "+name,evidence:["audit/observation.md"]}))})),
+    coverage:[{category:"source",status:"passed",summary:"Source read",evidence:["audit/source.md"]}]};
+  for(const blocked of [false,true]) {
+    const steps=structuredClone(report.steps);
+    if(blocked)Object.assign(steps.find(step=>step.skill==="pstack/show-me-your-work"),{status:"blocked",blockedOn:"audit"});
+    const result=await govern({...input,action:"record",checkpoint:start.checkpoint,report:{...report,steps}});
+    assert.equal(result.status,"capability_required");
+    assert.deepEqual(result.execution.missing,["command_execution","subagents"]);
+    assert.equal(result.receipt.codeGovernance.status,"complete");
+    assert.equal(result.receipt.audit.status,"blocked");
+    assert.deepEqual(result.receipt.audit.missingCapabilities,["command_execution","subagents"]);
+  }
+  const expired=new Date(Date.now()-600000).toISOString();
+  const states=["command_execution","subagents"].map(capability=>({capability,supported:true,available:true,observed:true,observedAt:expired,source:"test expired observation"}));
+  const result=await govern({...input,action:"record",checkpoint:start.checkpoint,capabilityStates:states,report});
+  assert.equal(result.receipt.codeGovernance.status,"complete");
+  assert.equal(result.receipt.audit.status,"blocked");
+});
+
+test("discoverable field schemas reject invalid arguments with paths before GitHub access",async()=>{
+  const options={github:async()=>{throw Error("Invalid arguments must not contact GitHub");}};
+  for(const schema of [governanceInputSchema,contextInputSchema]) {
+    assert.equal(schema.type,"object");
+    for(const key of ["oneOf","anyOf","allOf"])assert.equal(schema[key],undefined);
+  }
+  assert.ok(governanceInputSchema.$defs.record.required.includes("report"));
+  assert.ok(governanceInputSchema.$defs.replan.required.includes("replanReason"));
+  assert.deepEqual(governanceInputSchema.properties.report.required,["summary"]);
+  assert.deepEqual(governanceInputSchema.properties.externalContext.required,["revision","evidence","files"]);
+  for(const [input,path] of [
+    [{repository:"example/private",action:"record",report:{steps:[],coverage:[]}},"report.summary"],
+    [{repository:"example/private",report:{summary:"Done",findings:[42]}},"report.findings[0]"],
+    [{repository:"example/private",action:"invented"},"action"],
+    [{repository:"example/private",action:"record"},"checkpoint"],
+    [{targets:[{repository:"example/private",report:{steps:[]}}]},"targets[0].report.summary"],
+  ])await assert.rejects(govern(input,options),error=>{
+    assert.equal(error.status,400);assert.equal(error.diagnostics.code,"invalid_arguments");
+    assert.equal(error.diagnostics.issues[0].path,path);return true;
+  });
+  for(const [extra,path] of [[{section:"invented"},"section"],[{limit:100},"limit"]])
+    await assert.rejects(readContext({repository:"example/private",...extra},options),error=>error.diagnostics?.issues[0].path===path);
+});
+
+test("private context failures provide fillable workflow arguments and preserve available head/base",async()=>{
+  const denied=githubClient(null,async()=>new Response(null,{status:404}));
+  const input={repository:"example/private",pullRequest:221,task:"explain",action:"start",requiredChecks:["ci"]};
+  let continuation;
+  await assert.rejects(govern(input,{github:denied}),error=>{
+    assert.equal(error.diagnostics.authentication,"not_provided");
+    assert.equal(error.diagnostics.code,"github_not_found_or_inaccessible");
+    continuation=error.diagnostics.continuation;
+    assert.equal(continuation.arguments.repository,input.repository);assert.equal(continuation.arguments.pullRequest,221);
+    assert.equal(continuation.revisionSource,"not_resolved");
+    assert.ok(continuation.requiredMaterials.includes("externalContext.baseRevision"));return true;
+  });
+  const filled={...continuation.arguments,externalContext:{revision:"a".repeat(40),baseRevision:"b".repeat(40),evidence:["audit/fixed-diff.patch"],files:[]}};
+  const resumed=await govern(filled,{github:async()=>{throw Error("External mode must stay offline");}});
+  assert.equal(resumed.context.source,"caller_reported");assert.equal(resumed.context.repositoryVerified,false);
+  assert.deepEqual(resumed.checkpoint.requiredChecks,["ci"]);
+  const expected={expectedRevision:"c".repeat(40),expectedBaseRevision:"d".repeat(40)};
+  await assert.rejects(readContext({repository:input.repository,pullRequest:221,...expected},{github:denied}),error=>{
+    assert.equal(error.diagnostics.continuation.arguments.externalContext.revision,expected.expectedRevision);
+    assert.equal(error.diagnostics.continuation.arguments.externalContext.baseRevision,expected.expectedBaseRevision);
+    assert.equal(error.diagnostics.continuation.revisionSource,"caller_supplied");return true;
+  });
+  const state=fixture();
+  const unrelated=await govern({repository:state.repository},{github:state.get});
+  await assert.rejects(govern({...input,action:"resume",checkpoint:unrelated.checkpoint},{github:denied}),error=>
+    error.diagnostics.continuation.revisionSource==="not_resolved");
+  await assert.rejects(govern({repository:state.repository,pullRequest:state.pullRequest},{github:path=>path.includes("/contents")?denied(path):state.get(path)}),error=>{
+    const next=error.diagnostics.continuation;
+    assert.equal(next.arguments.externalContext.revision,state.revision);assert.equal(next.arguments.externalContext.baseRevision,state.baseRevision);
+    assert.equal(next.revisionSource,"server_resolved");return true;
+  });
+  let requests=0;
+  const shared=githubClient(null,async()=>{requests++;return new Response(null,{status:404});});
+  const batch=await govern({targets:[{repository:input.repository,ref:"first"},{repository:input.repository,ref:"second"}]},{github:shared});
+  assert.equal(requests,1,"anonymous callers coalesce identical in-flight reads");
+  assert.deepEqual(batch.results.map(item=>item.diagnostics.continuation.arguments.ref),["first","second"],"each continuation must remain bound to its own request");
+});
+
+test("an unresolved remote ref is distinct from denied access and transport failure",async()=>{
+  const repository="example/local",input={repository,ref:"feature/unpushed",action:"start"};
+  for(const [status,code] of [[422,"github_ref_unavailable"],[404,"github_ref_unavailable"],[401,"github_authentication_failed"],[403,"github_access_forbidden"]]) {
+    const client=githubClient(null,async url=>String(url).endsWith(repository)?Response.json({full_name:repository,default_branch:"main"}):new Response(null,{status}));
+    await assert.rejects(govern(input,{github:client}),error=>{
+      assert.equal(error.diagnostics.code,code);
+      if(status===404 || status===422) {
+        assert.equal(error.status,404);
+        assert.equal(error.diagnostics.repositoryMetadataReadable,true);
+        assert.equal(error.diagnostics.fixedBaseline.arguments.ref,"main");
+        assert.equal(error.diagnostics.continuation.arguments.ref,input.ref);
+      }return true;
+    });
+  }
+  await assert.rejects(govern(input,{github:githubClient(null,async()=>{throw Error("offline");})}),error=>error.diagnostics.code==="github_network_error");
+});
+
+test("compact deltas reuse submitted reports and safely reconstruct recovery state",async t=>{
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"]};
+  const start=await govern(input,options),report={summary:"Source reviewed",findings:[],steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed source. ".repeat(50),evidence:["audit/repeated-evidence.md"]}))}))};
+  const request={...input,action:"record",checkpoint:start.checkpoint,report};
+  const full=await govern(request,options),delta=await govern({...request,checkpointMode:"delta"},options);
+  assert.equal(delta.checkpoint,undefined);assert.ok(delta.checkpointDelta.fromReport.includes("steps"));
+  assert.ok(!JSON.stringify(delta).includes(report.steps[0].outputs[0].summary));
+  assert.ok(JSON.stringify(delta).length<JSON.stringify(full).length*0.65);
+  const rebuilt=applyCheckpointDelta(start.checkpoint,delta.checkpointDelta,report,delta.checkpointSha256);
+  assert.deepEqual(rebuilt,full.checkpoint);
+  assert.throws(()=>applyCheckpointDelta({...start.checkpoint,summary:"Wrong base"},delta.checkpointDelta,report,delta.checkpointSha256),/baseHash mismatch/);
+  assert.throws(()=>applyCheckpointDelta(start.checkpoint,delta.checkpointDelta,undefined,delta.checkpointSha256),/requires submitted report/);
+  assert.throws(()=>applyCheckpointDelta(start.checkpoint,delta.checkpointDelta,{...report,summary:"Changed"},delta.checkpointSha256),/result hash mismatch/);
+  assert.equal((await govern({...input,action:"resume",checkpoint:rebuilt},options)).status,"in_progress");
+  for(const responseMode of ["full","recovery"]) {
+    const result=await govern({...request,checkpointMode:"delta",responseMode},options);
+    assert.deepEqual(result.checkpoint??result.request.checkpoint,full.checkpoint);assert.equal(result.checkpointDelta,undefined);
+  }
+  const root=mkdtempSync(resolve(tmpdir(),"governance-delta-"));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  for(const [name,data] of [["response",{result:{structuredContent:delta,content:[{type:"text",text:JSON.stringify(delta)}]}}],["base",start.checkpoint],["report",report]])
+    writeFileSync(resolve(root,name+".json"),JSON.stringify(data));
+  const destination=resolve(root,"recovery.json");
+  await verifyProject(["--save-recovery",destination,"--receipt",resolve(root,"response.json"),"--base-checkpoint",resolve(root,"base.json"),"--report",resolve(root,"report.json")]);
+  assert.deepEqual((await verifyProject(["--recover",destination])).resumeRequest.checkpoint,full.checkpoint);
+  state.revision="f".repeat(40);
+  const changed=await govern({...input,action:"status",checkpointMode:"delta",checkpoint:rebuilt},options);
+  assert.ok(changed.checkpointDelta.removed.includes("steps"));
+  assert.equal(applyCheckpointDelta(rebuilt,changed.checkpointDelta,undefined,changed.checkpointSha256).steps,undefined);
+});
+
+test("code governance and complete audit remain distinct without bypassing missing code outputs",async()=>{
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"repository_cleanup",requiredChecks:["ci","synthetic"],capabilities:["command_execution","subagents"]};
+  const start=await govern(input,options),report={summary:"Code and CI finished; transcript/cross-vendor audit unavailable",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,
+    status:step.skill==="pstack/figure-it-out"?"blocked":"completed",...(step.skill==="pstack/figure-it-out"?{blockedOn:"audit"}:{}),
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Actual result for "+name,evidence:["audit/"+name+".md"]}))})),
+    coverage:input.requiredChecks.map(category=>({category,status:"passed",summary:"Actual checks passed",evidence:["audit/"+category+".log"]}))};
+  const record=report=>govern({...input,action:"record",checkpoint:start.checkpoint,report},options);
+  const saved=await record(report);
+  assert.equal(saved.status,"capability_required");assert.equal(saved.reportValidation.status,"incomplete");
+  assert.equal(saved.receipt.codeGovernance.status,"complete");assert.equal(saved.receipt.audit.status,"blocked");
+  assert.deepEqual(saved.receipt.audit.missingCapabilities,["current_session_transcript","cross_vendor_models"]);
+  assert.equal(saved.independentlyVerified,false);
+  const missing=structuredClone(report);missing.steps.find(step=>step.blockedOn==="audit").outputs.pop();
+  assert.equal((await record(missing)).receipt.codeGovernance.status,"methods_pending");
+  const unspecified=structuredClone(report);delete unspecified.steps.find(step=>step.blockedOn==="audit").blockedOn;
+  assert.equal((await record(unspecified)).receipt.codeGovernance.status,"methods_pending");
+  const invalid=structuredClone(report);invalid.steps[0].status="blocked";invalid.steps[0].blockedOn="audit";
+  await assert.rejects(record(invalid),/requires a planned/);
+  const failed=structuredClone(report);failed.coverage[0].status="failed";
+  assert.equal((await record(failed)).receipt.codeGovernance.status,"failed");
+  const noCi=structuredClone(report);noCi.coverage=[];
+  assert.equal((await record(noCi)).receipt.codeGovernance.status,"verification_pending");
+  state.revision="e".repeat(40);
+  const stale=await govern({...input,action:"resume",checkpoint:saved.checkpoint},options);
+  assert.equal(stale.receipt.codeGovernance.status,"unverified");assert.equal(stale.receipt.audit.status,"unverified");
+});
+
+test("task aliases and exact ids are searchable and empty results offer usable next calls",()=>{
+  for(const query of ["repository_cleanup","repository_cleanup figure-it-out","pstack/figure-it-out"])
+    assert.equal(listSkills({query}).skills[0].id,"pstack/figure-it-out");
+  const empty=listSkills({query:"no-matching-skill-12345"});assert.equal(empty.total,0);
+  assert.ok(listSkills(empty.suggestions[0].arguments).skills.length);
+  const filtered=listSkills({query:"pstack/figure-it-out",phase:"verify"});
+  assert.equal(filtered.suggestions[0].arguments.name,"pstack/figure-it-out");
+  assert.equal(listSkillInputSchema.properties.limit.maximum,50);assert.equal(contextInputSchema.properties.limit.maximum,30);
+  assert.throws(()=>listSkills({limit:100}),/1 and 50/);
+});
 
 test("compact receipts preserve resumability, show scope and avoid repeating unchanged checkpoints",async()=>{
   const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"]};
@@ -827,6 +1066,16 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.match(initialization.instructions,/governance_list_skills/);
   assert.match(initialization.instructions,/selection\.useWhen/);
   const descriptors=(await rpc("tools/list",{})).result.tools;
+  for(const name of ["governance_workflow","governance_read_context"]) {
+    const schema=descriptors.find(tool=>tool.name===name).inputSchema;
+    assert.equal(schema.type,"object");assert.ok(schema.properties.repository);
+    for(const key of ["oneOf","anyOf","allOf"])assert.equal(schema[key],undefined);
+  }
+  const workflowSchema=descriptors.find(tool=>tool.name==="governance_workflow").inputSchema;
+  assert.ok(workflowSchema.properties.action.enum.includes("record"));
+  assert.deepEqual(workflowSchema.properties.report.required,["summary"]);
+  assert.ok(workflowSchema.properties.externalContext.properties.baseRevision.pattern);
+  assert.ok(descriptors.find(tool=>tool.name==="governance_read_context").inputSchema.properties.section.enum.includes("ci"));
   const discovery=descriptors.find(tool=>tool.name==="governance_list_skills");
   assert.match(discovery.description,/Use when choosing/);
   assert.ok(discovery.inputSchema.properties.phase.enum.includes("review"));
@@ -883,6 +1132,12 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   const rejected=await rpc("tools/call",{name:"governance_workflow",arguments:unbound});
   assert.equal(rejected.error.code,-32602);
   assert.match(rejected.error.message,/checkpoint/i);
+  assert.equal(rejected.error.data.issues[0].path,"checkpoint");
+  const missingSummary={...recording,report:{steps:[],coverage:[]}};
+  const restArgumentError=await (await post("workflow",missingSummary)).json();
+  const mcpArgumentError=await rpc("tools/call",{name:"governance_workflow",arguments:missingSummary});
+  assert.equal(mcpArgumentError.error.message,"report.summary: required");
+  assert.deepEqual(mcpArgumentError.error.data,restArgumentError.diagnostics);
   const ids=[];
   for(let offset=0;;){
     const page=await call("governance_list_skills",{offset,limit:11});ids.push(...page.skills.map(s=>s.id));
@@ -1193,7 +1448,8 @@ test("declared user verification remains pending after methods complete and surv
   assert.equal(pending.requiredVerification.executionVerified,false);
   const record=checks=>govern({...input,action:"record",checkpoint:pending.checkpoint,report:{...report,coverage:[http],checks}},options);
   await assert.rejects(record([{...check,status:"passed",evidence:["audit/status.json"]}]),/checked execution/);
-  await assert.rejects(record([{...check,status:"passed",evidence:["audit/status.json"],result:{action:"status",status:"checked",executionVerified:true}}]),/execution result/);
+  await assert.rejects(record([{...check,status:"passed",evidence:["audit/status.json"],result:{action:"status",status:"checked",executionVerified:true}}]),error=>
+    error.diagnostics?.issues[0].path==="report.checks[0].result.action");
   const passed={...check,status:"passed",evidence:["audit/remote-lean-result.json"],
     result:{action:"check",status:"checked",executionVerified:true}};
   const complete=await record([passed]);
