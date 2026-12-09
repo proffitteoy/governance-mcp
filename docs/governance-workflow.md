@@ -211,6 +211,10 @@ afterMerge只建议先合并父项、核对已覆盖提交、重新比较diff后
 
 cross_vendor_models明确表示可调用另一厂商；current_session_transcript明确表示可以读取本次会话完整记录。multiple_models/session_history不自动满足这两项。show-me-your-work及依赖其完整审计的方法在开始前暴露这些要求。省略当前能力声明时仍不把旧可用性提升为当前事实。
 
+## 检索与分页
+
+governance_list_skills 支持精确技能 ID（如 pstack/figure-it-out）及主方法的任务别名（如 repository_cleanup、architecture_refactor）；空结果提供可直接调用的 suggestions，不把词法得分当作方法选择。list_skills 的 limit 范围为 1–50，read_context 为 1–30，均在工具 Schema 中声明；按 nextOffset 或 next 续页。
+
 ## 验收范围
 
 确定性测试覆盖保留原文身份、全部调用合约引用、最低计划、能力组合、报告缺项、版本失效、跨页PR漂移、冷启动隔离、旧接口及鉴权。构建生成两个Node24 Function并校验全部选取资源；打包产物运行同套测试。

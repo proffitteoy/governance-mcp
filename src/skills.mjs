@@ -188,13 +188,14 @@ export const listSkillInputSchema = {type:"object",additionalProperties:false,pr
   query:{type:"string",maxLength:200,description:"Short situation or keywords in Chinese or English. Ranked lexical discovery, not an automatic skill choice; omit to browse."},
   phase:{enum:skillPhases,description:"Optional current work phase; use selection.useWhen/notWhen and related skills to decide what applies."},
   plugin:{enum:Object.keys(manifest.sources)},kind:{enum:["skill","principle","automation"]},
-  offset:{type:"integer",minimum:0},limit:{type:"integer",minimum:1,maximum:50,default:20}}};
+  offset:{type:"integer",minimum:0},limit:{type:"integer",minimum:1,maximum:50,default:20,description:"Page size from 1 to 50; continue with nextOffset."}}};
 
 const searchText = value => value.normalize("NFKC").toLowerCase().trim();
 function skillMatch(skill,query) {
   const compact=value=>searchText(value).replace(/\s+/g,"");
   const keywords=skill.selection.keywords.map(searchText);
-  const fields=[[skill.id,12],[keywords.join(" "),8],[skill.selection.useWhen,4],
+  const aliases=Object.entries(taskWorkflows).filter(([,task])=>task.primary===skill.id).flatMap(([name])=>[name,name.replaceAll("_"," ")]);
+  const fields=[[skill.id,12],[aliases.join(" "),20],[keywords.join(" "),8],[skill.selection.useWhen,4],
     [skill.description,2],[skill.inputs.join(" "),1],[skill.requirements.join(" "),1]].map(([value,weight])=>[searchText(value),weight]);
   const terms=query.split(/\s+/).filter(Boolean),matched=[];
   let score=0;
@@ -221,7 +222,10 @@ export function listSkills(input={}) {
   if(normalized) filtered.sort((a,b)=>b.match.score-a.match.score || a.id.localeCompare(b.id,"en"));
   return {library:librarySummary,skills:filtered.slice(offset,offset+limit),total:filtered.length,offset,limit,
     hasMore:offset+limit<filtered.length,nextOffset:offset+limit<filtered.length ? offset+limit : null,
-    guidance:skillDiscoveryInstructions};
+    guidance:skillDiscoveryInstructions,...(!filtered.length?{suggestions:[
+      ...skillCatalog.filter(skill=>normalized===searchText(skill.id) || normalized===searchText(skill.name)).map(skill=>
+        ({tool:"governance_get_skill",arguments:{name:skill.id},reason:"Exact skill exists outside the selected filters."})),
+      {tool:"governance_list_skills",arguments:{kind:kind??"skill",...(phase?{phase}:{})},reason:"Browse without query/plugin filters, or retry a task alias such as repository_cleanup or an exact skill id."}]}:{})};
 }
 
 export const resourceInputSchema={type:"object",additionalProperties:false,required:["path"],properties:{

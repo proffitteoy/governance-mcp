@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { govern,readContext,getSkill,normalizeTarget,githubClient,governanceInputSchema,contextInputSchema } from "../src/coordinator.mjs";
-import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog } from "../src/skills.mjs";
+import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog, listSkillInputSchema } from "../src/skills.mjs";
 import { verifyProject, makeRecoveryPackage, applyCheckpointDelta } from "../scripts/verify-project.mjs";
 
 test("self-review: continuation uses the requested fixed ref and discards stale branch revisions",async()=>{
@@ -238,6 +238,17 @@ test("code governance and complete audit remain distinct without bypassing missi
   state.revision="e".repeat(40);
   const stale=await govern({...input,action:"resume",checkpoint:saved.checkpoint},options);
   assert.equal(stale.receipt.codeGovernance.status,"unverified");assert.equal(stale.receipt.audit.status,"unverified");
+});
+
+test("task aliases and exact ids are searchable and empty results offer usable next calls",()=>{
+  for(const query of ["repository_cleanup","repository_cleanup figure-it-out","pstack/figure-it-out"])
+    assert.equal(listSkills({query}).skills[0].id,"pstack/figure-it-out");
+  const empty=listSkills({query:"no-matching-skill-12345"});assert.equal(empty.total,0);
+  assert.ok(listSkills(empty.suggestions[0].arguments).skills.length);
+  const filtered=listSkills({query:"pstack/figure-it-out",phase:"verify"});
+  assert.equal(filtered.suggestions[0].arguments.name,"pstack/figure-it-out");
+  assert.equal(listSkillInputSchema.properties.limit.maximum,50);assert.equal(contextInputSchema.properties.limit.maximum,30);
+  assert.throws(()=>listSkills({limit:100}),/1 and 50/);
 });
 
 test("compact receipts preserve resumability, show scope and avoid repeating unchanged checkpoints",async()=>{
