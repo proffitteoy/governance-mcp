@@ -15,6 +15,37 @@ export const errorDetails = error => error instanceof GovernanceError ?
 function requireValue(condition, message, status, diagnostics) {
   if (!condition) throw new GovernanceError(message, status, diagnostics);
 }
+function argumentError(path, message) {
+  throw new GovernanceError(`${path}: ${message}`,400,{code:"invalid_arguments",issues:[{path,message}]});
+}
+// Check the advertised field shapes before any network access; semantic checks remain below.
+function validateArguments(value,schema,path="arguments") {
+  const types=schema.type===undefined?[]:[schema.type].flat();
+  const matches=type=>type==="null"?value===null:type==="array"?Array.isArray(value):type==="object"?
+    value!==null && typeof value==="object" && !Array.isArray(value):type==="integer"?Number.isSafeInteger(value):typeof value===type;
+  if(types.length && !types.some(matches))argumentError(path,`expected ${types.join(" or ")}`);
+  if(schema.enum && !schema.enum.includes(value))argumentError(path,`expected one of ${schema.enum.join(", ")}`);
+  if(Object.hasOwn(schema,"const") && value!==schema.const)argumentError(path,`expected ${schema.const}`);
+  if(typeof value==="string") {
+    if(schema.minLength!==undefined && value.trim().length<schema.minLength)argumentError(path,`minimum length ${schema.minLength}`);
+    if(schema.maxLength!==undefined && value.length>schema.maxLength)argumentError(path,`maximum length ${schema.maxLength}`);
+    if(schema.pattern && !new RegExp(schema.pattern).test(value))argumentError(path,`must match ${schema.pattern}`);
+  }
+  if(typeof value==="number" && (value<(schema.minimum??-Infinity) || value>(schema.maximum??Infinity)))
+    argumentError(path,`expected ${schema.minimum??"-Infinity"}..${schema.maximum??"Infinity"}`);
+  if(Array.isArray(value)) {
+    if(value.length<(schema.minItems??0) || value.length>(schema.maxItems??Infinity))argumentError(path,`expected ${schema.minItems??0}..${schema.maxItems??"unbounded"} items`);
+    if(schema.items)value.forEach((item,index)=>validateArguments(item,schema.items,`${path}[${index}]`));
+  } else if(value && typeof value==="object") {
+    for(const key of schema.required??[])if(value[key]===undefined)argumentError(path==="arguments"?key:`${path}.${key}`,"required");
+    for(const [key,item] of Object.entries(value)) {
+      if(item===undefined)continue;
+      const child=schema.properties?.[key]??schema.additionalProperties,field=path==="arguments"?key:`${path}.${key}`;
+      if(child===false)argumentError(field,"Unexpected field");
+      if(child && typeof child==="object")validateArguments(item,child,field);
+    }
+  }
+}
 const same = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]);
 
 const anonymousGithub = new WeakMap();
@@ -184,7 +215,7 @@ const externalContextSchema={type:"object",additionalProperties:false,required:[
   }}},components:{type:"object",maxProperties:6,additionalProperties:{type:"string",pattern:"^[a-f0-9]{40}$"}},
 }};
 const reportSchema={type:"object",additionalProperties:false,required:["summary"],properties:{
-  summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},steps:stepsSchema,evidence:sharedEvidenceSchema,execution:executionSchema,coverage:coverageSchema,
+  summary:{type:"string",minLength:1,maxLength:2000,description:"Required nonempty report summary."},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500},description:"Optional; up to 20 textual findings."},steps:stepsSchema,evidence:sharedEvidenceSchema,execution:executionSchema,coverage:coverageSchema,
   checks:{type:"array",maxItems:1,items:{type:"object",additionalProperties:false,required:["check","status","summary","evidence"],properties:{
     check:{const:"remote_lean"},status:{enum:["passed","failed","blocked","not_run"]},summary:{type:"string",minLength:1,maxLength:1000},evidence:evidenceSchema,
     result:{type:"object",additionalProperties:false,required:["action","status","executionVerified"],properties:{
@@ -207,16 +238,15 @@ const checkpointSchema = {type:"object",additionalProperties:false,required:["ta
   summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},
 }};
 export const governanceInputSchema = {type:"object",additionalProperties:false,
-  oneOf:[{anyOf:[{required:["target"]},{required:["repository"]}],not:{required:["targets"]}},{required:["targets"],not:{anyOf:[{required:["target"]},{required:["repository"]}]}}],
-  allOf:[
-    {if:{required:["action"],properties:{action:{const:"record"}},not:{required:["targets"]}},then:{required:["checkpoint","report"]}},
-    {if:{required:["targets","action"],properties:{action:{const:"record"}}},then:{properties:{targets:{items:{required:["checkpoint","report"]}}}}},
-    {if:{required:["report"]},then:{required:["checkpoint"]}},
-    {if:{required:["action"],properties:{action:{const:"replan"}},not:{required:["targets"]}},then:{required:["checkpoint","replanReason"],not:{required:["report"]}}},
-    {if:{required:["targets","action"],properties:{action:{const:"replan"}}},then:{required:["replanReason"],properties:{targets:{items:{required:["checkpoint"],not:{required:["report"]}}}}}},
-    {if:{required:["targets"]},then:{properties:{responseMode:{enum:["full","compact"]}}}},
-  ],properties:{...targetProperties,
-    action:{enum:["inspect","start","resume","status","record","replan"],default:"inspect"},
+  $defs:{record:{type:"object",required:["checkpoint","report"],properties:{action:{const:"record"},
+    checkpoint:{$ref:"#/properties/checkpoint"},report:{$ref:"#/properties/report"}}},
+    replan:{type:"object",required:["checkpoint","replanReason"],not:{required:["report"]},properties:{action:{const:"replan"},
+      checkpoint:{$ref:"#/properties/checkpoint"},replanReason:{$ref:"#/properties/replanReason"}}},
+    batchRecord:{type:"object",required:["targets"],properties:{action:{const:"record"},targets:{type:"array",items:{required:["checkpoint","report"]}}}},
+    batchReplan:{type:"object",required:["targets","replanReason"],properties:{action:{const:"replan"},targets:{type:"array",items:{required:["checkpoint"],not:{required:["report"]}}}}}},
+  description:"Provide target/repository OR targets. record requires checkpoint and report (report.summary is required; findings is optional). replan requires checkpoint and replanReason, without report. Batch entries carry their own checkpoint/report. These conditional requirements are validated by the server.",
+  properties:{...targetProperties,
+    action:{type:"string",enum:["inspect","start","resume","status","record","replan"],default:"inspect",description:"inspect/start: target required; resume/status: resupply saved checkpoint; record: checkpoint and report.summary required; replan: checkpoint and replanReason required, report forbidden."},
     responseMode:responseModeSchema,replanReason:{type:"string",minLength:1,maxLength:1000},
     task:{enum:tasks,default:"govern",description:"Execution task after interpreting the user's goal, scope and depth. repository_cleanup is explicitly requested comprehensive repository cleanup; architecture_refactor is cross-module architecture migration. First use or read-only whole-repository scanning does not select cleanup. verify/maintain discover existing verification before choosing create or maintain. Omit to load the task router."},
     capabilities:capabilitiesSchema,
@@ -240,8 +270,8 @@ export const skillInputSchema = {type:"object",additionalProperties:false,requir
   capabilities:capabilitiesSchema,capabilityStates:capabilityStatesSchema,responseMode:{enum:["compact","full"],default:"compact"},
   knownHashes:{type:"array",maxItems:100,uniqueItems:true,items:{type:"string",pattern:"^[a-f0-9]{64}$"},description:"Already read and retained resource hashes. Matching skill/adapter content is omitted; unknown skills still return their complete original."},...targetProperties}};
 export const contextInputSchema = {type:"object",additionalProperties:false,
-  anyOf:[{required:["target"]},{required:["repository"]}],properties:{...targetProperties,
-    section:{enum:["overview","files","discussion","history","ci","stack"],default:"overview"},
+  description:"Provide target or repository. PR reads take pullRequest; repository reads may take ref. expectedBaseRevision requires expectedRevision.",properties:{...targetProperties,
+    section:{type:"string",enum:["overview","files","discussion","history","ci","stack"],default:"overview"},
     stackRevision:{type:"string",pattern:"^[a-f0-9]{40}$",description:"Keep the default branch commit fixed across stacked-PR pages; use returned next."},
     path:{type:"string",maxLength:500,description:"Read a repository file/directory at the exact target revision."},
     side:{enum:["head","base"],default:"head"},page:{type:"integer",minimum:1,maximum:1000},
@@ -341,7 +371,20 @@ async function targetSnapshot(selection, get) {
     requireValue(repository.full_name?.toLowerCase() === selection.repository.toLowerCase() &&
       typeof repository.default_branch === "string","GitHub returned an inconsistent repository identity.",502,
       {code:"github_invalid_identity",stage:"repository",repository:selection.repository,retryable:false});
-    revision = (await get(`${prefix}/commits/${encodeURIComponent(selection.ref ?? repository.default_branch)}`)).sha;
+    try {revision = (await get(`${prefix}/commits/${encodeURIComponent(selection.ref ?? repository.default_branch)}`)).sha;}
+    catch(error) {
+      if(error instanceof GovernanceError && [404,422].includes(error.upstreamStatus)) {
+        throw new GovernanceError(error.upstreamStatus===404?
+          "GitHub could not resolve the ref; it may be missing or inaccessible. Verify commit/Contents access before treating it as an unpushed local branch.":
+          "The requested ref is unavailable on GitHub. Check the remote ref or use externalContext for a local-only branch.",404,
+          {...error.diagnostics,code:"github_ref_unavailable",ref:selection.ref??repository.default_branch,
+          repositoryMetadataReadable:true,retryable:false,possibleCauses:["remote_ref_missing","local_branch_not_pushed",
+            ...(error.upstreamStatus===404?["credential_repository_access"]:[])],
+          fixedBaseline:{tool:"governance_read_context",arguments:{repository:selection.repository,ref:repository.default_branch,section:"overview"},
+            instructions:"Read the remote baseline, then use its returned target.revision as ref in a new workflow. This baseline does not include unpushed changes."}});
+      }
+      throw error;
+    }
     requireValue(sha(revision),"GitHub did not return a commit for this repository.",502,
       {code:"github_invalid_identity",stage:"commit",repository:selection.repository,retryable:false});
   }
@@ -362,6 +405,32 @@ function pageRequest(input) {
   const page=input.page ?? 1,limit=input.limit ?? 20;
   requireValue(positiveRequest(page) && page<=1000 && positiveRequest(limit) && limit<=30,"Use page >= 1 and limit between 1 and 30.");
   return {page,limit};
+}
+
+function contextFailure(error,input,snapshot) {
+  if(!(error instanceof GovernanceError) || !error.diagnostics?.code?.startsWith("github_"))return error;
+  const selection=normalizeTarget(input),previous=input.checkpoint?.target,resolved=snapshot?.target;
+  const prior=previous?.repository?.toLowerCase()===selection.repository.toLowerCase() && previous.pullRequest===selection.pullRequest &&
+    (selection.ref===undefined || selection.ref===previous.ref)?previous:undefined;
+  const revision=resolved?.revision??(sha(selection.ref)?selection.ref:input.expectedRevision??prior?.revision);
+  const baseRevision=resolved?.baseRevision??input.expectedBaseRevision??prior?.baseRevision;
+  const fixed={repository:selection.repository,...(selection.pullRequest?{pullRequest:selection.pullRequest}:{}),
+    ...(revision?{revision}:{}),...(baseRevision?{baseRevision}:{})};
+  const externalContext={revision:revision??"<FULL_HEAD_COMMIT_SHA>",
+    ...(selection.pullRequest?{baseRevision:baseRevision??"<FULL_BASE_COMMIT_SHA>"}:{}),
+    evidence:["<PATH_TO_FIXED_CONTEXT_EVIDENCE>"],files:[{path:"README.md",content:"<COMPLETE_FIXED_REVISION_CONTENT>"}]};
+  if(snapshot?.sourceRepository && snapshot.sourceRepository!==selection.repository)externalContext.sourceRepository=snapshot.sourceRepository;
+  if(prior?.repository===selection.repository && input.checkpoint.project?.components)
+    externalContext.components=Object.fromEntries(Object.entries(input.checkpoint.project.components).map(([id,entry])=>[id,sha(entry.ref)?entry.ref:"<FULL_COMPANION_COMMIT_SHA>"]));
+  const args={...selection,action:input.checkpoint?"resume":"start",
+    ...Object.fromEntries(["task","checkpoint","requiredChecks","features","components","inputVersions","additionalSkills","verificationPath"].filter(key=>input[key]!==undefined).map(key=>[key,input[key]])),externalContext};
+  return new GovernanceError(error.message,error.status,{...error.diagnostics,continuation:{tool:"governance_workflow",arguments:args,isTemplate:true,
+    knownTarget:fixed,revisionSource:resolved?"server_resolved":revision?"caller_supplied":"not_resolved",
+    requiredMaterials:[...(!revision?["externalContext.revision"]:[]),...(selection.pullRequest&&!baseRevision?["externalContext.baseRevision"]:[]),
+      "externalContext.evidence","externalContext.files",...(externalContext.components?
+        Object.entries(externalContext.components).filter(([,revision])=>!sha(revision)).map(([id])=>`externalContext.components.${id}`):
+        ["externalContext.components (when a project index declares companions)"])],
+    instructions:"Fill placeholders using authorized local/GitHub reads at the fixed head/base. Include relevant repository instructions, source/diff evidence and any governance.json with companion SHAs. Resupply externalContext on every call; caller_reported context invalidates old GitHub-context coverage. No credentials belong in these arguments."}});
 }
 
 export async function checkAccess(input = {},{github=githubClient(null),identity,githubCredentialSource="none",githubLogin} = {}) {
@@ -543,12 +612,15 @@ async function readStackContext(input,snap,get,page,limit) {
 }
 
 export async function readContext(input,{github=githubClient()}={}) {
+  let snap;
+  try {
+  validateArguments(input,contextInputSchema);
   fields(input,[...Object.keys(targetProperties),"section","path","side","page","limit","historyPath","expectedRevision","expectedBaseRevision","stackRevision"]);
   requireValue(input.stackRevision===undefined || sha(input.stackRevision),"stackRevision must be a commit SHA.");
   requireValue(input.expectedRevision===undefined || sha(input.expectedRevision),"expectedRevision must be a commit SHA.");
   requireValue(input.expectedBaseRevision===undefined || sha(input.expectedBaseRevision) && input.expectedRevision!==undefined,
     "expectedBaseRevision requires expectedRevision and a commit SHA.");
-  const selection=normalizeTarget(input),snap=await targetSnapshot(selection,github);
+  const selection=normalizeTarget(input);snap=await targetSnapshot(selection,github);
   requireValue((input.expectedRevision===undefined || input.expectedRevision===snap.target.revision) &&
     (input.expectedBaseRevision===undefined || input.expectedBaseRevision===snap.target.baseRevision),
     "Target changed from the expected commits; refresh the workflow and review the new context.",409);
@@ -576,7 +648,7 @@ export async function readContext(input,{github=githubClient()}={}) {
   }
   const section=input.section ?? "overview";
   requireValue(["overview","files","discussion","history","ci","stack"].includes(section),"Choose overview, files, discussion, history, ci or stack.");
-  if(section==="stack")return readStackContext(input,snap,github,page,limit);
+  if(section==="stack")return await readStackContext(input,snap,github,page,limit);
   if (section === "overview") return {...snap,sourceRepository:snap.sourceRepository,instructions:await instructionFiles(snap,github),library:librarySummary};
   if (section === "history") {
     requireValue(input.historyPath===undefined || typeof input.historyPath==="string" && input.historyPath.length<=500 &&
@@ -630,6 +702,7 @@ export async function readContext(input,{github=githubClient()}={}) {
     statuses:statuses.map(status=>({id:status.id,name:status.context,state:status.state,url:status.target_url,
       description:status.description,scope:"ci_only"})),page,limit,
     hasMore:[runs.workflow_runs,checks.check_runs,statuses].some(items=>items.length===limit)};
+  } catch(error) {throw contextFailure(error,input,snap);}
 }
 
 async function verificationContext(snap,get,kind,explicitPath) {
@@ -890,6 +963,9 @@ async function governBatch(input,options) {
 }
 
 export async function govern(input,options={}) {
+  let snap;
+  try {
+  validateArguments(input,governanceInputSchema);
   if(input && Object.hasOwn(input,"targets")) return governBatch(input,options);
   fields(input,[...Object.keys(targetProperties),"action","task","capabilities","capabilityStates","additionalSkills","verificationPath","checkpoint","report","workspace","runId","features","components","inputVersions","externalContext","requiredChecks","responseMode","replanReason"]);
   try {validateWorkspace(input.workspace);}catch(error){throw new GovernanceError(error.message);}
@@ -897,11 +973,14 @@ export async function govern(input,options={}) {
   const selection=normalizeTarget(input),action=input.action ?? "inspect";
   requireValue(["inspect","start","resume","status","record","replan"].includes(action),"Choose an action from the tool schema.");
   requireValue(input.responseMode===undefined || ["full","compact","recovery"].includes(input.responseMode),"Use full, compact or recovery responseMode.");
-  requireValue(action!=="replan" || input.checkpoint && !input.report && typeof input.replanReason==="string" && input.replanReason.trim() && input.replanReason.length<=1000,
-    "replan requires the old checkpoint and a replanReason, without a new report.");
+  if(action==="replan") {
+    if(!input.checkpoint)argumentError("checkpoint","required for action=replan");
+    if(!input.replanReason?.trim())argumentError("replanReason","required for action=replan");
+    if(input.report!==undefined)argumentError("report","forbidden for action=replan");
+  }
   requireValue(input.replanReason===undefined || action==="replan","replanReason requires action=replan.");
-  if(action==="record" || input.report!==undefined)
-    requireValue(input.checkpoint!==undefined,"Recording a report requires the checkpoint from the reviewed target; start the task first.");
+  if((action==="record" || input.report!==undefined) && input.checkpoint===undefined)argumentError("checkpoint","required; start the task first");
+  if(action==="record" && input.report===undefined)argumentError("report","required for action=record");
   executionRequirements([],input.capabilities,input.capabilityStates);
   if(input.verificationPath!==undefined) requireValue(typeof input.verificationPath==="string" && input.verificationPath.length<=500 &&
     !input.verificationPath.startsWith("/") && !input.verificationPath.includes("\\") &&
@@ -912,7 +991,7 @@ export async function govern(input,options={}) {
     const {verifyPilot}=await import("./legacy.mjs");
     return verifyPilot({...selection,action,runId:input.runId},options);
   }
-  const snap=input.externalContext!==undefined?externalSnapshot(selection,input.externalContext):await targetSnapshot(selection,options.github ?? githubClient());
+  snap=input.externalContext!==undefined?externalSnapshot(selection,input.externalContext):await targetSnapshot(selection,options.github ?? githubClient());
   const context=snap.context??{source:"github"};
   const previous=input.checkpoint;
   if (previous !== undefined) {
@@ -1099,4 +1178,5 @@ export async function govern(input,options={}) {
       "Load the appropriate complete Skill with governance_get_skill; the calling AI performs the analysis and authorized work.",
       "Verify concrete observations with the caller's tools. Distinguish observed checks from plans and reports.",
       "Return a checkpoint with findings and evidence references; preserve it in the caller's workspace or repository for future governance."]},input);
+  } catch(error) {throw contextFailure(error,input,snap);}
 }

@@ -1,5 +1,13 @@
 # 用户驱动的代码治理流程
 
+## 参数发现和字段错误
+
+`tools/list` 的 `governance_workflow` 和 `governance_read_context` 使用根级 object/properties，直接列出 action、section、报告和 externalContext 的结构及枚举。根级不再用只含 required 的 oneOf/anyOf 分支，避免部分客户端将整个工具转换成 unknown 或宽泛字典；旧客户端可能需要刷新工具发现缓存。客户端声明生成发生在服务之外，仍需在接入端确认实际呈现。
+
+单目标必须提供 target 或 repository；批量 targets 与其互斥。workflow 的 `$defs.record`、`$defs.replan`、`$defs.batchRecord`、`$defs.batchReplan` 保留按动作的条件要求，字段描述也列明这些规则，服务端继续强制校验：record 需要 checkpoint 和 report，report.summary 必填而 findings 可省略；replan 需要 checkpoint 和 replanReason，且不能同时提交 report。其它动作附 report 时也必须带 checkpoint。
+
+字段形状在读取 GitHub 前检查。缺少摘要会返回 `report.summary: required`；嵌套字段使用 `targets[0].report.summary` 或 `report.findings[0]` 等路径。REST 的 diagnostics 和 MCP 参数错误的 error.data 提供相同的 `code=invalid_arguments`、`issues=[{path,message}]`。结构有效仍须满足原有语义和版本要求。
+
 ## 范围与所有权
 
 调用方 AI 执行任务并保存 checkpoint；MCP 读取 GitHub、分发方法、给出最低流程并检查报告。可选 governance_verify_lean 在 Vercel Sandbox 的临时隔离环境执行指定 Lean 小文件，权限与启用方式见[部署文档](deployment.md#lean-执行环境)；不运行任意仓库命令。服务不持有客户端会话，不保存目标任务数据库。读取技能不会授权推送、合并、部署或对外发消息。
@@ -59,6 +67,10 @@ PR files接口本身跟随实时PR。服务读取前后比较head/base，发生�
 GitHub 错误在 REST JSON 和 MCP `structuredContent` 中提供相同的 `error`、`diagnostics`。后者包含 `code`、`stage`、`repository`（适用时）、`authentication`（provided/not_provided）、`upstreamStatus`（已有响应时）、`requestId`（可用时）、`retryable`、可能原因和下一步。阶段区分仓库、PR、提交、内容、目录树及 Actions；错误码区分认证拒绝、权限拒绝、限流、404、超时、网络及响应格式错误。限流时还返回 `retryAfterSeconds`，REST 状态为 429；MCP 工具返回 isError。实例并发上限返回 github_concurrency_limited，上游额度或冷却期返回 github_rate_limited。不会返回原始上游正文、请求头或凭据。
 
 404 不能单独证明目标不存在或凭据缺少权限；`possibleCauses` 保留两种可能。`authentication=provided` 也不证明凭据有效。先核对 MCP 本次使用的凭据和目标，再决定重试或用调用方已有的授权渠道获取资料。
+
+workflow/read_context 的 GitHub 失败还返回 `diagnostics.continuation`：包含 tool、保留 repository/PR/ref、任务与既有 checkpoint 的 arguments 骨架，以及 requiredMaterials。已知 head/base 会进入 externalContext；未知提交使用明确占位符，不猜测 SHA。revisionSource 区分 server_resolved、caller_supplied 和 not_resolved；来自 checkpoint 或 expectedRevision 的版本仍需调用方复核。isTemplate=true 表示先补齐占位符、证据路径、固定版本原文及项目 companion 提交，再执行下一次调用。该提示不读取私仓、不转交凭据，也不自动声明旧覆盖仍有效。
+
+仓库元数据已成功读取，而提交解析返回 404/422 时，单独报告 `github_ref_unavailable` 和 repositoryMetadataReadable。元数据权限不能证明具有 commit/Contents 权限，因此 404 仍保留 ref 缺失与权限不足的两种可能；422 提示检查远程 ref 或本地分支是否尚未推送。认证、限流和网络错误保持各自诊断。fixedBaseline 给出读取远程默认分支的调用，先取得其 target.revision，再以完整 SHA 开始工作；默认分支基线不能代表未推送变更。包含本地变更的任务可改用上述 externalContext 骨架。请求中显式提供的固定 SHA 优先于旧 checkpoint；切换分支时，旧分支的 revision 不会被填成新分支版本。
 
 externalContext 可直接作为私仓接入方式，也可在 GitHub 不可用或额度耗尽时续接，无需先尝试或完成服务登录。调用方仅传治理所需资料；源码会交给本服务处理，证据文件仍由客户端保存。外部续接是显式请求，不自动切换身份或读取渠道。例如：
 

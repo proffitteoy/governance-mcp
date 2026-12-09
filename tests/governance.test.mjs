@@ -8,9 +8,117 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { govern,readContext,getSkill,normalizeTarget,githubClient,governanceInputSchema } from "../src/coordinator.mjs";
+import { govern,readContext,getSkill,normalizeTarget,githubClient,governanceInputSchema,contextInputSchema } from "../src/coordinator.mjs";
 import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog } from "../src/skills.mjs";
 import { verifyProject, makeRecoveryPackage } from "../scripts/verify-project.mjs";
+
+test("self-review: continuation uses the requested fixed ref and discards stale branch revisions",async()=>{
+  const repository="example/private",first="a".repeat(40),second="b".repeat(40);
+  const start=await govern({repository,ref:first,task:"explain",externalContext:{revision:first,evidence:["audit/first.json"],files:[]}});
+  const github=githubClient(null,async()=>new Response(null,{status:404}));
+  for(const ref of [second,"feature/new"])await assert.rejects(govern({repository,ref,action:"resume",checkpoint:start.checkpoint},{github}),error=>{
+    const next=error.diagnostics.continuation;
+    assert.equal(next.arguments.ref,ref);
+    if(ref===second)assert.equal(next.arguments.externalContext.revision,second);
+    else {
+      assert.equal(next.revisionSource,"not_resolved");
+      assert.ok(next.requiredMaterials.includes("externalContext.revision"));
+    }
+    return true;
+  });
+});
+
+test("self-review: private commit 404 retains access ambiguity after metadata succeeds",async()=>{
+  const repository="example/metadata-only";
+  const github=githubClient("synthetic-credential",async url=>String(url).endsWith(repository)?
+    Response.json({full_name:repository,default_branch:"main"}):new Response(null,{status:404}));
+  await assert.rejects(govern({repository,ref:"main"},{github}),error=>{
+    assert.equal(error.diagnostics.authentication,"provided");
+    assert.ok(error.diagnostics.possibleCauses.includes("credential_repository_access"));
+    assert.equal(error.diagnostics.repositoryMetadataReadable,true);
+    assert.equal(error.diagnostics.repositoryReadable,undefined);
+    return true;
+  });
+});
+
+test("discoverable field schemas reject invalid arguments with paths before GitHub access",async()=>{
+  const options={github:async()=>{throw Error("Invalid arguments must not contact GitHub");}};
+  for(const schema of [governanceInputSchema,contextInputSchema]) {
+    assert.equal(schema.type,"object");
+    for(const key of ["oneOf","anyOf","allOf"])assert.equal(schema[key],undefined);
+  }
+  assert.ok(governanceInputSchema.$defs.record.required.includes("report"));
+  assert.ok(governanceInputSchema.$defs.replan.required.includes("replanReason"));
+  assert.deepEqual(governanceInputSchema.properties.report.required,["summary"]);
+  assert.deepEqual(governanceInputSchema.properties.externalContext.required,["revision","evidence","files"]);
+  for(const [input,path] of [
+    [{repository:"example/private",action:"record",report:{steps:[],coverage:[]}},"report.summary"],
+    [{repository:"example/private",report:{summary:"Done",findings:[42]}},"report.findings[0]"],
+    [{repository:"example/private",action:"invented"},"action"],
+    [{repository:"example/private",action:"record"},"checkpoint"],
+    [{targets:[{repository:"example/private",report:{steps:[]}}]},"targets[0].report.summary"],
+  ])await assert.rejects(govern(input,options),error=>{
+    assert.equal(error.status,400);assert.equal(error.diagnostics.code,"invalid_arguments");
+    assert.equal(error.diagnostics.issues[0].path,path);return true;
+  });
+  for(const [extra,path] of [[{section:"invented"},"section"],[{limit:100},"limit"]])
+    await assert.rejects(readContext({repository:"example/private",...extra},options),error=>error.diagnostics?.issues[0].path===path);
+});
+
+test("private context failures provide fillable workflow arguments and preserve available head/base",async()=>{
+  const denied=githubClient(null,async()=>new Response(null,{status:404}));
+  const input={repository:"example/private",pullRequest:221,task:"explain",action:"start",requiredChecks:["ci"]};
+  let continuation;
+  await assert.rejects(govern(input,{github:denied}),error=>{
+    assert.equal(error.diagnostics.authentication,"not_provided");
+    assert.equal(error.diagnostics.code,"github_not_found_or_inaccessible");
+    continuation=error.diagnostics.continuation;
+    assert.equal(continuation.arguments.repository,input.repository);assert.equal(continuation.arguments.pullRequest,221);
+    assert.equal(continuation.revisionSource,"not_resolved");
+    assert.ok(continuation.requiredMaterials.includes("externalContext.baseRevision"));return true;
+  });
+  const filled={...continuation.arguments,externalContext:{revision:"a".repeat(40),baseRevision:"b".repeat(40),evidence:["audit/fixed-diff.patch"],files:[]}};
+  const resumed=await govern(filled,{github:async()=>{throw Error("External mode must stay offline");}});
+  assert.equal(resumed.context.source,"caller_reported");assert.equal(resumed.context.repositoryVerified,false);
+  assert.deepEqual(resumed.checkpoint.requiredChecks,["ci"]);
+  const expected={expectedRevision:"c".repeat(40),expectedBaseRevision:"d".repeat(40)};
+  await assert.rejects(readContext({repository:input.repository,pullRequest:221,...expected},{github:denied}),error=>{
+    assert.equal(error.diagnostics.continuation.arguments.externalContext.revision,expected.expectedRevision);
+    assert.equal(error.diagnostics.continuation.arguments.externalContext.baseRevision,expected.expectedBaseRevision);
+    assert.equal(error.diagnostics.continuation.revisionSource,"caller_supplied");return true;
+  });
+  const state=fixture();
+  const unrelated=await govern({repository:state.repository},{github:state.get});
+  await assert.rejects(govern({...input,action:"resume",checkpoint:unrelated.checkpoint},{github:denied}),error=>
+    error.diagnostics.continuation.revisionSource==="not_resolved");
+  await assert.rejects(govern({repository:state.repository,pullRequest:state.pullRequest},{github:path=>path.includes("/contents")?denied(path):state.get(path)}),error=>{
+    const next=error.diagnostics.continuation;
+    assert.equal(next.arguments.externalContext.revision,state.revision);assert.equal(next.arguments.externalContext.baseRevision,state.baseRevision);
+    assert.equal(next.revisionSource,"server_resolved");return true;
+  });
+  let requests=0;
+  const shared=githubClient(null,async()=>{requests++;return new Response(null,{status:404});});
+  const batch=await govern({targets:[{repository:input.repository,ref:"first"},{repository:input.repository,ref:"second"}]},{github:shared});
+  assert.equal(requests,1,"anonymous callers coalesce identical in-flight reads");
+  assert.deepEqual(batch.results.map(item=>item.diagnostics.continuation.arguments.ref),["first","second"],"each continuation must remain bound to its own request");
+});
+
+test("an unresolved remote ref is distinct from denied access and transport failure",async()=>{
+  const repository="example/local",input={repository,ref:"feature/unpushed",action:"start"};
+  for(const [status,code] of [[422,"github_ref_unavailable"],[404,"github_ref_unavailable"],[401,"github_authentication_failed"],[403,"github_access_forbidden"]]) {
+    const client=githubClient(null,async url=>String(url).endsWith(repository)?Response.json({full_name:repository,default_branch:"main"}):new Response(null,{status}));
+    await assert.rejects(govern(input,{github:client}),error=>{
+      assert.equal(error.diagnostics.code,code);
+      if(status===404 || status===422) {
+        assert.equal(error.status,404);
+        assert.equal(error.diagnostics.repositoryMetadataReadable,true);
+        assert.equal(error.diagnostics.fixedBaseline.arguments.ref,"main");
+        assert.equal(error.diagnostics.continuation.arguments.ref,input.ref);
+      }return true;
+    });
+  }
+  await assert.rejects(govern(input,{github:githubClient(null,async()=>{throw Error("offline");})}),error=>error.diagnostics.code==="github_network_error");
+});
 
 test("compact receipts preserve resumability, show scope and avoid repeating unchanged checkpoints",async()=>{
   const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"]};
@@ -827,6 +935,16 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.match(initialization.instructions,/governance_list_skills/);
   assert.match(initialization.instructions,/selection\.useWhen/);
   const descriptors=(await rpc("tools/list",{})).result.tools;
+  for(const name of ["governance_workflow","governance_read_context"]) {
+    const schema=descriptors.find(tool=>tool.name===name).inputSchema;
+    assert.equal(schema.type,"object");assert.ok(schema.properties.repository);
+    for(const key of ["oneOf","anyOf","allOf"])assert.equal(schema[key],undefined);
+  }
+  const workflowSchema=descriptors.find(tool=>tool.name==="governance_workflow").inputSchema;
+  assert.ok(workflowSchema.properties.action.enum.includes("record"));
+  assert.deepEqual(workflowSchema.properties.report.required,["summary"]);
+  assert.ok(workflowSchema.properties.externalContext.properties.baseRevision.pattern);
+  assert.ok(descriptors.find(tool=>tool.name==="governance_read_context").inputSchema.properties.section.enum.includes("ci"));
   const discovery=descriptors.find(tool=>tool.name==="governance_list_skills");
   assert.match(discovery.description,/Use when choosing/);
   assert.ok(discovery.inputSchema.properties.phase.enum.includes("review"));
@@ -883,6 +1001,12 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   const rejected=await rpc("tools/call",{name:"governance_workflow",arguments:unbound});
   assert.equal(rejected.error.code,-32602);
   assert.match(rejected.error.message,/checkpoint/i);
+  assert.equal(rejected.error.data.issues[0].path,"checkpoint");
+  const missingSummary={...recording,report:{steps:[],coverage:[]}};
+  const restArgumentError=await (await post("workflow",missingSummary)).json();
+  const mcpArgumentError=await rpc("tools/call",{name:"governance_workflow",arguments:missingSummary});
+  assert.equal(mcpArgumentError.error.message,"report.summary: required");
+  assert.deepEqual(mcpArgumentError.error.data,restArgumentError.diagnostics);
   const ids=[];
   for(let offset=0;;){
     const page=await call("governance_list_skills",{offset,limit:11});ids.push(...page.skills.map(s=>s.id));
@@ -1193,7 +1317,8 @@ test("declared user verification remains pending after methods complete and surv
   assert.equal(pending.requiredVerification.executionVerified,false);
   const record=checks=>govern({...input,action:"record",checkpoint:pending.checkpoint,report:{...report,coverage:[http],checks}},options);
   await assert.rejects(record([{...check,status:"passed",evidence:["audit/status.json"]}]),/checked execution/);
-  await assert.rejects(record([{...check,status:"passed",evidence:["audit/status.json"],result:{action:"status",status:"checked",executionVerified:true}}]),/execution result/);
+  await assert.rejects(record([{...check,status:"passed",evidence:["audit/status.json"],result:{action:"status",status:"checked",executionVerified:true}}]),error=>
+    error.diagnostics?.issues[0].path==="report.checks[0].result.action");
   const passed={...check,status:"passed",evidence:["audit/remote-lean-result.json"],
     result:{action:"check",status:"checked",executionVerified:true}};
   const complete=await record([passed]);
