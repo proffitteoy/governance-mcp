@@ -80,6 +80,29 @@ test("self-review: delta references a saved previous checkpoint during drift and
   }
 });
 
+test("self-review: pure audit requirements cannot block code or falsely complete audit",async()=>{
+  const input={repository:"example/audit",task:"govern",additionalSkills:["pstack/show-me-your-work"],requiredChecks:["source"],
+    capabilities:["current_session_transcript","cross_vendor_models"],externalContext:{revision:"f".repeat(40),evidence:["audit/source.json"],files:[]}};
+  const start=await govern(input),report={summary:"Source done; audit execution remains unavailable",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed "+name,evidence:["audit/observation.md"]}))})),
+    coverage:[{category:"source",status:"passed",summary:"Source read",evidence:["audit/source.md"]}]};
+  for(const blocked of [false,true]) {
+    const steps=structuredClone(report.steps);
+    if(blocked)Object.assign(steps.find(step=>step.skill==="pstack/show-me-your-work"),{status:"blocked",blockedOn:"audit"});
+    const result=await govern({...input,action:"record",checkpoint:start.checkpoint,report:{...report,steps}});
+    assert.equal(result.status,"capability_required");
+    assert.deepEqual(result.execution.missing,["command_execution","subagents"]);
+    assert.equal(result.receipt.codeGovernance.status,"complete");
+    assert.equal(result.receipt.audit.status,"blocked");
+    assert.deepEqual(result.receipt.audit.missingCapabilities,["command_execution","subagents"]);
+  }
+  const expired=new Date(Date.now()-600000).toISOString();
+  const states=["command_execution","subagents"].map(capability=>({capability,supported:true,available:true,observed:true,observedAt:expired,source:"test expired observation"}));
+  const result=await govern({...input,action:"record",checkpoint:start.checkpoint,capabilityStates:states,report});
+  assert.equal(result.receipt.codeGovernance.status,"complete");
+  assert.equal(result.receipt.audit.status,"blocked");
+});
+
 test("discoverable field schemas reject invalid arguments with paths before GitHub access",async()=>{
   const options={github:async()=>{throw Error("Invalid arguments must not contact GitHub");}};
   for(const schema of [governanceInputSchema,contextInputSchema]) {
@@ -188,6 +211,33 @@ test("compact deltas reuse submitted reports and safely reconstruct recovery sta
   const changed=await govern({...input,action:"status",checkpointMode:"delta",checkpoint:rebuilt},options);
   assert.ok(changed.checkpointDelta.removed.includes("steps"));
   assert.equal(applyCheckpointDelta(rebuilt,changed.checkpointDelta,undefined,changed.checkpointSha256).steps,undefined);
+});
+
+test("code governance and complete audit remain distinct without bypassing missing code outputs",async()=>{
+  const state=fixture(),options={github:state.get},input={repository:state.repository,task:"repository_cleanup",requiredChecks:["ci","synthetic"],capabilities:["command_execution","subagents"]};
+  const start=await govern(input,options),report={summary:"Code and CI finished; transcript/cross-vendor audit unavailable",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,
+    status:step.skill==="pstack/figure-it-out"?"blocked":"completed",...(step.skill==="pstack/figure-it-out"?{blockedOn:"audit"}:{}),
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Actual result for "+name,evidence:["audit/"+name+".md"]}))})),
+    coverage:input.requiredChecks.map(category=>({category,status:"passed",summary:"Actual checks passed",evidence:["audit/"+category+".log"]}))};
+  const record=report=>govern({...input,action:"record",checkpoint:start.checkpoint,report},options);
+  const saved=await record(report);
+  assert.equal(saved.status,"capability_required");assert.equal(saved.reportValidation.status,"incomplete");
+  assert.equal(saved.receipt.codeGovernance.status,"complete");assert.equal(saved.receipt.audit.status,"blocked");
+  assert.deepEqual(saved.receipt.audit.missingCapabilities,["current_session_transcript","cross_vendor_models"]);
+  assert.equal(saved.independentlyVerified,false);
+  const missing=structuredClone(report);missing.steps.find(step=>step.blockedOn==="audit").outputs.pop();
+  assert.equal((await record(missing)).receipt.codeGovernance.status,"methods_pending");
+  const unspecified=structuredClone(report);delete unspecified.steps.find(step=>step.blockedOn==="audit").blockedOn;
+  assert.equal((await record(unspecified)).receipt.codeGovernance.status,"methods_pending");
+  const invalid=structuredClone(report);invalid.steps[0].status="blocked";invalid.steps[0].blockedOn="audit";
+  await assert.rejects(record(invalid),/requires a planned/);
+  const failed=structuredClone(report);failed.coverage[0].status="failed";
+  assert.equal((await record(failed)).receipt.codeGovernance.status,"failed");
+  const noCi=structuredClone(report);noCi.coverage=[];
+  assert.equal((await record(noCi)).receipt.codeGovernance.status,"verification_pending");
+  state.revision="e".repeat(40);
+  const stale=await govern({...input,action:"resume",checkpoint:saved.checkpoint},options);
+  assert.equal(stale.receipt.codeGovernance.status,"unverified");assert.equal(stale.receipt.audit.status,"unverified");
 });
 
 test("compact receipts preserve resumability, show scope and avoid repeating unchanged checkpoints",async()=>{

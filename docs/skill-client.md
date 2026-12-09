@@ -111,7 +111,7 @@ GitHub 获取失败时读取结构化 diagnostics；404 的存在性/权限原�
 
 workflow的status/record默认compact。先展示receipt中的方法完成、验证范围、来源、未配置项和阻断项，再处理next。保存返回的checkpoint；checkpointUnchanged=true时继续使用已保存版本。需要完整计划时传responseMode=full，外部模式继续补交externalContext。get_skill首次完整读取后，可以提交已保存的knownHashes省去匹配正文和adapter；必须真正保留并读完该摘要对应的内容。
 
-工具参数错误先按 error.data.issues 的字段路径修正；GitHub 失败时补齐 diagnostics.continuation.arguments 的占位符再续接，不自动切换身份或猜测 head/base。
+同时展示 receipt.codeGovernance 和 receipt.audit；审计缺口保留为缺口。只有确实仅受轨迹／跨厂商审计阻塞的混合步骤才标记 blockedOn=audit，且仍提交全部代码产物。工具参数错误先按 error.data.issues 的字段路径修正；GitHub 失败时补齐 diagnostics.continuation.arguments 的占位符再续接，不自动切换身份或猜测 head/base。
 
 若客户端保留了原 checkpoint 和本次 report，可选择 checkpointMode=delta，通过共享执行器的 applyCheckpointDelta 或 --save-recovery 的 --base-checkpoint/--report 参数重建并核对哈希。验证成功后才替换保存状态；full/recovery 始终提供完整 checkpoint。已有 knownHashes 和单份 MCP 消费约定继续适用。
 

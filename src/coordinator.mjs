@@ -189,6 +189,7 @@ const responseModeSchema={enum:["full","compact","recovery"],description:"status
 const stepsSchema={type:"array",maxItems:16,items:{type:"object",additionalProperties:false,
   required:["skill","sha256","status","outputs"],properties:{
     skill:{type:"string",maxLength:200},sha256:{type:"string",pattern:"^[a-f0-9]{64}$"},status:{enum:["completed","blocked"]},
+    blockedOn:{type:"string",enum:["code","audit"],description:"For a blocked step, explicitly distinguish unfinished code work from transcript/cross-vendor audit. Audit-only blocking still requires every code output."},
     outputs:{type:"array",maxItems:12,items:{type:"object",additionalProperties:false,required:["name"],anyOf:[{required:["summary","evidence"]},{required:["evidenceRefs"]}],properties:{
       name:{type:"string",maxLength:100},summary:{type:"string",minLength:1,maxLength:1000},
       evidence:{type:"array",minItems:1,maxItems:4,items:{type:"string",minLength:1,maxLength:500}},
@@ -810,7 +811,8 @@ function validateSteps(steps) {
   requireValue(Array.isArray(steps) && steps.length<=16,"Use up to sixteen skill step reports.");
   const seen=new Set();
   for(const step of steps) {
-    fields(step,["skill","sha256","status","outputs"]);
+    fields(step,["skill","sha256","status","outputs","blockedOn"]);
+    requireValue(step.blockedOn===undefined || step.status==="blocked" && ["code","audit"].includes(step.blockedOn),"blockedOn requires a blocked step and code or audit.");
     requireValue(typeof step.skill==="string" && step.skill.length<=200 && !seen.has(step.skill) &&
       typeof step.sha256==="string" && /^[a-f0-9]{64}$/.test(step.sha256) && ["completed","blocked"].includes(step.status) &&
       Array.isArray(step.outputs) && step.outputs.length<=12,"Invalid or duplicate skill step report.");
@@ -848,9 +850,38 @@ function validateSharedEvidence(evidence,steps=[]) {
     requireValue(ids.has(ref),`Unknown shared evidence reference: ${ref}.`);
 }
 
+const auditCapabilities=["current_session_transcript","cross_vendor_models"];
+function completionLayers(result) {
+  const {plan,checkpoint,execution}=result;
+  const codePlan={...plan,steps:plan.steps.filter(step=>step.skill!=="pstack/show-me-your-work")};
+  const codeSteps=(checkpoint.steps??[]).filter(step=>codePlan.steps.some(expected=>expected.skill===step.skill)).map(step=>
+    step.status==="blocked" && step.blockedOn==="audit" && codePlan.steps.find(expected=>expected.skill===step.skill).requirements.some(capability=>auditCapabilities.includes(capability))?
+      {...step,status:"completed"}:step);
+  const codeRequired=new Set(codePlan.steps.flatMap(step=>step.requirements.filter(capability=>!auditCapabilities.includes(capability))));
+  if(plan.verification?.required)codeRequired.add("command_execution");
+  const methods=reportCoverage(codePlan,codeSteps),missingCapabilities=(execution.missing??[]).filter(capability=>codeRequired.has(capability));
+  const stale=["context_changed","context_required"].includes(result.status);
+  const status=stale?"unverified":methods.status!=="complete"?"methods_pending":missingCapabilities.length?"capability_required":
+    result.requiredVerification.status==="failed" || result.verificationValidation?.status==="failed"?"failed":
+    result.requiredVerification.status==="blocked"?"blocked":result.requiredVerification.checks.some(check=>check.status!=="passed") ||
+    result.verificationValidation?.status==="incomplete"?"verification_pending":
+    checkpoint.requiredChecks?.length || plan.verification?.required?"complete":"methods_only";
+  const auditSteps=plan.steps.filter(step=>step.requirements.some(capability=>auditCapabilities.includes(capability)));
+  const auditSkills=auditSteps.map(step=>step.skill),auditRequired=new Set(auditSteps.flatMap(step=>step.requirements));
+  const missing=result.reportValidation.missing.filter(item=>auditSkills.includes(item.skill));
+  const auditMissing=(execution.missing??[]).filter(capability=>auditRequired.has(capability));
+  return {codeGovernance:{status,methods:methods.status,missing:methods.missing,missingCapabilities,
+    scope:"declared_requirements_only",source:"caller_reported",independentlyVerified:false},
+    audit:{status:!auditSkills.length?"not_configured":stale?"unverified":auditMissing.length?"blocked":missing.length?"incomplete":"complete",
+      skills:auditSkills,missing,missingCapabilities:auditMissing,source:"caller_reported",independentlyVerified:false}};
+}
+
 function workflowResponse(result,input) {
   const {checkpoint,plan}=result;
+  const layers=completionLayers(result);
+  Object.assign(result.completion,layers);
   result.receipt={methods:result.completion.methods,verificationScope:result.completion.scope,
+    ...layers,
     requiredVerification:result.completion.requiredVerification,projectVerification:result.completion.projectVerification,
     evidenceSource:"caller_reported",independentlyVerified:false,
     localBinding:checkpoint.workspace || checkpoint.execution?.workspace?"caller_reported":"not_reported",composition:result.composition.status,
@@ -906,6 +937,8 @@ function reportCoverage(plan,steps=[]) {
       missing.push({skill:expected.skill,reason:!actual?"step_not_reported":actual.sha256!==expected.sha256?"skill_version_changed":actual.status!=="completed"?"step_blocked":"outputs_missing",outputs});
   }
   for(const step of steps) requireValue(plan.steps.some(expected=>expected.skill===step.skill),"Report only planned skills; add conditional skills with additionalSkills first.");
+  for(const step of steps) requireValue(step.blockedOn!=="audit" || plan.steps.find(expected=>expected.skill===step.skill).requirements.some(capability=>auditCapabilities.includes(capability)),
+    "blockedOn=audit requires a planned transcript/cross-vendor audit obligation.");
   return {status:missing.length?"incomplete":"complete",missing,source:"caller_reported",executionVerified:false};
 }
 
@@ -967,6 +1000,8 @@ async function governBatch(input,options) {
     checkpointStorage:"caller_per_target",results,summary:{total:results.length,errors:results.filter(item=>item.error).length,contextUnavailable:results.filter(item=>item.status==="context_unavailable").length,
       sourceReviewed:results.filter(item=>item.coverage?.categories.source.status==="passed").length,
       methodsComplete:results.filter(item=>item.reportValidation?.status==="complete").length,
+      codeGovernanceComplete:results.filter(item=>item.completion?.codeGovernance.status==="complete").length,
+      auditComplete:results.filter(item=>item.completion?.audit.status==="complete").length,
       userVerificationComplete:results.filter(item=>item.completion?.status==="complete").length,
       projectVerificationComplete:results.filter(item=>item.verificationValidation?.status==="complete").length,
       categories:Object.fromEntries(coverageCategories.map(category=>[category,Object.fromEntries(["passed","failed","blocked","not_run","unreported"].map(status=>

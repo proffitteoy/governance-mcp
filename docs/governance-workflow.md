@@ -140,6 +140,10 @@ record必须带checkpoint和report；其它action附report也必须带checkpoint
 
 能力来自当前声明。未报告为unreported，缺项为capability_required；整个计划合并主技能、辅助技能和选定playbook的要求。续接省略声明保留缺项，历史可用声明仍降为unreported。状态优先级为context_changed、context_required、capability_required、verification_failed、verification_required、report_incomplete及动作状态；细节分别在verification、execution、requiredVerification、reportValidation中保留。
 
+`completion` 和 `receipt` 另并列返回 `codeGovernance` 与 `audit`。前者检查代码方法产物、这些方法需要的能力、用户必跑项及项目验收；后者检查审计方法及其完整能力要求，包括执行命令和子代理。纯审计步骤所需的能力不阻塞代码层，共享能力按各方法的实际要求分别计入。代码层的 complete 仍仅覆盖 declared_requirements_only；没有声明验证要求时为 methods_only。顶层 status、methods 和完整审计门槛继续保留，审计受阻不会变成整轮通过。
+
+混合步骤确实只因轨迹或跨厂商审计受阻时，报告可用 `{"status":"blocked","blockedOn":"audit"}` 明确声明。服务只对原计划包含 current_session_transcript/cross_vendor_models 的步骤接受该标注，代码层仍须满足该步骤全部代码产物、版本和检查。省略 blockedOn、缺少任何代码产物、普通代码步骤 blocked、代码能力缺失或检查失败，都不会获得代码治理完成。独立的 show-me-your-work 步骤归入审计层；该分层仍为 caller_reported，不认证实际执行。
+
 HTTP请求体限制32KiB，报告最多16个步骤、每步12个产物，每个摘要1000字符、每个产物1–4个500字符证据引用。旧summary/findings仍可保存，但不足以完成最低流程。证据引用是客户端声明，服务不检查其真实性或存在性。
 
 ## 精简回执和共享证据
