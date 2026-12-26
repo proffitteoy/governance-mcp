@@ -8,7 +8,7 @@ const contracts = JSON.parse(readFileSync(new URL("../skill-contracts.json",impo
 export const taskWorkflows = contracts.tasks;
 export const playbookContracts = contracts.playbooks;
 export const skillPhases = ["understand","design","implement","verify","review","deliver"];
-export const skillDiscoveryInstructions = "When choosing a method for code explanations, design, fixes, reviews, verification, CI or PR delivery, browse governance_list_skills with kind=skill and the current phase. Compare selection.useWhen, notWhen and related before loading the chosen original with governance_get_skill. Use how for current code flow, why for historical rationale, verify-this for a known claim, arena for competing candidates, and swarm for parallel slices. Explicit comprehensive cleanup uses task=repository_cleanup led by figure-it-out; first use or read-only whole-repository scanning alone does not select it. Cross-module architecture migrations use task=architecture_refactor; interpret scope, depth and delivery cadence separately. Recheck helpers when the situation or phase changes; use additionalSkills to add applicable methods to a workflow. Short Chinese/English queries help locate candidates; scores are lexical matches, not a selection or authorization. Omit query if no candidate fits. Principles supplement matching methods, not every task.";
+export const skillDiscoveryInstructions = "When choosing a method for code explanations, design, fixes, reviews, verification, CI or PR delivery, browse governance_list_skills with kind=skill, responseMode=compact and the current phase. Compare selection.useWhen, notWhen and related before loading the original by its returned id with governance_get_skill. Use how for current code flow, why for historical rationale, verify-this for a known claim, arena for competing candidates, and swarm for parallel slices. Explicit comprehensive cleanup uses task=repository_cleanup led by figure-it-out; first use or read-only whole-repository scanning alone does not select it. Cross-module architecture migrations use task=architecture_refactor; interpret scope, depth and delivery cadence separately. Recheck helpers when the situation or phase changes; use additionalSkills to add applicable methods to a workflow. Short Chinese/English queries help locate candidates; scores are lexical matches, not a selection or authorization. Omit query if no candidate fits. Principles supplement matching methods, not every task.";
 const ownedPaths={
   "governance/README.md":"docs/README.md",
   "governance/development.md":"docs/development.md",
@@ -103,12 +103,25 @@ export const librarySummary = {version:libraryVersion,plugins:Object.keys(manife
   skills:skillCatalog.filter(s=>s.kind!=="automation").length,automations:skillCatalog.filter(s=>s.kind==="automation").length,
   resources:Object.keys(manifest.files).length+Object.keys(ownedResources).length,catalog:{tool:"governance_list_skills",arguments:{}},adapter:clientAdapter.uri};
 
+const searchText = value => value.normalize("NFKC").toLowerCase().trim();
+function skillSuggestions(query) {
+  const normalized=typeof query==="string"?searchText(query):"";
+  if(!/^(?:[\w-]+\/)?[\w-]+$/.test(normalized) || Object.hasOwn(contracts.removed,normalized))return [];
+  const name=normalized.split("/").at(-1);
+  return skillCatalog.filter(skill=>skill.name===name || skill.name===`principle-${name}`).map(skill=>({
+    tool:"governance_get_skill",arguments:{name:skill.id},
+    reason:skill.id===query || skill.name===query ? "Exact skill exists outside the selected filters." : "Check the plugin and the full skill name."}));
+}
 export function skillByName(name) {
   const matches=skillCatalog.filter(s=>s.id===name || s.name===name);
-  if(!matches.length && Object.hasOwn(contracts.removed,name)) throw new TypeError(`Skill removed from the governance library: ${contracts.removed[name]}`);
-  if(matches.length!==1) throw new TypeError(matches.length ? `Ambiguous skill. Choose ${matches.map(s=>s.id).join(" or ")}.`
+  if(matches.length===1)return matches[0];
+  if(matches.length)throw new TypeError(`Ambiguous skill. Choose ${matches.map(s=>s.id).join(" or ")}.`);
+  if(Object.hasOwn(contracts.removed,name))throw new TypeError(`Skill removed from the governance library: ${contracts.removed[name]}`);
+  const suggestions=skillSuggestions(name);
+  const error=new TypeError(suggestions.length ? `Unknown skill. Did you mean ${suggestions.map(s=>s.arguments.name).join(" or ")}?`
     : "Unknown skill. Search governance_list_skills and use its plugin-qualified id.");
-  return matches[0];
+  error.diagnostics={code:"unknown_skill",suggestions};
+  throw error;
 }
 export function executionRequirements(required,capabilities,states) {
   if(capabilities!==undefined && (!Array.isArray(capabilities) || capabilities.length>capabilityNames.length || new Set(capabilities).size!==capabilities.length ||
@@ -185,12 +198,18 @@ export function resolveExecution(steps,capabilities,states) {
 }
 
 export const listSkillInputSchema = {type:"object",additionalProperties:false,properties:{
-  query:{type:"string",maxLength:200,description:"Short situation or keywords in Chinese or English. Ranked lexical discovery, not an automatic skill choice; omit to browse."},
+  query:{type:"string",maxLength:200,description:"Short Chinese or English keywords, a workflow alias or an exact plugin/name id. Omit to browse."},
   phase:{enum:skillPhases,description:"Optional current work phase; use selection.useWhen/notWhen and related skills to decide what applies."},
+  responseMode:{enum:["compact","full"],default:"full",description:"Use compact to compare candidates with selection, inputs and requirements. Full also includes descriptions, source metadata and hashes."},
   plugin:{enum:Object.keys(manifest.sources)},kind:{enum:["skill","principle","automation"]},
   offset:{type:"integer",minimum:0},limit:{type:"integer",minimum:1,maximum:50,default:20,description:"Page size from 1 to 50; continue with nextOffset."}}};
 
-const searchText = value => value.normalize("NFKC").toLowerCase().trim();
+// Keep Chinese substring search while separating CI from principle and Lean from cleanup.
+function includesTerm(text,term) {
+  if(!text.includes(term))return false;
+  const left=/^[a-z0-9]/.test(term)?"(?<![a-z0-9])":"",right=/[a-z0-9]$/.test(term)?"(?![a-z0-9])":"";
+  return new RegExp(left+RegExp.escape(term)+right).test(text);
+}
 function skillMatch(skill,query) {
   const compact=value=>searchText(value).replace(/\s+/g,"");
   const keywords=skill.selection.keywords.map(searchText);
@@ -200,32 +219,40 @@ function skillMatch(skill,query) {
   const terms=query.split(/\s+/).filter(Boolean),matched=[];
   let score=0;
   for(const term of terms) {
-    const weight=fields.find(([value])=>value.includes(term))?.[1]??0;
+    const weight=fields.find(([value])=>includesTerm(value,term))?.[1]??0;
     if(weight) {score+=weight;matched.push(term);}
   }
-  const phrases=keywords.filter(word=>compact(query).includes(compact(word)));
+  const phrases=keywords.filter(word=>includesTerm(query,word) || includesTerm(compact(query),compact(word)));
   if(phrases.length) score+=phrases.some(word=>compact(word)===compact(query)) ? 24 : 16;
   if(query===searchText(skill.id) || query===searchText(skill.name)) score+=1000;
   return {score,terms:[...new Set([...matched,...phrases])]};
 }
 export function listSkills(input={}) {
-  if(!input || typeof input!=="object" || Array.isArray(input) || Object.keys(input).some(k=>!Object.hasOwn(listSkillInputSchema.properties,k))) throw new TypeError("Use query, phase, plugin, kind, offset and limit.");
-  const {query="",phase,plugin,kind,offset=0,limit=20}=input;
+  if(!input || typeof input!=="object" || Array.isArray(input) || Object.keys(input).some(k=>!Object.hasOwn(listSkillInputSchema.properties,k))) throw new TypeError("Use query, phase, plugin, kind, responseMode, offset and limit.");
+  const {query="",phase,plugin,kind,responseMode="full",offset=0,limit=20}=input;
+  if(!listSkillInputSchema.properties.responseMode.enum.includes(responseMode))throw new TypeError("Use compact or full responseMode.");
   if(typeof query!=="string" || query.length>200 || (plugin!==undefined && !Object.hasOwn(manifest.sources,plugin)) ||
     (phase!==undefined && !skillPhases.includes(phase)) ||
     (kind!==undefined && !["skill","principle","automation"].includes(kind)) || !Number.isSafeInteger(offset) || offset<0 ||
     !Number.isSafeInteger(limit) || limit<1 || limit>50) throw new TypeError("Invalid skill filter or page; use a limit between 1 and 50.");
   const normalized=searchText(query);
-  const filtered=skillCatalog.filter(s=>(!plugin||s.plugin===plugin)&&(!kind||s.kind===kind)&&(!phase||s.selection.phases.includes(phase)))
+  const qualified=/^[\w-]+\/[\w-]+$/.test(normalized) && Object.hasOwn(manifest.sources,normalized.split("/")[0]);
+  const filtered=skillCatalog.filter(s=>(!qualified||s.id===normalized)&&(!plugin||s.plugin===plugin)&&(!kind||s.kind===kind)&&(!phase||s.selection.phases.includes(phase)))
     .map(skill=>normalized ? {...skill,match:skillMatch(skill,normalized)} : skill)
     .filter(skill=>!normalized || skill.match.score>0);
   if(normalized) filtered.sort((a,b)=>b.match.score-a.match.score || a.id.localeCompare(b.id,"en"));
-  return {library:librarySummary,skills:filtered.slice(offset,offset+limit),total:filtered.length,offset,limit,
+  const page=filtered.slice(offset,offset+limit);
+  const skills=responseMode==="compact" ? page.map(({id,kind,mode,invocation,inputs,requirements,selection,match})=>
+    ({id,kind,mode,invocation,inputs,requirements,selection,...(match?{match}:{})})) : page;
+  const result={library:librarySummary,skills,total:filtered.length,offset,limit,
     hasMore:offset+limit<filtered.length,nextOffset:offset+limit<filtered.length ? offset+limit : null,
-    guidance:skillDiscoveryInstructions,...(!filtered.length?{suggestions:[
-      ...skillCatalog.filter(skill=>normalized===searchText(skill.id) || normalized===searchText(skill.name)).map(skill=>
-        ({tool:"governance_get_skill",arguments:{name:skill.id},reason:"Exact skill exists outside the selected filters."})),
-      {tool:"governance_list_skills",arguments:{kind:kind??"skill",...(phase?{phase}:{})},reason:"Browse without query/plugin filters, or retry a task alias such as repository_cleanup or an exact skill id."}]}:{})};
+    guidance:skillDiscoveryInstructions};
+  if(!filtered.length) {
+    const browseKind=skillCatalog.some(s=>s.kind===kind && (!phase || s.selection.phases.includes(phase)))?kind:"skill";
+    result.suggestions=[...skillSuggestions(normalized),{tool:"governance_list_skills",
+      arguments:{kind:browseKind,...(phase?{phase}:{}),responseMode},reason:"Browse available methods without query or plugin filters."}];
+  }
+  return result;
 }
 
 export const resourceInputSchema={type:"object",additionalProperties:false,required:["path"],properties:{

@@ -12,7 +12,7 @@ const governanceTool = {
   inputSchema:governanceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
 };
-const catalogTool = {name:"governance_list_skills",description:"Use when choosing which skill fits a code explanation, design, fix, review, verification, CI failure or PR delivery. Browse kind=skill by phase, or search short Chinese/English situation keywords. Compare selection.useWhen, notWhen and related; scores locate candidates, not choose them. Read the selected original with governance_get_skill. Principles are conditional helpers. Paginate using nextOffset.",inputSchema:listSkillInputSchema,
+const catalogTool = {name:"governance_list_skills",description:"Use when choosing which skill fits a code explanation, design, fix, review, verification, CI failure or PR delivery. Browse kind=skill by phase with responseMode=compact, or search short Chinese/English keywords. Compare selection.useWhen, notWhen and related. Read the selected id with governance_get_skill. Principles are conditional helpers. Paginate using nextOffset.",inputSchema:listSkillInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
 const skillTool = {name:"governance_get_skill",description:"Read a complete original Skill by qualified id and its usage contract. The shared adapter defaults to a hash and read reference; request responseMode=full to expand it once. knownHashes can omit originals already read and retained. Read prerequisites; loading does not execute or establish completion.",inputSchema:skillInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}};

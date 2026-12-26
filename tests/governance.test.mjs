@@ -251,6 +251,66 @@ test("task aliases and exact ids are searchable and empty results offer usable n
   assert.throws(()=>listSkills({limit:100}),/1 and 50/);
 });
 
+test("discovery distinguishes technical terms from fragments of unrelated words",()=>{
+  const ids=query=>listSkills({query,limit:50}).skills.map(skill=>skill.id);
+  assert.deepEqual(ids("ＣＩ"),["cursor-team-kit/fix-ci","cursor-team-kit/loop-on-ci"]);
+  assert.deepEqual(ids("Lean"),["pstack/statechart"]);
+  assert.ok(!ids("cleanup").includes("pstack/statechart"),"keyword bonuses must respect word boundaries too");
+  assert.ok(!ids("UI").includes("cursor-team-kit/control-cli"));
+  assert.ok(ids("UI").includes("cursor-team-kit/control-ui"));
+  assert.ok(!ids("PR").includes("pstack/typescript-best-practices"));
+  assert.ok(ids("PR").includes("pstack/technical-writing"),"PR next to Chinese text is a whole term");
+  assert.equal(ids("帮我看看 CI 失败")[0],"cursor-team-kit/fix-ci");
+  assert.equal(ids("fix-merge-conflicts")[0],"cursor-team-kit/fix-merge-conflicts");
+});
+
+test("mistyped skill ids suggest retained names without silently loading a different skill",()=>{
+  for(const [name,id] of [["pstack/type-system-discipline","pstack/principle-type-system-discipline"],
+      ["pstack/verify-this","cursor-team-kit/verify-this"]]) {
+    assert.throws(()=>getSkill({name}),error=>{
+      assert.ok(error.message.includes(id));
+      const [next]=error.diagnostics.suggestions;
+      assert.equal(next.tool,"governance_get_skill");
+      assert.equal(getSkill(next.arguments).id,id);
+      return true;
+    });
+    const empty=listSkills({query:name,kind:"skill"});
+    assert.equal(empty.total,0);
+    assert.equal(empty.suggestions[0].arguments.name,id);
+  }
+  assert.throws(()=>getSkill({name:"PSTACK/WHY"}),/pstack\/why/);
+  assert.throws(()=>getSkill({name:"pr-review-canvas/pr-review-canvas"}),/removed/);
+  assert.throws(()=>getSkill({name:"unlisted/secret-value"}),error=>/Unknown skill/.test(error.message)&&!error.message.includes("secret-value"));
+  const [browse]=listSkills({kind:"automation"}).suggestions;
+  assert.ok(listSkills(browse.arguments).total>0);
+});
+
+test("qualified ids resolve only their entry and every catalog keyword finds its owner",()=>{
+  for(const {id,selection} of skillCatalog) {
+    assert.deepEqual(listSkills({query:id}).skills.map(skill=>skill.id),[id]);
+    for(const query of selection.keywords)
+      assert.ok(listSkills({query,limit:50}).skills.some(skill=>skill.id===id),`${query} → ${id}`);
+  }
+});
+
+test("compact discovery preserves selection, ranking and pagination without source metadata",()=>{
+  for(const request of [{kind:"skill",phase:"review"},{query:"review",offset:1,limit:3},{kind:"principle"}]) {
+    const full=listSkills(request),compact=listSkills({...request,responseMode:"compact"});
+    assert.deepEqual(listSkills({...request,responseMode:"full"}),full);
+    assert.deepEqual({...compact,skills:full.skills},full);
+    assert.equal(compact.skills.length,full.skills.length);
+    for(const [index,skill] of compact.skills.entries()) {
+      for(const key of ["id","kind","mode","invocation","inputs","requirements","selection","match"])
+        assert.deepEqual(skill[key],full.skills[index][key],key);
+      assert.equal(skill.source,undefined);
+      assert.equal(skill.description,undefined);
+      assert.ok(full.skills[index].source);
+    }
+    if(request.phase)assert.ok(Buffer.byteLength(JSON.stringify(compact))<Buffer.byteLength(JSON.stringify(full))*0.55);
+  }
+  assert.throws(()=>listSkills({responseMode:"recovery"}),/responseMode/);
+});
+
 test("compact receipts preserve resumability, show scope and avoid repeating unchanged checkpoints",async()=>{
   const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"]};
   const start=await govern({...input,action:"start"},options);
@@ -807,8 +867,13 @@ test("situation discovery separates neighbouring methods in Chinese and English"
     ["合并冲突","implement","cursor-team-kit/fix-merge-conflicts"],
     ["类型检查","implement","cursor-team-kit/check-compiler-errors"],
     ["冒烟测试","verify","cursor-team-kit/run-smoke-tests"],
+    ["debug","implement","pstack/poteto-mode"],
+    ["排查故障","understand","pstack/poteto-mode"],
     ["整理commits","deliver","cursor-team-kit/make-pr-easy-to-review"],
     ["开PR","deliver","cursor-team-kit/new-branch-and-pr"],
+    ["创建草稿 PR","deliver","cursor-team-kit/new-branch-and-pr"],
+    ["draft PR","deliver","cursor-team-kit/new-branch-and-pr"],
+    ["PR delivery","deliver","cursor-team-kit/new-branch-and-pr"],
     ["审查并交付","deliver","cursor-team-kit/review-and-ship"],
     ["技术文档","deliver","pstack/technical-writing"],
     ["去AI腔","deliver","pstack/unslop"],
@@ -1079,6 +1144,15 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   const discovery=descriptors.find(tool=>tool.name==="governance_list_skills");
   assert.match(discovery.description,/Use when choosing/);
   assert.ok(discovery.inputSchema.properties.phase.enum.includes("review"));
+  assert.equal(discovery.inputSchema.properties.responseMode.default,"full");
+  assert.match(initialization.instructions,/responseMode=compact/);
+  const small=await rpc("tools/call",{name:"governance_list_skills",arguments:{query:"CI",responseMode:"compact"}});
+  assert.deepEqual(JSON.parse(small.result.content[0].text),small.result.structuredContent);
+  assert.equal(small.result.structuredContent.total,2);
+  assert.equal(small.result.structuredContent.skills[0].source,undefined);
+  const typo=await rpc("tools/call",{name:"governance_get_skill",arguments:{name:"pstack/verify-this"}});
+  assert.equal(typo.error.code,-32602);
+  assert.equal(typo.error.data.suggestions[0].arguments.name,"cursor-team-kit/verify-this");
   const request={target:"https://github.com/another/project/pull/37",action:"start"};
   const first=await (await post("workflow",request)).json();
   const second=(await rpc("tools/call",{name:"governance_workflow",arguments:request})).result.structuredContent;

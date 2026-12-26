@@ -30,10 +30,14 @@
 选择接口示例：
 
 ```json
-{"query":"代码质量审查","kind":"skill","phase":"review","limit":5}
+{"query":"代码质量审查","kind":"skill","phase":"review","limit":5,"responseMode":"compact"}
 ```
 
-phase可选understand、design、implement、verify、review、deliver，不确定时省略。query支持中英文短场景和同义关键词，按字段权重及场景别名排序，返回match.score和match.terms；它是词法检索，不理解否定、隐含意图或所有自然语言问法，也不自动执行。由调用方比较useWhen、notWhen、related、输入和能力，再加载选中的完整原文。无匹配时去掉query浏览；有分页时用nextOffset继续。notWhen和related中的替代技能名不参与搜索打分，避免仅因排除说明就把它当成首选。
+`phase` 可选 understand、design、implement、verify、review、deliver，不确定时省略。`query` 支持中英文短语及任务别名，按字段权重排序，返回 `match.score` 和 `match.terms`。英文词按字母和数字边界匹配，因此 `CI` 可命中 `fix-ci` 和“CI失败”，不会命中 `principle`。中文可查片段。单独输入已知插件的完整 ID（如 `cursor-team-kit/verify-this`）时只查该项，仍遵守阶段和类别筛选。
+
+比较 `useWhen`、`notWhen`、`related`、输入和能力后，再加载选中的完整原文。精简目录保留这些条件，默认完整目录还提供来源和摘要。`notWhen` 和 `related` 中的替代技能名不参与搜索打分。词法检索无法判断否定或隐含意图，也不自动执行。无匹配时检查 `suggestions` 或去掉 `query` 浏览，有分页时用 `nextOffset` 继续。
+
+用 `debug` 或“排查故障”可找到 `pstack/poteto-mode`，再根据目标选择调查或修复流程。用 `draft PR`、`PR delivery` 或“草稿 PR”可找到 `cursor-team-kit/new-branch-and-pr`。新建分支、推送及创建 PR 仍需用户授权。
 
 task表保留粗任务的最低组合；具体技能可独立发现和加载，不能把“未在task表列出”当成“不适用”。使用workflow时按既有计划执行，并按新阶段和实际症状选择additionalSkills。明确目标的小任务不额外叠加原则、竞赛或审计流程。
 

@@ -48,7 +48,9 @@ Lean 调用使用同一客户端密钥头，每次通过 GitHub `/user` 重新�
 
 先结合用户原话、前文和仓库事实确定目标、覆盖范围、分析深度、允许的动作与推进节奏。“全局”“深入”“增量”是可同时成立的维度；增量治理可能覆盖全仓并分批落地，不能仅凭词语缩成diff，也不能把全局扫描升级成修改。信息不足时先做共同需要的调查，再澄清会改变方向的分歧。
 
-选择方法时，先用governance_list_skills浏览kind=skill；可按当前phase缩小范围，或用中英文短场景查询。目录中的selection.useWhen说明何时使用，notWhen说明容易误选的边界，related给出相邻技能及切换条件；inputs、mode及requirements也在加载正文前可见。搜索返回match分数和命中词，仅帮助定位候选，不替调用方决定；无匹配时去掉query浏览，不推断没有可用方法。阶段也不代表权限。
+选择方法时，先用 `governance_list_skills` 浏览 `kind=skill`，按当前 `phase` 缩小范围，或用中英文短语查询。建议用 `responseMode=compact` 比较候选。每项保留 `id`、`kind`、`invocation`、`mode`、`inputs`、`requirements` 和完整的 `selection`，搜索时还返回 `match` 分数和命中词。省略该参数或传 `full` 可获得原版描述、来源、摘要等完整目录信息。两种模式的排序和分页一致。
+
+比较 `selection.useWhen`、`notWhen` 和 `related` 后，将选中条目的 `id` 原样传给 `governance_get_skill` 的 `name`。例如上游正文提到的 `type-system-discipline` 在目录中叫 `pstack/principle-type-system-discipline`。前置技能优先沿用 `usage.readBefore[].readWith`。名称有误时，工具仍返回 `-32602`，能识别的候选见错误消息及 `error.data.suggestions`，由调用方核对后重试。检索无结果时查看 `suggestions` 或去掉 `query` 浏览。匹配分数和阶段都不授予执行权限。
 
 how用于当前源码机制，why用于历史动机；verify-this核验明确主张，审查方法寻找未知缺陷；arena比较同题候选，swarm侧重独立切片覆盖；已有验证材料才选择maintain，否则先发现再决定create。仅需代码质量或正确性审查时选对应thermos叶方法，两者都需要才选thermos；需要多模型对抗及运行淘汰未证实发现时选interrogate。CI单次修复用fix-ci，持续监控并在授权范围内处理后续失败用loop-on-ci，后者纯watch分支不要求推送。
 

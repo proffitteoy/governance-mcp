@@ -53,8 +53,8 @@ url = "https://governance-mcp.vercel.app/api/mcp"
 
 ## 一次任务如何进行
 
-1. 用 `governance_list_skills` 浏览或搜索，比较 `selection.useWhen`、`notWhen` 和 `related`。
-2. 用 `governance_get_skill` 读取完整原文，再按 `readBefore` 获取前置资料；分页按 `nextOffset` 继续。
+1. 用 `governance_list_skills` 浏览或搜索。传 `responseMode=compact` 可精简目录，仍可比较 `selection.useWhen`、`notWhen` 和 `related`。
+2. 把选中条目的 `id` 传给 `governance_get_skill` 的 `name`，读取完整原文。按 `usage.readBefore` 获取前置资料，分页按 `nextOffset` 继续。
 3. 需要任务计划和续接时调用 `governance_workflow`，保存返回的 checkpoint，按 `plan.steps` 执行。`capabilities` 只声明宿主实际能力，不授予权限。
 4. 用原 checkpoint 提交 `report.steps` 和证据引用。项目有验收索引时，还要执行计划内检查并提交 `report.execution`。
 
