@@ -544,8 +544,11 @@
         "keywords": [
           "新建PR",
           "开PR",
+          "草稿PR",
           "创建分支",
           "new branch",
+          "draft PR",
+          "PR delivery",
           "open PR"
         ],
         "related": [
@@ -1606,10 +1609,13 @@
         "keywords": [
           "任务分流",
           "全面治理",
+          "排查故障",
           "修复bug",
           "新增功能",
           "保持行为重构",
           "性能优化",
+          "debug",
+          "debugging",
           "bug fix",
           "feature",
           "refactor"
