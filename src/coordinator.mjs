@@ -1,4 +1,4 @@
-import { readGovernanceSkill, capabilityNames, capabilityStatesSchema, executionRequirements, resolveExecution, libraryVersion, librarySummary, skillByName, skillUsage, taskWorkflows, playbookContracts } from "./skills.mjs";
+import { readGovernanceSkill, capabilityNames, capabilityStatesSchema, executionRequirements, resolveExecution, libraryVersion, librarySummary, skillByName, skillUsage, taskWorkflows } from "./skills.mjs";
 import { createHash } from "node:crypto";
 import { fingerprint, projectPlan, executionCoverage, compositionCoverage, validateExecution, validateSelection, validateWorkspace, workspaceSchema, executionSchema, projectFeaturesSchema, projectComponentsSchema, inputVersionsSchema } from "./project-verification.mjs";
 import { compareCollections, makeRecoveryPackage, checkpointHash } from "../scripts/verify-project.mjs";
@@ -250,7 +250,7 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
     action:{type:"string",enum:["inspect","start","resume","status","record","replan"],default:"inspect",description:"inspect/start: target required; resume/status: resupply saved checkpoint; record: checkpoint and report.summary required; replan: checkpoint and replanReason required, report forbidden."},
     responseMode:responseModeSchema,replanReason:{type:"string",minLength:1,maxLength:1000},
     checkpointMode:{type:"string",enum:["full","delta"],default:"full",description:"Opt in to compact checkpointDelta. Apply to the exact prior checkpoint with the submitted report, then verify checkpointSha256. full/recovery retain the full checkpoint."},
-    task:{enum:tasks,default:"govern",description:"Execution task after interpreting the user's goal, scope and depth. repository_cleanup is explicitly requested comprehensive repository cleanup; architecture_refactor is cross-module architecture migration. First use or read-only whole-repository scanning does not select cleanup. verify/maintain discover existing verification before choosing create or maintain. Omit to load the task router."},
+    task:{enum:tasks,default:"govern",description:"Execution task after interpreting the user's goal, scope and depth. repository_cleanup is explicitly requested comprehensive repository cleanup; architecture_refactor is cross-module architecture migration. First use or read-only whole-repository scanning does not select cleanup. verify/maintain discover existing verification before choosing create or maintain. For explicit agent instruction work use no_prose_audit (read only), no_prose (enforce and stop if eligible) or no_prose_eval (three-arm blinded ablation). eval pairs skill or prompt variants with controls. Omit to load the task router."},
     capabilities:capabilitiesSchema,
     capabilityStates:capabilityStatesSchema,
     requiredChecks:requiredChecksSchema,
@@ -269,6 +269,7 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
   }};
 export const skillInputSchema = {type:"object",additionalProperties:false,required:["name"],properties:{
   name:{type:"string",maxLength:200,description:"Plugin-qualified id from governance_list_skills, e.g. pstack/interrogate. Unique legacy names are accepted."},
+  task:{enum:tasks,description:"Optional workflow for its primary skill. Use the task supplied in readWith to get the matching mode, prerequisites, capabilities and outputs."},
   capabilities:capabilitiesSchema,capabilityStates:capabilityStatesSchema,responseMode:{enum:["compact","full"],default:"compact"},
   knownHashes:{type:"array",maxItems:100,uniqueItems:true,items:{type:"string",pattern:"^[a-f0-9]{64}$"},description:"Already read and retained resource hashes. Matching skill/adapter content is omitted; unknown skills still return their complete original."},...targetProperties}};
 export const contextInputSchema = {type:"object",additionalProperties:false,
@@ -452,17 +453,31 @@ export async function checkAccess(input = {},{github=githubClient(null),identity
       ...(snap.target.pullRequest?{pullRequest:snap.target.pullRequest}:{ref:snap.target.revision}),expectedRevision:snap.target.revision,
       ...(snap.target.baseRevision?{expectedBaseRevision:snap.target.baseRevision}:{})}}};
 }
-async function instructionFiles(snapshot,get,provided) {
+async function instructionFiles(snapshot,get,provided,discoverRules=false) {
   const files = provided ?? await get(`repos/${snapshot.sourceRepository}/contents?ref=${snapshot.target.revision}`);
   requireValue(Array.isArray(files),"Repository root is unavailable.",502);
-  return files.filter(file=>/^(AGENTS?\.md|README(?:\.[\w-]+)?|docs|governance\.json)$/i.test(file.name) ||
-    snapshot.external && /^docs\//i.test(file.path)).map(file=>({
+  const entries=files.filter(file=>/^(AGENTS?\.md|README(?:\.[\w-]+)?|docs|governance\.json)$/i.test(file.name) ||
+    snapshot.external && /^docs\//i.test(file.path));
+  let instructionDiscovery;
+  if(discoverRules) {
+    const tree=snapshot.external?{tree:files}:await get(`repos/${snapshot.sourceRepository}/git/trees/${snapshot.target.revision}?recursive=1`);
+    requireValue(Array.isArray(tree.tree),"Instruction discovery returned no file tree.",502);
+    const existing=new Set(entries.map(file=>file.path));
+    const matches=tree.tree.filter(file=>(file.type==="blob" || file.type==="file") && !existing.has(file.path) &&
+      /(^|\/)(AGENTS?\.md|CLAUDE\.md|\.cursor\/rules\/.+\.(mdc|md)|skills\/[^/]+\/SKILL\.md)$/i.test(file.path));
+    entries.push(...matches.slice(0,100).map(file=>({...file,type:"file"})));
+    instructionDiscovery={source:snapshot.external?"caller_files":"github_tree",matches:matches.length,
+      truncated:Boolean(tree.truncated || matches.length>100),
+      instructions:"Review only in-scope files. Check nested rules and project-specific docs locally when the tree is truncated or supplied by the caller. A listed path is not evidence of reading it."};
+  }
+  const instructions=entries.map(file=>({
     path:file.path,type:file.type,sha:file.sha,
     ...(snapshot.external?{source:"caller_reported",readWith:{action:"read_local_fixed_context",path:file.path,revision:snapshot.target.revision}}:{
     readWith:{tool:"governance_read_context",arguments:{repository:snapshot.target.repository,
       ...(snapshot.target.pullRequest ? {pullRequest:snapshot.target.pullRequest,expectedBaseRevision:snapshot.target.baseRevision} : {ref:snapshot.target.revision}),
       expectedRevision:snapshot.target.revision,path:file.path}}}),
   }));
+  return {instructions,instructionDiscovery};
 }
 
 async function projectVerification(input,snap,get,files) {
@@ -507,11 +522,13 @@ async function projectVerification(input,snap,get,files) {
 }
 
 export function getSkill(input) {
-  fields(input,["name","capabilities","capabilityStates","knownHashes","responseMode",...Object.keys(targetProperties)]);
+  fields(input,["name","task","capabilities","capabilityStates","knownHashes","responseMode",...Object.keys(targetProperties)]);
+  requireValue(input.task===undefined || tasks.includes(input.task) && taskWorkflows[input.task].primary===skillByName(input.name).id,
+    "Use task only for its primary skill, as returned in readWith.");
   requireValue(input.responseMode===undefined || ["compact","full"].includes(input.responseMode),"Use full or compact skill responseMode.");
   requireValue(input.knownHashes===undefined || Array.isArray(input.knownHashes) && input.knownHashes.length<=100 &&
     input.knownHashes.every(hash=>typeof hash==="string" && /^[a-f0-9]{64}$/.test(hash)),"Use known SHA-256 resource hashes.");
-  const skill = readGovernanceSkill(input.name,input.capabilities,input.capabilityStates);
+  const skill = readGovernanceSkill(input.name,input.capabilities,input.capabilityStates,input.task);
   if(input.knownHashes?.includes(skill.sha256)) {delete skill.content;skill.contentUnchanged=true;}
   if(input.knownHashes?.includes(skill.adapter.sha256)) {
     const {content,...adapter}=skill.adapter;skill.adapter={...adapter,contentUnchanged:true};
@@ -519,8 +536,8 @@ export function getSkill(input) {
     const {content,...adapter}=skill.adapter;skill.adapter={...adapter,contentOmitted:true};
   }
   skill.adapter.readWith={tool:"governance_read_resource",arguments:{path:skill.adapter.path}};
-  return {...skill,...(input.target !== undefined || input.repository !== undefined ? {target:normalizeTarget(input)} : {}),
-    executor:"calling_ai",instructions:"Read this complete Skill, then use the target context and your authorized tools. Follow the target repository's instructions. Record observed evidence and carry unresolved findings into the next checkpoint."};
+  return {...skill,...(input.task?{task:input.task}:{}),...(input.target !== undefined || input.repository !== undefined ? {target:normalizeTarget(input)} : {}),
+    executor:"calling_ai",instructions:"Read the complete original. Follow the scoped usage.mode, procedure and outputs within user authorization and target repository rules. A read_only task never authorizes edits described in the original. Record observed evidence and carry unresolved findings into the next checkpoint."};
 }
 
 async function readStackContext(input,snap,get,page,limit) {
@@ -651,7 +668,7 @@ export async function readContext(input,{github=githubClient()}={}) {
   const section=input.section ?? "overview";
   requireValue(["overview","files","discussion","history","ci","stack"].includes(section),"Choose overview, files, discussion, history, ci or stack.");
   if(section==="stack")return await readStackContext(input,snap,github,page,limit);
-  if (section === "overview") return {...snap,sourceRepository:snap.sourceRepository,instructions:await instructionFiles(snap,github),library:librarySummary};
+  if (section === "overview") return {...snap,sourceRepository:snap.sourceRepository,instructions:(await instructionFiles(snap,github)).instructions,library:librarySummary};
   if (section === "history") {
     requireValue(input.historyPath===undefined || typeof input.historyPath==="string" && input.historyPath.length<=500 &&
       !input.historyPath.startsWith("/") && !input.historyPath.includes("\\") && !input.historyPath.split("/").includes(".."),"Use a relative historyPath.");
@@ -792,15 +809,12 @@ function taskPlan(task,selected,additional=[]) {
     ids.splice(index<0?ids.length:index+(rule?.after?1:0),0,id);
   }
   const steps=ids.map(id=>{
-    const skill=skillByName(id),usage=skillUsage(id);
-    requireValue(!["explain","investigate","rationale","review"].includes(task) || usage.mode==="read_only",
+    const skill=skillByName(id),primary=id===selected.skill.id,usage=skillUsage(id,primary?task:undefined);
+    requireValue(!["explain","investigate","rationale","review","no_prose_audit"].includes(task) || usage.mode==="read_only",
       "Read-only tasks cannot add a skill that modifies the workspace or an external service.");
-    const book=id===selected.skill.id && definition.playbook ? playbookContracts[definition.playbook] : undefined;
-    return {skill:id,sha256:skill.sha256,readWith:{tool:"governance_get_skill",arguments:{name:id}},
-      ...usage,mode:book?.mode??usage.mode,requirements:[...new Set([...skill.requirements,...(book?.requirements??[])])],
-      outputs:{...(book?.outputs??(id===selected.skill.id&&definition.primaryOutputs?definition.primaryOutputs:usage.outputs)),
-        ...(id===selected.skill.id?definition.additionalOutputs:{}),...definition.additionalStepOutputs?.[id]},
-      readBefore:[...usage.readBefore,...(book?.readBefore??[]).map(path=>({path,readWith:{tool:"governance_read_resource",arguments:{path}}}))]};
+    const scoped=primary && definition.primary===id;
+    return {skill:id,sha256:skill.sha256,readWith:{tool:"governance_get_skill",arguments:{name:id,...(scoped?{task}:{})}},
+      ...usage,outputs:{...usage.outputs,...definition.additionalStepOutputs?.[id]}};
   });
   return {primarySkill:selected.skill.id,order:"read_and_start_order",steps,conditional:definition.conditional??[],
     instructions:"Read and start methods in the listed order, including every readBefore resource. The primary method owns execution phases: weave TDD, measurement audits, surface control and model checking into its baseline/implementation/verification phases, rather than completing each helper before starting the next method. Reuse artifacts across methods. Loading is not completion; record named outputs with evidence and the original skill sha256 after the corresponding phase actually runs."};
@@ -853,13 +867,14 @@ function validateSharedEvidence(evidence,steps=[]) {
 const auditCapabilities=["current_session_transcript","cross_vendor_models"];
 function completionLayers(result) {
   const {plan,checkpoint,execution}=result;
+  const evaluationSkill=taskWorkflows[result.task].playbook==="eval"?plan.primarySkill:undefined;
   const codePlan={...plan,steps:plan.steps.filter(step=>step.skill!=="pstack/show-me-your-work")};
   const codeSteps=(checkpoint.steps??[]).filter(step=>codePlan.steps.some(expected=>expected.skill===step.skill)).map(step=>
-    step.status==="blocked" && step.blockedOn==="audit" && codePlan.steps.find(expected=>expected.skill===step.skill).requirements.some(capability=>auditCapabilities.includes(capability))?
+    step.skill!==evaluationSkill && step.status==="blocked" && step.blockedOn==="audit" && codePlan.steps.find(expected=>expected.skill===step.skill).requirements.some(capability=>auditCapabilities.includes(capability))?
       {...step,status:"completed"}:step);
-  const codeRequired=new Set(codePlan.steps.flatMap(step=>step.requirements.filter(capability=>!auditCapabilities.includes(capability))));
+  const codeRequired=new Set(codePlan.steps.flatMap(step=>step.requirements.filter(capability=>step.skill===evaluationSkill || !auditCapabilities.includes(capability))));
   if(plan.verification?.required)codeRequired.add("command_execution");
-  const methods=reportCoverage(codePlan,codeSteps),missingCapabilities=(execution.missing??[]).filter(capability=>codeRequired.has(capability));
+  const methods=reportCoverage(codePlan,codeSteps,checkpoint.evidence),missingCapabilities=(execution.missing??[]).filter(capability=>codeRequired.has(capability));
   const stale=["context_changed","context_required"].includes(result.status);
   const status=stale?"unverified":methods.status!=="complete"?"methods_pending":missingCapabilities.length?"capability_required":
     result.requiredVerification.status==="failed" || result.verificationValidation?.status==="failed"?"failed":
@@ -894,7 +909,7 @@ function workflowResponse(result,input) {
       ...result.composition.missing.map(item=>({area:"composition",...item})),
       ...(result.verification?.status==="incomplete"?[{area:"context",reason:result.verification.reason??"verification_context_incomplete"}]:[]),
       ...(result.status==="context_changed"?[{area:"context",reason:"context_changed"}]:[])]};
-  result.responseMode=input.responseMode??(["status","record"].includes(input.action)?"compact":"full");
+  result.responseMode=workflowResponseMode(input);
   if(result.responseMode==="recovery")return makeRecoveryPackage(result);
   result.recovery={responseMode:"recovery",saveWith:["node","verify-project.mjs","--save-recovery","/absolute/ignored/recovery.json"],
     instructions:"Save after meaningful steps. Request responseMode=recovery for a standalone package, or pipe a checkpoint-bearing receipt to the shared runner; do not print both MCP representations."};
@@ -928,13 +943,33 @@ function workflowResponse(result,input) {
   return result;
 }
 
-function reportCoverage(plan,steps=[]) {
+function workflowResponseMode(input) {
+  return input.responseMode??(["status","record"].includes(input.action)?"compact":"full");
+}
+
+function reportCoverage(plan,steps=[],evidence=[]) {
   const missing=[];
   for(const expected of plan.steps) {
     const actual=steps.find(step=>step.skill===expected.skill);
     const outputs=Object.keys(expected.outputs).filter(name=>!actual?.outputs.some(output=>output.name===name));
+    let insufficientTrials=false;
+    if(expected.trials && actual) {
+      const seen=new Set();
+      for(const name of expected.trials.arms) {
+        const arm=actual.outputs.find(output=>output.name===name);
+        if(!arm)continue;
+        const references=[...(arm.evidence??[]),...(arm.evidenceRefs??[]).map(id=>evidence.find(item=>item.id===id).reference)];
+        const before=seen.size;
+        for(const ref of references)seen.add(ref.trim());
+        if(seen.size-before<expected.trials.replicates) {
+          insufficientTrials=true;
+          outputs.push(name);
+        }
+      }
+    }
     if(!actual || actual.status!=="completed" || actual.sha256!==expected.sha256 || outputs.length)
-      missing.push({skill:expected.skill,reason:!actual?"step_not_reported":actual.sha256!==expected.sha256?"skill_version_changed":actual.status!=="completed"?"step_blocked":"outputs_missing",outputs});
+      missing.push({skill:expected.skill,reason:!actual?"step_not_reported":actual.sha256!==expected.sha256?"skill_version_changed":
+        actual.status!=="completed"?"step_blocked":insufficientTrials?"insufficient_distinct_trials":"outputs_missing",outputs});
   }
   for(const step of steps) requireValue(plan.steps.some(expected=>expected.skill===step.skill),"Report only planned skills; add conditional skills with additionalSkills first.");
   for(const step of steps) requireValue(step.blockedOn!=="audit" || plan.steps.find(expected=>expected.skill===step.skill).requirements.some(capability=>auditCapabilities.includes(capability)),
@@ -1099,13 +1134,17 @@ export async function govern(input,options={}) {
   const selected=await selectWorkflow(input,snap,get,task);
   const additional=input.additionalSkills!==undefined ? input.additionalSkills : previous?.additionalSkills===undefined ? [] : previous.additionalSkills;
   const project=await projectVerification(input,snap,get,files);
-  if(project) project.plan.required=!["govern","explain","investigate","rationale"].includes(task);
+  if(project) project.plan.required=!["govern","explain","investigate","rationale","no_prose_audit"].includes(task);
   if(project && ["verify","maintain"].includes(task) && (selected.reason==="no_project_verification_in_searched_locations" || snap.external)) {
     selected.skill=skillByName("pstack/maintain-verification-skill");
     selected.reason="project_verification_index_found";
     selected.verification={...selected.verification,...(snap.external?{status:"complete",basis:"caller_supplied_project_index",reason:"project_verification_index_provided"}:{}),projectIndex:"governance.json"};
   }
   const plan=taskPlan(task,selected,additional);
+  const evaluation=taskWorkflows[task].playbook==="eval";
+  const discoverRules=workflowResponseMode(input)==="full" && (evaluation || plan.steps.some(step=>step.skill==="pstack/no-prose"));
+  const {instructions,instructionDiscovery}=await instructionFiles(snap,get,files,discoverRules);
+  if(instructionDiscovery)plan.instructionDiscovery=instructionDiscovery;
   const requiredChecks=[...(input.requiredChecks??previous?.requiredChecks??[])].sort();
   requireValue((previous?.requiredChecks??[]).every(check=>requiredChecks.includes(check)),"Preserve all user-required checks; replan cannot remove requiredChecks.");
   requireValue(action!=="replan" || !previous.project || previous.project.features.every(feature=>project?.checkpoint.features.includes(feature)),
@@ -1115,7 +1154,7 @@ export async function govern(input,options={}) {
       "Report this required evidence category in report.coverage; method reports do not satisfy it."}));
   if(project) plan.verification=project.plan;
   const versions=Object.fromEntries(plan.steps.map(step=>[step.skill,step.sha256]));
-  const stepContracts=Object.fromEntries(plan.steps.map(step=>[step.skill,fingerprint({sha256:step.sha256,outputs:step.outputs,requirements:step.requirements,readBefore:step.readBefore,
+  const stepContracts=Object.fromEntries(plan.steps.map(step=>[step.skill,fingerprint({sha256:step.sha256,mode:step.mode,trials:step.trials,outputs:step.outputs,requirements:step.requirements,readBefore:step.readBefore,
     playbook:step.skill===selected.skill.id?taskWorkflows[task].playbook:undefined})]));
   const verificationPath=input.verificationPath??previous?.verificationPath;
   const workspace=input.workspace??input.report?.execution?.workspace??previous?.workspace??previous?.execution?.workspace;
@@ -1146,9 +1185,11 @@ export async function govern(input,options={}) {
   if(requiredChecks.length)checkpoint.requiredChecks=requiredChecks;
   if(project) checkpoint.project=project.checkpoint;
   if(additional.length) checkpoint.additionalSkills=[...additional];
-  const capabilities=input.capabilities??(input.capabilityStates!==undefined?undefined:previous?.capabilities);
-  const capabilityStates=input.capabilityStates??(input.capabilities!==undefined?undefined:previous?.capabilityStates);
-  plan.execution=resolveExecution(plan.steps,input.capabilities,input.capabilityStates);
+  // A new evaluation report needs a current host declaration, even after resuming a capable checkpoint.
+  const currentCapabilities=input.capabilities??(evaluation && report && input.capabilityStates===undefined?[]:undefined);
+  const capabilities=currentCapabilities??(input.capabilityStates!==undefined?undefined:previous?.capabilities);
+  const capabilityStates=input.capabilityStates??(currentCapabilities!==undefined?undefined:previous?.capabilityStates);
+  plan.execution=resolveExecution(plan.steps,currentCapabilities,input.capabilityStates);
   if(capabilities!==undefined) checkpoint.capabilities=[...capabilities];
   if(capabilityStates!==undefined)checkpoint.capabilityStates=capabilityStates;
   if(workspace)checkpoint.workspace=workspace;
@@ -1177,7 +1218,14 @@ export async function govern(input,options={}) {
   if(checkpoint.execution?.workspace)delete checkpoint.workspace;
   if (retained?.coverage !== undefined) checkpoint.coverage=retained.coverage;
   if (retained?.checks !== undefined) checkpoint.checks=retained.checks;
-  const coverage=reportCoverage(plan,checkpoint.steps);
+  const execution=executionRequirements([...new Set([...plan.steps.flatMap(step=>step.requirements),
+    ...(project?.plan.required ? ["command_execution"] : [])])],capabilities,capabilityStates);
+  const evaluationBlocked=evaluation && plan.steps.find(step=>step.skill===plan.primarySkill).requirements.some(c=>execution.missing?.includes(c));
+  // Preserve partial evidence, but a later capability refresh alone cannot validate a blocked run.
+  if(report && evaluationBlocked && checkpoint.steps) {
+    checkpoint.steps=checkpoint.steps.map(step=>step.skill===plan.primarySkill?{...step,status:"blocked"}:step);
+  }
+  const coverage=reportCoverage(plan,checkpoint.steps,checkpoint.evidence);
   const requiredVerification=requiredCheckCoverage(requiredChecks,checkpoint);
   let verificationValidation;
   try { verificationValidation=executionCoverage(project?.plan,checkpoint.execution); }
@@ -1189,9 +1237,7 @@ export async function govern(input,options={}) {
     requiredChecks.length || project?.plan.required?"complete":"methods_only",
     scope:"declared_requirements_only",methods:coverage.status,requiredVerification:requiredVerification.status,
     projectVerification:verificationValidation?.status??"not_configured",source:"caller_reported",independentlyVerified:false};
-  const execution=executionRequirements([...new Set([...plan.steps.flatMap(step=>step.requirements),
-    ...(project?.plan.required ? ["command_execution"] : [])])],capabilities,capabilityStates);
-  if(input.capabilities===undefined && input.capabilityStates===undefined && (capabilities!==undefined || capabilityStates!==undefined)) {
+  if(currentCapabilities===undefined && input.capabilityStates===undefined && (capabilities!==undefined || capabilityStates!==undefined)) {
     execution.evidence="checkpoint_capabilities";
     // Keep unresolved gaps, but do not promote historical availability to a current declaration.
     if(execution.status==="reported_available") execution.status="unreported";
@@ -1211,7 +1257,9 @@ export async function govern(input,options={}) {
     ...(changed || action==="replan" ? {previousCheckpoint:previous,previousCoverage:"unverified"} : {}),
     ...(action==="replan"?{replan:checkpoint.replan}:{}),
     ...(report ? {reportSource:"caller_reported"} : {}),reportValidation:coverage,...(verificationValidation?{verificationValidation}:{}),plan,
-    instructions:await instructionFiles(snap,get,files),library:librarySummary,skills:plan.steps.map(step=>skillByName(step.skill)),task,execution,
+    instructions,
+    library:librarySummary,skills:plan.steps.map(step=>({...skillByName(step.skill),mode:step.mode,inputs:step.inputs,
+      requirements:step.requirements,requiredOutputs:Object.keys(step.outputs)})),task,execution,
     routing:{reason:selected.reason,primarySkill:selected.skill.id,...(selected.playbook?{playbook:selected.playbook}:{})},
     ...(selected.verification?{verification:selected.verification}:{}),
     next:coverage.status==="complete" ? pendingChecks.length ? {action:"execute_required_check",check:pendingChecks[0].check,status:pendingChecks[0].status,
@@ -1219,8 +1267,10 @@ export async function govern(input,options={}) {
         instructions:"Resolve preflight blockers, execute check/chart with the intended source, then record the result and evidence; status does not complete this check."}: {})} :
       verificationValidation && !["complete","not_required"].includes(verificationValidation.status) ?
       {action:"execute_project_verification",identity:project.plan.identity,missing:verificationValidation.missing,failed:verificationValidation.failed} : null :
-      {tool:"governance_get_skill",arguments:{name:coverage.missing[0]?.skill??plan.steps[0].skill,repository:snap.target.repository,
-      ...(input.capabilities!==undefined?{capabilities:input.capabilities}:{}),
+      {tool:"governance_get_skill",...(evaluationBlocked?{instructions:"Resolve execution.missing, complete the required trials and resubmit the report with current capabilities."}:{}),
+      arguments:{...(plan.steps.find(step=>step.skill===coverage.missing[0]?.skill)??plan.steps[0]).readWith.arguments,repository:snap.target.repository,
+      ...(currentCapabilities!==undefined?{capabilities:currentCapabilities}:{}),
+      ...(input.capabilityStates!==undefined?{capabilityStates:input.capabilityStates}:{}),
       ...(snap.target.pullRequest ? {pullRequest:snap.target.pullRequest} : {ref:snap.target.revision})}},
     workflow:[snap.external?"Read instructions, source and the fixed head/base diff with the caller's authorized local tools; preserve external provenance.":
       "Read repository instructions and relevant source with governance_read_context.",

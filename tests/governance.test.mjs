@@ -877,6 +877,8 @@ test("situation discovery separates neighbouring methods in Chinese and English"
     ["审查并交付","deliver","cursor-team-kit/review-and-ship"],
     ["技术文档","deliver","pstack/technical-writing"],
     ["精简代理指令","implement","pstack/no-prose"],
+    ["指令审计","understand","pstack/no-prose"],
+    ["no_prose_eval","verify","pstack/no-prose"],
     ["AGENTS.md","implement","pstack/no-prose"],
     ["blinded ablation","verify","pstack/no-prose"],
     ["技能评测","verify","pstack/poteto-mode"],
@@ -921,27 +923,143 @@ test("ranked search remains deterministic, paginated and validates phase filters
   assert.throws(()=>listSkills({phase:["review"]}));
 });
 
-test("no-prose requires explicit workspace changes and resolves its enforcement and eval prerequisites",async()=> {
+test("no-prose separates enforcement and an evidenced early stop from the blinded evaluation",async()=> {
   const id="pstack/no-prose",skill=getSkill({name:id,capabilities:[]});
   assert.equal(skill.invocation,"explicit");
   assert.equal(skill.mode,"workspace_write");
   assert.deepEqual(skill.execution.missing,["command_execution"]);
-  assert.deepEqual(skill.requiredOutputs,["claim_inventory","enforcement_evidence","pruning_decision"]);
+  assert.deepEqual(skill.requiredOutputs,["claim_inventory","enforcement_evidence","early_stop"]);
   const state=fixture(),options={github:state.get},input={repository:state.repository,additionalSkills:[id]};
   await assert.rejects(govern({...input,task:"review"},options),/Read-only/);
   const {plan}=await govern({...input,task:"correct"},options);
   const dependencies=plan.execution.dependencies.filter(d=>d.requiredBy.includes(id));
   const principle=dependencies.find(d=>d.path==="pstack/skills/principle-encode-lessons-in-structure/SKILL.md");
   assert.equal(principle.readWith.tool,"governance_get_skill");
-  const book=dependencies.find(d=>d.path==="pstack/skills/poteto-mode/playbooks/eval.md");
-  assert.equal(book.readWith.tool,"governance_read_resource");
+  assert.ok(!dependencies.some(d=>d.path.endsWith("/eval.md")));
+  const target={repository:state.repository,capabilities:["command_execution"]};
+  const start=await govern({...target,task:"no_prose"},options);
+  const outputs=skill.requiredOutputs.map(name=>({name,summary:"Only short operational rules remain",evidence:["audit/"+name]}));
+  const record=outputs=>govern({...target,action:"record",checkpoint:start.checkpoint,
+    report:{summary:"Structural checks",steps:[{skill:id,sha256:skill.sha256,status:"completed",outputs}]}},options);
+  assert.deepEqual((await record(outputs.slice(0,2))).reportValidation.missing[0].outputs,["early_stop"]);
+  const saved=await record(outputs);
+  assert.equal(saved.status,"caller_reported");
+  const change=await govern({...target,action:"replan",task:"no_prose_eval",checkpoint:saved.checkpoint,
+    replanReason:"Remaining prose needs a blinded comparison"},options);
+  assert.deepEqual(change.replan.modified,[id]);
+  assert.deepEqual(change.replan.reused,[]);
+  assert.equal(change.execution.status,"capability_required");
+  assert.equal(change.next.arguments.task,"no_prose_eval");
+});
+
+test("instruction audits bind nested rules to the target and stay read-only through skill lookup and resume",async()=> {
+  const state=fixture(),options={github:state.get},task="no_prose_audit";
+  const paths=["CLAUDE.md","lib/AGENTS.md",".cursor/rules/ui.mdc",".codex/skills/style/SKILL.md",".agents/skills/build/SKILL.md"];
+  for(const path of [...paths,".cursor/agent-transcripts/private.json","src/main.js"])state.projectSkills[path]="fixture";
+  const input={repository:state.repository,task,capabilities:[],pullRequest:state.pullRequest};
+  const start=await govern({...input,action:"start"},options);
+  const [step]=start.plan.steps;
+  assert.equal(step.mode,"read_only");
+  assert.equal(start.skills[0].mode,"read_only");
+  assert.deepEqual(start.execution.required,["repository_read"]);
+  assert.deepEqual(getSkill(start.next.arguments).usage.outputs,step.outputs);
+  assert.equal(getSkill(step.readWith.arguments).mode,"read_only");
+  assert.deepEqual(Object.keys(step.outputs),["claim_inventory","audit_findings"]);
+  assert.ok(state.calls.includes(`repos/${state.repository}/git/trees/${state.revision}?recursive=1`));
+  assert.equal(start.plan.instructionDiscovery.matches,paths.length);
+  for(const path of paths) {
+    const args=start.instructions.find(file=>file.path===path).readWith.arguments;
+    assert.equal(args.expectedRevision,state.revision);
+    assert.equal(args.expectedBaseRevision,state.baseRevision);
+    assert.equal((await readContext(args,options)).content,"fixture");
+  }
+  assert.ok(!start.instructions.some(file=>file.path.includes("private.json")));
+  state.truncated=true;
+  const resumed=await govern({repository:state.repository,pullRequest:state.pullRequest,action:"resume",checkpoint:start.checkpoint},options);
+  assert.equal(resumed.plan.instructionDiscovery.truncated,true);
+  assert.deepEqual(resumed.next.arguments.task,task);
+  state.calls.length=0;
+  const recorded=await govern({...input,action:"record",checkpoint:start.checkpoint,report:{summary:"Partial inventory"}},options);
+  assert.equal(recorded.status,"report_incomplete");
+  assert.ok(!state.calls.some(path=>path.includes("/git/trees/")));
+  state.truncated=false;
+  for(let i=0;i<100;i++)state.projectSkills["pkg"+i+"/AGENTS.md"]="nested";
+  const bounded=await govern(input,options);
+  assert.equal(bounded.plan.instructionDiscovery.truncated,true);
+  assert.equal(bounded.plan.instructionDiscovery.matches,paths.length+100);
+  assert.equal(bounded.instructions.length,103);
+  await assert.rejects(govern({...input,additionalSkills:["pstack/no-comments"]},options),/Read-only/);
+  assert.throws(()=>getSkill({name:"pstack/correct",task}),/primary skill/);
+});
+
+test("Eval uses host evidence and no-prose requires distinct trial references across all three arms",async()=> {
+  const input={repository:"example/eval",externalContext:{revision:"9".repeat(40),evidence:["local/list"],
+    files:[{path:".claude/skills/dev/SKILL.md",content:"project rules"}]}};
+  const capabilities=["command_execution","subagents","multiple_models","current_session_transcript"];
+  const paired=await govern({...input,task:"eval",capabilities});
+  assert.equal(paired.execution.status,"reported_available");
+  assert.equal(paired.plan.execution.dependencies.find(d=>d.path==="pstack/skills/poteto-mode/SKILL.md").readWith.arguments.task,"eval");
+  assert.equal(paired.routing.playbook.arguments.path,"pstack/skills/poteto-mode/playbooks/eval.md");
+  assert.deepEqual(getSkill(paired.next.arguments).usage.outputs,paired.plan.steps[0].outputs);
+  const start=await govern({...input,task:"no_prose_eval",capabilities});
+  assert.equal(start.status,"capability_required");
+  assert.deepEqual(start.execution.missing,["cross_vendor_models"]);
+  assert.equal(start.instructions[0].readWith.action,"read_local_fixed_context");
+  assert.equal(start.plan.instructionDiscovery.source,"caller_files");
+  assert.ok(start.plan.execution.mappings.some(m=>m.capability==="cross_vendor_models" && m.required && m.status==="unavailable"));
+  const [step]=start.plan.steps,skill=getSkill(step.readWith.arguments);
+  assert.deepEqual(skill.requiredOutputs,Object.keys(step.outputs));
+  assert.deepEqual(skill.requirements,start.execution.required);
+  const book=start.plan.execution.dependencies.find(d=>d.path===start.routing.playbook.arguments.path);
   assert.equal(book.sha256,readResource(book.readWith.arguments).sha256);
+  assert.ok(start.plan.execution.dependencies.some(d=>d.path==="pstack/skills/arena/SKILL.md"));
+  const outputs=skill.requiredOutputs.map(name=>({name,summary:name,evidence:step.trials.arms.includes(name)?
+    [1,2,3].map(i=>"trace/"+name+"#"+i):["audit/"+name]}));
+  const report={summary:"Blinded comparison",steps:[{skill:step.skill,sha256:step.sha256,status:"completed",outputs}]};
+  const request={...input,action:"record",checkpoint:start.checkpoint,report};
+  const unavailable=await govern({...request,capabilities});
+  assert.equal(unavailable.status,"capability_required");
+  assert.equal(unavailable.receipt.audit.status,"blocked");
+  assert.equal(unavailable.reportValidation.status,"incomplete");
+  assert.equal(unavailable.completion.status,"methods_pending");
+  assert.equal(unavailable.next.arguments.task,"no_prose_eval");
+  assert.match(unavailable.next.instructions,/resubmit/);
+  capabilities.push("cross_vendor_models");
+  const refreshed=await govern({...input,capabilities,action:"status",checkpoint:unavailable.checkpoint});
+  assert.equal(refreshed.reportValidation.status,"incomplete");
+  const complete=await govern({...request,capabilities});
+  assert.equal(complete.status,"caller_reported");
+  assert.equal(complete.receipt.audit.status,"complete");
+  assert.equal(complete.independentlyVerified,false);
+  const undeclared=await govern({...request,checkpoint:complete.checkpoint});
+  assert.equal(undeclared.status,"capability_required");
+  assert.equal(undeclared.receipt.codeGovernance.status,"methods_pending");
+  assert.equal(report.steps[0].status,"completed");
+  const explicitlyBlocked=structuredClone(report);
+  Object.assign(explicitlyBlocked.steps[0],{status:"blocked",blockedOn:"audit"});
+  const held=await govern({...request,capabilities,report:explicitlyBlocked});
+  assert.equal(held.receipt.codeGovernance.status,"methods_pending");
+  const third=outputs.find(out=>out.name==="minimal_root");
+  delete third.evidence;
+  third.evidenceRefs=["r1","r2","r3"];
+  report.evidence=third.evidenceRefs.map(id=>({id,reference:"trace/"+id,summary:id,kind:"result"}));
+  assert.equal((await govern({...request,capabilities})).status,"caller_reported");
+  report.evidence[2].reference="trace/full_instructions#1";
+  const reused=await govern({...request,capabilities});
+  assert.equal(reused.status,"report_incomplete");
+  assert.equal(reused.reportValidation.missing[0].reason,"insufficient_distinct_trials");
+  assert.deepEqual(reused.reportValidation.missing[0].outputs,["minimal_root"]);
+  assert.equal(reused.next.arguments.task,"no_prose_eval");
+  outputs.splice(outputs.findIndex(out=>out.name==="blind_judgment"),1);
+  assert.ok((await govern({...request,capabilities})).reportValidation.missing[0].outputs.includes("blind_judgment"));
 });
 
 test("Lean statechart discovery exposes its complete interpreter pack and separate verification boundary",()=> {
   const skill=getSkill({name:"pstack/statechart"});
   assert.equal(skill.source.version,"0.15.51");
   assert.match(skill.content,/Copy the Lake package into a temporary folder/);
+  assert.match(skill.usage.caveats.join("\n"),/复制到临时目录/);
+  assert.match(skill.usage.caveats.join("\n"),/<style>.*<svg>/);
   assert.match(readResource({path:"references/render.md",relativeTo:skill.path}).content,/first inside the root .*<svg>/);
   assert.match(skill.content,/FILE\.lean THEOREM/);
   assert.match(skill.usage.caveats.join("\n"),/4\.34\.1.*4\.36\.0/);
@@ -1259,6 +1377,19 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.equal((await rpc("resources/read",{uri:book.uri})).result.contents[0].text,book.content);
   const prose=await call("governance_get_skill",{name:"pstack/no-prose"});
   assert.equal(prose.invocation,"explicit");
+  const skillSchema=descriptors.find(tool=>tool.name==="governance_get_skill").inputSchema;
+  for(const task of ["no_prose_audit","no_prose","no_prose_eval","eval"]) {
+    assert.ok(skillSchema.properties.task.enum.includes(task));
+    assert.ok(workflowSchema.properties.task.enum.includes(task));
+    const args={...request,task,capabilities:["command_execution"]};
+    const run=await call("governance_workflow",args);
+    assert.deepEqual(run,await (await post("workflow",args)).json());
+    const scoped=await call("governance_get_skill",{...run.next.arguments,knownHashes:[prose.sha256]});
+    assert.equal(scoped.mode,task==="no_prose_audit"?"read_only":"workspace_write");
+    assert.equal(scoped.contentUnchanged,task==="eval"?undefined:true);
+    assert.deepEqual(scoped.usage.outputs,run.plan.steps[0].outputs);
+    assert.deepEqual(scoped.execution.missing,run.execution.missing);
+  }
   const evaluation=await call("governance_read_resource",{path:"../poteto-mode/playbooks/eval.md",relativeTo:prose.path});
   assert.equal(evaluation.source.revision,prose.source.revision);
   assert.match(evaluation.content,/negative-control task/);

@@ -79,6 +79,14 @@ url = "https://governance-mcp.vercel.app/api/mcp"
 
 跨模块职责、依赖或状态所有权迁移使用 `task=architecture_refactor`；只读架构分析和局部重构按各自范围选择方法。必跑远程 Lean 的任务开始时声明 `requiredChecks:["remote_lean"]`。详见[架构治理主线](docs/skill-usage.md#架构治理与重构)和[技能调用指南](docs/skill-usage.md)。
 
+要盘点项目中的 `AGENTS.md`、`CLAUDE.md`、规则和技能，可以先启动只读任务。将返回的 `next.arguments` 原样传给 `governance_get_skill`，保留只读范围。
+
+```json
+{"name":"governance_workflow","arguments":{"repository":"owner/repo","task":"no_prose_audit","action":"start","capabilities":[]}}
+```
+
+获准精简时用 `no_prose` 将规则落实为检查。剩余文字需要三组盲测时转入 `no_prose_eval`。一般技能或提示词的配对评测用 `eval`。详见[指令审计与评测](docs/governance-workflow.md#指令审计与评测)。
+
 ## 工具入口
 
 | 工具 | 用途 |

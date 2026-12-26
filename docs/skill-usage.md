@@ -66,13 +66,17 @@ task表保留粗任务的最低组合；具体技能可独立发现和加载，�
 | maintain | 行为验证维护 | pstack/how → 发现后选择创建或维护 | feature_source_coverage、live_feature_coverage、drift_classification、cleanup_evidence、maintenance_outcome |
 | formal_verify | 形式验证 | pstack/how → 发现后选择创建或维护 | formal_target_selection、formal_property、tool_choice、code_mapping、scope_limits、generated_skill、mutation_evidence、verification_verdict |
 | formal_maintain | 形式验证维护 | pstack/how → 发现后选择创建或维护 | covered_changes、change_classification、verification_updates、mutation_evidence、counterexamples、maintenance_outcome、sync_revision |
+| no_prose_audit | 只读盘点代理指令 | pstack/no-prose | claim_inventory、audit_findings |
+| no_prose | 将指令落实为检查 | pstack/no-prose | claim_inventory、enforcement_evidence、early_stop |
+| eval | 评测技能或提示词 | pstack/poteto-mode 和 Eval | preregistration、paired_runs、probe_results、transcript_audit、pruning_decision |
+| no_prose_eval | 三组盲测剩余指令 | pstack/no-prose 和 Eval | eval 的五项及 claim_inventory、enforcement_evidence、full_instructions、domain_only、minimal_root、blind_judgment |
 | correct | 重复错误纠正 | pstack/why → pstack/correct | mistake_classes、enforcement_choice、historical_failure_proof、rule_enforcement_table |
 
 how 的 source_map、runtime_flow、boundaries、gaps 是源码调研底线；why 的 decision_history、tradeoffs、inferences、record_gaps 是历史调研底线。没有发现或没有历史记录也要明确写出，并引用真实读取结果。
 
 计划顺序是读取和启动顺序，不要求把每个辅助技能完整执行结束后才启动主方法。主playbook拥有执行阶段：TDD的先红后绿、benchmark-checklist的前后测量和statechart的模型运行嵌入对应阶段，阶段结束后再记录其产物。
 
-why 只在动机、回归、防御逻辑或历史契约问题触发。architect 在新增功能和架构重构必需，在跨函数边界等分支触发；大型或争议设计再进入arena。界面/终端行为应分别加入control-ui/control-cli。条件在 plan.conditional 返回；命中后用 additionalSkills 加入计划，使对应能力和产物也成为必需。review/investigate/explain/rationale 拒绝加入会修改工作区或外部系统的技能。
+why 只在动机、回归、防御逻辑或历史契约问题触发。architect 在新增功能和架构重构必需，在跨函数边界等分支触发；大型或争议设计再进入arena。界面/终端行为应分别加入control-ui/control-cli。条件在 plan.conditional 返回；命中后用 additionalSkills 加入计划，使对应能力和产物也成为必需。review/investigate/explain/rationale/no_prose_audit 拒绝加入会修改工作区或外部系统的技能。
 
 verify-this 与playbook共享同一组baseline/treatment工件，不重复启动测量。既有验证技能必须实际执行：发现正文不是验证通过。形式验证必须记录覆盖代码、边界、破坏变体和sync commit，阻塞时不推进同步提交。
 
@@ -459,20 +463,19 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 
 ### pstack/no-prose
 
-用户明确要求精简代理指令时，用 `governance_get_skill` 读取 `{"name":"pstack/no-prose"}`。在允许修改的工作流里，也可以显式加入 `additionalSkills:["pstack/no-prose"]`。普通审查和全面清理都不会自动加入这一步。
+仅在用户明确要求审计或精简代理指令时使用。按工作流返回的 `readWith` 传入技能名和任务，先读[把经验落实为检查](../pstack/skills/principle-encode-lessons-in-structure/SKILL.md)。普通审查和全面清理都不会自动加入这一步。
 
-- 输入为指定的指令文件或目录及可修改范围。基础能力为 `repository_read` 和 `command_execution`，执行边界为 `workspace_write`。仅获审计授权时只报告发现。
-- 先读[把经验落实为检查](../pstack/skills/principle-encode-lessons-in-structure/SKILL.md)和 [Eval](../pstack/skills/poteto-mode/playbooks/eval.md)。逐条核对现有保障，新增检查要能拒绝真实违规。保留尚无可靠替代机制的运行、安全和政策约束。
-- 若无文字剩余，或单个短文件只剩无法编码的简短操作或政策约束，可直接结束。其余需要评测的文字，先定裁剪阈值，在相同任务上分别使用完整指令、仅领域指令、最少根指令，每组独立运行 3 次。
-- 完整盲测另需 `subagents`、`current_session_transcript`、`cross_vendor_models`。只核对本次获准的运行记录，检查实际读取和组间泄漏。缺少条件时标明阻塞并保留待评文字。
-- 最低产物包括逐条清单 `claim_inventory`、检查证据 `enforcement_evidence`、取舍依据 `pruning_decision`。最后一项记录提前结束的理由，或三组的分数分布、探针通过率、未读文件和泄漏情况。
+- **只读盘点**用 `no_prose_audit`，仅需 `repository_read`。记录已读文件和未覆盖范围，逐条区分已有保障、可转为检查和依赖判断的规则。只列证据和建议。
+- **落实检查**用 `no_prose`，另需 `command_execution` 和工作区修改授权。用真实违规及修复后的结果验证检查，再删除已覆盖的文字。仅在无剩余文字或单个短文件只剩无法编码的简短操作或政策约束时报告 `early_stop`。其它情况保留待评文字，按授权转入盲测。
+- **三组盲测**用 `no_prose_eval`。在下述 Eval 能力之外还需 `cross_vendor_models`。先定裁剪阈值，选择 1–2 个真实任务，完整指令、仅领域指令、最少根指令各隔离运行 3 次。核对实际读取、未读文件、退出及泄漏。先跑探针，再由另一厂商的模型交换呈现顺序盲评匿名产物。报告分数分布、探针通过率和字节变化。缺少条件时标明阻塞并保留待评文字。
+
+三种任务的最低产物见上表。调用和试验记录格式见[指令审计与评测](governance-workflow.md#指令审计与评测)。
 
 ### pstack/poteto-mode
 
 - 输入：用户目标、任务种类和可检查成功标准；当前宿主工具、授权、模型及仓库规范。
-- 检索“技能评测”或 `eval` 后，用 `governance_read_resource` 读取 `{"path":"playbooks/eval.md","relativeTo":"pstack/skills/poteto-mode/SKILL.md"}`。先冻结判据，设置同任务、同模型的配对对照，必要时加负对照。先看确定性检查，有主观维度再盲评。保留未按分组执行的样本，先报告全部分配结果。
-- 能力：repository_read；执行边界：read_only。
-- 配套必读：无额外文件。
+- 评测技能或提示词用 `task=eval`。按计划读取 [Eval](../pstack/skills/poteto-mode/playbooks/eval.md)、[worker](../pstack/skills/poteto-mode/worker.md) 和 [arena](../pstack/skills/arena/SKILL.md)，使用 `command_execution`、`subagents`、`multiple_models` 和 `current_session_transcript` 在隔离目录中运行。先冻结判据，设置同任务、同模型的配对对照，必要时加负对照。先看确定性检查，有主观维度再做跨厂商盲评。先报告全部分配结果，再单列遵循分组的样本。
+- 基础路由仅读取仓库，无额外必读文件。具体任务的模式、资料和产物以 `readWith` 返回的合约为准。
 - 调用：识别用户任务并读取最窄适用playbook。 将其步骤转成实际计划，读取实际触发的依赖技能与原则。 按宿主工具执行已授权工作并复用验证证据。 以结果为中心报告实际取舍和未完成项。
 - 最低产物：`selected_playbook`：具体选中的任务playbook及理由；`task_plan`：来自实际playbook的步骤和完成判据；`data_shape`：写代码前选定的现有或最简数据形状；`principles_applied`：确实读取并改变具体决策的原则及证据；`verification_evidence`：实际表面上的结果和未验证项。
 - 限制：这是路由器的基础合约；选定任务后必须合并对应playbook和实际子技能能力，不得仅以repository_read宣称fix等任务能力齐全。 常规任务分别读playbooks/investigation.md、bug-fix.md、feature.md、refactoring.md或perf-issue.md；路径前缀均为pstack/skills/poteto-mode/。 直接spawn代理时必读pstack/skills/poteto-mode/worker.md；使用其专用角色时读pstack/agents/poteto-agent.md。 上游setup-pstack已从本服务删除，不提供全局模型配置；不猜模型slug，不写用户全局配置。 上游/loop、/create-skill、/automate和专用shipping等是宿主外部能力；本服务不因原文提及而承诺支持。 开PR仅用户授权交付时读取playbooks/opening-a-pr.md并增加git_write/github_write；不从原文结尾推出发布授权。
@@ -516,7 +519,7 @@ node 'C:\skills\statechart\scripts\statechart.ts' 'C:\scratch\proof-copy\Main.le
 
 Lean 退出 0 表示指定定理的图表审计无发现，1 为审计发现，2 为参数、版本或内部检查错误，取消为 130/143。审计只看目标，可能忽略其他声明的编译错误，仍须独立 build 和公理核验；本地使用 `STATECHART_LEAN_REPLAY` 或 `STATECHART_LEAN_EXTRACT_CMD` 的结果必须标明来源，不作为本次真实 Lean 编译证据。远程 chart 不接受这类注入；原有远程 check 使用 4.36.0，两种固定版本不可互换，也不为画图更改项目 pin。
 
-Lean 提取会运行元程序、初始化器及 `lake setup-file`，可能写 `.lake/` 和 `lake-manifest.json`；不受信任项目在隔离环境执行。Windows 的 mise 自动安装不受此版本支持，需已有 Lean/Lake 或显式 `LEAN_SYSROOT`。TLA+ 仍需 Java、TLC 和 TypeScript 运行时。图片渲染按 [render.md](../pstack/skills/statechart/references/render.md) 使用 Pele；缺工具应记录未渲染。
+Lean 提取会运行元程序、初始化器及 `lake setup-file`。先将 Lake 项目复制到临时目录，避免更改原项目的 `.lake/` 和 `lake-manifest.json`。不受信任项目还须隔离执行。Windows 的 mise 自动安装不受此版本支持，需已有 Lean/Lake 或显式 `LEAN_SYSROOT`。TLA+ 仍需 Java、TLC 和 TypeScript 运行时。图片渲染按 [render.md](../pstack/skills/statechart/references/render.md) 在客户端使用 Pele，将 `<style>` 放在根 `<svg>` 内首位。仅取得远程图表源码时记录未渲染。
 
 ### pstack/swarm
 
