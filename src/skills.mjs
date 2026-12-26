@@ -8,7 +8,7 @@ const contracts = JSON.parse(readFileSync(new URL("../skill-contracts.json",impo
 export const taskWorkflows = contracts.tasks;
 export const playbookContracts = contracts.playbooks;
 export const skillPhases = ["understand","design","implement","verify","review","deliver"];
-export const skillDiscoveryInstructions = "When choosing a method for code explanations, design, fixes, reviews, verification, CI or PR delivery, browse governance_list_skills with kind=skill, responseMode=compact and the current phase. Compare selection.useWhen, notWhen and related before loading the original by its returned id with governance_get_skill. Use how for current code flow, why for historical rationale, verify-this for a known claim, arena for competing candidates, and swarm for parallel slices. Explicit comprehensive cleanup uses task=repository_cleanup led by figure-it-out; first use or read-only whole-repository scanning alone does not select it. Cross-module architecture migrations use task=architecture_refactor; interpret scope, depth and delivery cadence separately. Recheck helpers when the situation or phase changes; use additionalSkills to add applicable methods to a workflow. Short Chinese/English queries help locate candidates; scores are lexical matches, not a selection or authorization. Omit query if no candidate fits. Principles supplement matching methods, not every task.";
+export const skillDiscoveryInstructions = "When choosing a method for code explanations, design, fixes, reviews, verification, CI or PR delivery, browse governance_list_skills with kind=skill, responseMode=compact and the current phase. Compare selection.useWhen, notWhen and related before loading the original by its returned id with governance_get_skill. Use how for current code flow, why for historical rationale, verify-this for a known claim, arena for competing candidates, and swarm for parallel slices. Explicit comprehensive cleanup uses task=repository_cleanup led by figure-it-out; first use or read-only whole-repository scanning alone does not select it. Cross-module architecture migrations use task=architecture_refactor; interpret scope, depth and delivery cadence separately. For explicit instruction work use no_prose_audit for read-only inventory, no_prose for enforcement and no_prose_eval for blinded ablation. Use eval for paired skill or prompt comparisons. Keep the task in readWith when loading a workflow skill. Recheck helpers when the situation or phase changes; use additionalSkills to add applicable methods to a workflow. Short Chinese/English queries help locate candidates; scores are lexical matches, not a selection or authorization. Omit query if no candidate fits. Principles supplement matching methods, not every task.";
 const ownedPaths={
   "governance/README.md":"docs/README.md",
   "governance/development.md":"docs/development.md",
@@ -149,18 +149,25 @@ export function executionRequirements(required,capabilities,states) {
   return {status:unavailable.length ? "capability_required" : "reported_available",required,missing:unavailable,details,
     evidence:"caller_reported_capabilities"};
 }
-export function skillUsage(name) {
-  const skill=skillByName(name),contract=contracts.skills[skill.id];
-  return {...contract,readBefore:contract.readBefore.map(path=>{
-    const dependency=skillCatalog.find(s=>s.path===path);
-    return {path,readWith:dependency ? {tool:"governance_get_skill",arguments:{name:dependency.id}} :
-      {tool:"governance_read_resource",arguments:{path}}};
-  })};
+export function skillUsage(name,task) {
+  const skill=skillByName(name),definition=taskWorkflows[task];
+  const contract={...contracts.skills[skill.id],...definition?.usage};
+  const book=playbookContracts[definition?.playbook];
+  const paths=new Set([...contract.readBefore,...(book?.readBefore??[])]);
+  return {...contract,mode:book?.mode??contract.mode,
+    requirements:[...new Set([...contract.requirements,...(book?.requirements??[])])],
+    outputs:{...(book?.outputs??definition?.primaryOutputs??contract.outputs),...definition?.additionalOutputs},
+    readBefore:[...paths].map(path=>{
+      const dependency=skillCatalog.find(s=>s.path===path);
+      return {path,readWith:dependency ? {tool:"governance_get_skill",arguments:{name:dependency.id}} :
+        {tool:"governance_read_resource",arguments:{path}}};
+    })};
 }
-export function readGovernanceSkill(name,capabilities,states) {
-  const skill=skillByName(name);
-  return {...skill,content:fileBytes(skill.path).toString("utf8"),format:"markdown",libraryVersion,
-    usage:skillUsage(skill.id),execution:executionRequirements(skill.requirements,capabilities,states),adapter:clientAdapter,
+export function readGovernanceSkill(name,capabilities,states,task) {
+  const skill=skillByName(name),usage=skillUsage(skill.id,task);
+  return {...skill,mode:usage.mode,inputs:usage.inputs,requirements:usage.requirements,requiredOutputs:Object.keys(usage.outputs),
+    content:fileBytes(skill.path).toString("utf8"),format:"markdown",libraryVersion,
+    usage,execution:executionRequirements(usage.requirements,capabilities,states),adapter:clientAdapter,
     resources:{path:posix.dirname(skill.path),readWith:{tool:"governance_read_resource",arguments:{path:posix.dirname(skill.path)}}}};
 }
 
@@ -177,9 +184,10 @@ export function resolveExecution(steps,capabilities,states) {
       dependency={path,sha256:record.sha256,bytes:record.bytes,readWith:resource.readWith,requiredBy:[],integrity:"verify_on_read"};
       dependencies.set(path,dependency);
     }
+    if(resource.readWith.arguments.task)dependency.readWith=resource.readWith;
     if(!dependency.requiredBy.includes(requiredBy))dependency.requiredBy.push(requiredBy);
     const skill=skillCatalog.find(skill=>skill.path===path);
-    if(skill)for(const prerequisite of skillUsage(skill.id).readBefore)visit(prerequisite,requiredBy);
+    if(skill && skill.id!==requiredBy)for(const prerequisite of skillUsage(skill.id).readBefore)visit(prerequisite,requiredBy);
   };
   for(const step of steps) {
     visit({path:skillByName(step.skill).path,readWith:step.readWith},step.skill);

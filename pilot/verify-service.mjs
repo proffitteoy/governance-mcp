@@ -207,10 +207,18 @@ try {
       const page=await call("governance_list_skills",{offset,limit:30});
       catalog.push(...page.skills);library=page.library;offset=page.nextOffset;
     } while(offset!==null);
-    assert.equal(catalog.length,65);
-    assert.equal(new Set(catalog.map(s=>s.id)).size,65);
-    assert.equal(library.skills,65);assert.equal(library.automations,0);
+    assert.equal(catalog.length,66);
+    assert.equal(new Set(catalog.map(s=>s.id)).size,catalog.length);
+    assert.equal(library.skills,catalog.length);assert.equal(library.automations,0);
+    assert.equal(catalog.find(s=>s.id==="pstack/no-prose")?.invocation,"explicit");
     assert.equal(library.plugins.length,4);
+    const audit=await call("governance_workflow",{target:serviceIdentity.repository,task:"no_prose_audit",capabilities:[]});
+    assert.equal(audit.plan.instructionDiscovery.source,"github_tree");
+    assert.equal((await call("governance_get_skill",audit.next.arguments)).mode,"read_only");
+    const ablation=await call("governance_workflow",{target:serviceIdentity.repository,task:"no_prose_eval",capabilities:["command_execution"]});
+    assert.equal(ablation.status,"capability_required");
+    assert.ok(ablation.execution.missing.includes("cross_vendor_models"));
+    assert.equal(ablation.plan.steps[0].trials.replicates,3);
     const router=await call("governance_get_skill",{name:"pstack/poteto-mode"});
     const playbook=await call("governance_read_resource",{path:"playbooks/bug-fix.md",relativeTo:router.path});
     assert.match(playbook.content,/Reproduce it yourself/);
@@ -281,6 +289,7 @@ try {
       productionRevision:init.result.deployment?.revision,service:"skills_governance",restMcpMatch:true,
       actionsReadOnly:actionsIdentity,library:{...library,catalog:undefined},
       resourceChecks:[playbook,template,image].map(r=>({path:r.path,sha256:r.sha256})),
+      instructionAudit:audit.plan.instructionDiscovery,ablationMissing:ablation.execution.missing,
       verificationRouting:verification.routing.primarySkill,targets:results},null,2));
   } else {
   const {policy}=await import("../src/legacy.mjs");

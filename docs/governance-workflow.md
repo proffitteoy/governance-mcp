@@ -22,7 +22,9 @@ Token 通过 MCP 客户端的秘密变量及请求头配置，不通过治理工
 
 ## 方法及资源的版本
 
-当前选取4个来源的65项技能（含24原则），655份上游文件保持原始字节和许可证。skill-library.json 管文件来源身份，skill-contracts.json 管当前服务的输入、步骤、能力、配套资料、产物和任务计划；后者及独立适配说明都参与 libraryVersion。pstack 0.15.49 的 statechart 新增 Lean 4.34.1 定理图表，可由调用方执行；受限基础库单文件也可通过 governance_verify_lean 的 action=chart 在独立 Sandbox 快照执行。图表目标审计不能替代项目验证门禁；原有 4.36.0 检查仍使用 action=check。
+当前从 4 个来源选取 66 项技能（含 24 条原则），656 份上游文件保持原始字节和许可证。`skill-library.json` 记录文件来源，`skill-contracts.json` 定义输入、步骤、能力、配套资料、产物和任务计划。两份清单与适配说明都参与 `libraryVersion`。
+
+pstack 0.15.51 提供显式调用的 [no-prose](skill-usage.md#pstackno-prose) 和更新的 Eval 评测指南。statechart 的 Lean 图表仍使用 4.34.1，调用方可在项目副本执行，受限基础库单文件也可通过 `governance_verify_lean` 的 `action=chart` 在独立 Sandbox 快照执行。目标图表审计不能替代项目验证，4.36.0 检查仍使用 `action=check`。
 
 自有说明通过 `governance` 资源目录和标准 resources/list 提供，与 README、调用合约、来源清单及共享执行器一起纳入 libraryVersion。客户端链接可用 governance_read_resource 的 relativeTo 跟随，目录及正文均支持分页，resources/read 返回完整文件。自有说明修改也会使旧 checkpoint 的库身份失效；本机忽略目录中的历史研究工件仍不属于分发资源。
 
@@ -44,7 +46,34 @@ architecture_refactor明确组织跨模块架构重构：how调查现状，archi
 
 govern的intent保留用户原话及上下文解释，scope说明范围、深度和批次，selected_task依据仓库事实选择执行任务。全局范围、深入分析和增量落地可以并存；搜索词法匹配不替代这个判断。
 
-conditional列出历史动机、跨函数设计、UI/TUI、TLA+等触发条件。命中后将对应完整id传入additionalSkills，返回计划即纳入其能力、版本及产物。review、explain、investigate、rationale不能加入修改类方法。服务无法替代调用方判断源码语义触发条件，不允许默默跳过已命中的要求。
+conditional列出历史动机、跨函数设计、UI/TUI、TLA+等触发条件。命中后将对应完整id传入additionalSkills，返回计划即纳入其能力、版本及产物。review、explain、investigate、rationale、no_prose_audit不能加入修改类方法。服务无法替代调用方判断源码语义触发条件，不允许默默跳过已命中的要求。
+
+## 指令审计与评测
+
+| 目标 | task | 完成条件 |
+| --- | --- | --- |
+| 只读盘点 | `no_prose_audit` | 逐条清单和带来源的建议。只需读取仓库，项目索引默认不触发执行 |
+| 落实可执行规则 | `no_prose` | 提交清单、检查证据和提前结束的依据 |
+| 评估剩余指令 | `no_prose_eval` | 提交清单、检查证据、三组独立运行、跨厂商盲评和通用评测产物 |
+| 比较技能或提示词 | `eval` | 提交预注册标准、配对运行、探针结果、轨迹审计和取舍结论 |
+
+这些任务的完整计划在固定提交上查找嵌套的 `AGENT.md`、`AGENTS.md`、`CLAUDE.md`、`.cursor/rules` 和各宿主的 `skills/*/SKILL.md`。根目录材料之外最多追加 100 项。`plan.instructionDiscovery` 记录来源、额外命中数及截断情况。目录截断或只收到 `externalContext.files` 时，由调用方补查范围内的规则及设计文档，标明未读区域。路径命中不能证明实际阅读。
+
+按 `plan.steps[].readWith.arguments` 读取对应任务的合约。仅在用户授权后修改文件。新检查须能拦住真实违规，并在修复后通过。没有文字剩余，或单个短文件仅剩无法执行化的简短操作或政策约束，才可报告 `early_stop`。否则保留待评文字，先将步骤标为 `blocked`。获准进行盲测后，在原目标和 checkpoint 上提交 `action=replan`、`task=no_prose_eval` 及 `replanReason`。可引用原有清单和检查记录，主方法按新合约重新报告。
+
+两种评测都要求 `command_execution`、`subagents`、`multiple_models` 和 `current_session_transcript`。`no_prose_eval` 还要求 `cross_vendor_models`。每次提交报告都带上当前的 `capabilities` 或 `capabilityStates`。缺少必需能力时返回 `capability_required`，已提交的评测步骤按 `blocked` 保存。此处轨迹检查属于评测本身，`blockedOn=audit` 也不能使该步骤完成。补足能力并实际完成后重新提交报告。
+
+`no_prose_eval` 的 `plan.steps[].trials` 要求每组 3 次独立运行。下面仅展示 `report.steps[].outputs` 中对应的三项，其余具名产物见[技能指南](skill-usage.md#pstackno-prose)。
+
+```json
+[
+  {"name":"full_instructions","summary":"完整指令","evidence":["runs/a1","runs/a2","runs/a3"]},
+  {"name":"domain_only","summary":"仅领域指令","evidence":["runs/b1","runs/b2","runs/b3"]},
+  {"name":"minimal_root","summary":"最少根指令","evidence":["runs/c1","runs/c2","runs/c3"]}
+]
+```
+
+只传脱敏引用。服务将 `evidenceRefs` 解析到共享证据的 `reference`，与直接引用一起跨组去重。独立引用不足时，`reportValidation.missing` 给出 `insufficient_distinct_trials` 和缺项。服务不执行模型试验，也无法从不同路径证明运行相互独立。
 
 ## 发现已有验证
 

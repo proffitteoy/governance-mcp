@@ -5,6 +5,8 @@
       {"original":"Task / Agent / poteto-agent","capability":"subagents","replacement":"Use the host's actual agent tools within user authorization; read the referenced worker definition first.","whenUnavailable":"Report the missing independent-agent step. A single analysis is not an equivalent substitute."},
       {"original":"Cursor Shell / Bash / inline shell snippets","capability":"command_execution","replacement":"Use the client's real shell and the project's documented commands, with platform-specific quoting and paths.","whenUnavailable":"Return the execution requirement as blocked; reading a command is not running it."},
       {"original":"Pinned model names / cross-model reviewers","capability":"multiple_models","replacement":"Select only models actually advertised by the host; preserve any independence requirement.","whenUnavailable":"Report a degraded or blocked review. Repeated calls to one model do not prove a multi-model review."},
+      {"original":"Cursor agent-transcripts/","capability":"current_session_transcript","replacement":"Inspect only authorized traces of this run in the current host. Cite local evidence references and report actual reads, leakage and dropouts without uploading private transcripts.","whenUnavailable":"Keep the transcript audit blocked. A self-report or unrelated session history cannot establish which files were read."},
+      {"original":"Cross-vendor blind judge","capability":"cross_vendor_models","replacement":"Use an authorized independent vendor on sanitized artifacts. Swap presentation order and record reversals and length bias.","whenUnavailable":"Keep required judging blocked and retain unassessed instructions. Another run by the same vendor is insufficient."},
       {"original":"control-ui / browser / CDP","capability":"browser_control","replacement":"Use the host's authorized browser or computer controls and observed selectors.","whenUnavailable":"Keep browser evidence pending; source or HTTP checks do not substitute for UI behavior."},
       {"original":"control-cli / PTY / terminal","capability":"terminal_control","replacement":"Use the client's supported interactive terminal controls and the observed application surface.","whenUnavailable":"Keep interactive verification pending; non-interactive execution covers only the checks it actually exercises."},
       {"original":"Personal Cursor session history","capability":"session_history","replacement":"Use only host-provided authorized history or caller-supplied evidence.","whenUnavailable":"Report missing historical evidence; do not infer earlier decisions from current source."}
@@ -1043,6 +1045,10 @@
           {
             "skill": "pstack/why",
             "when": "需要先查清旧错误、回滚和规则来源时。"
+          },
+          {
+            "skill": "pstack/no-prose",
+            "when": "明确要从现有代理指令逐条核对约束并精简规则时。"
           }
         ]
       }
@@ -1565,6 +1571,71 @@
         ]
       }
     },
+    "pstack/no-prose": {
+      "inputs": [
+        "明确要求精简的代理指令、规则或技能文件及允许修改的范围",
+        "已有约束和可复现的违规样例，必要时提供代表性任务和客观探针"
+      ],
+      "readBefore": [
+        "pstack/skills/principle-encode-lessons-in-structure/SKILL.md"
+      ],
+      "outputs": {
+        "claim_inventory": "逐条区分已有保障、可执行约束和需要判断的规则，多文件记录各文件及总字节变化",
+        "enforcement_evidence": "规则与现有或新增检查的对应关系、新检查拒绝真实违规的证据、仍需保留的边界",
+        "early_stop": "引用精简后的文件，证明没有剩余文字，或单个短文件只剩无法编码的简短操作或政策约束。否则标记 blocked 并转入 no_prose_eval"
+      },
+      "requirements": [
+        "repository_read",
+        "command_execution"
+      ],
+      "procedure": [
+        "明确授权修改后，在指定范围盘点 AGENT.md、AGENTS.md、CLAUDE.md、项目规则和技能。按实际宿主查找，不扫描用户全局配置。逐条区分已有保障、可机械检查和依赖判断的规则。",
+        "先核对现有保障，用类型、lint 或测试落实新约束，证明新检查会拒绝真实违规且修复后通过，再删去已覆盖的文字。",
+        "仅在满足 early_stop 条件时结束。仍有文字需要评估时保留原文，用 action=replan、task=no_prose_eval 和 replanReason 续接，沿用已有清单和执行证据。"
+      ],
+      "mode": "workspace_write",
+      "caveats": [
+        "只在用户明确要求的范围内修改。仅请求审计时只列发现。没有验证过的替代机制时保留运行、安全及政策约束。",
+        "只读盘点用 task=no_prose_audit。需要三组消融时用 task=no_prose_eval，按计划核对独立试验、当前轨迹与跨厂商裁判能力。缺少条件保留待评文字。",
+        "创建提交或工作树另需 git_write。读取评测说明不授予启动代理、对外发送材料或修改仓库的权限。"
+      ],
+      "selection": {
+        "useWhen": "用户明确要求盘点或精简 AGENTS.md、CLAUDE.md、代理规则或技能说明。只读盘点用 no_prose_audit，落实检查用 no_prose，三组盲测用 no_prose_eval。",
+        "notWhen": "只读审查不加入写入步骤。由重复错误追查根因用 correct，整理代码注释用 no-comments，普通文字润色用 unslop。",
+        "phases": [
+          "understand",
+          "implement",
+          "verify"
+        ],
+        "keywords": [
+          "代理规则审计",
+          "指令审计",
+          "指令瘦身",
+          "精简代理指令",
+          "精简规则",
+          "AGENTS.md",
+          "CLAUDE.md",
+          "盲测消融",
+          "agent instructions",
+          "blinded ablation",
+          "no prose"
+        ],
+        "related": [
+          {
+            "skill": "pstack/correct",
+            "when": "从重复犯错的历史实例出发选择约束时。"
+          },
+          {
+            "skill": "pstack/no-comments",
+            "when": "目标是代码注释中的重复解释或隐含约束时。"
+          },
+          {
+            "skill": "pstack/unslop",
+            "when": "仅需精简措辞，不改变代理规则和检查时。"
+          }
+        ]
+      }
+    },
     "pstack/poteto-mode": {
       "inputs": [
         "用户目标、任务种类和可检查成功标准",
@@ -1591,13 +1662,14 @@
       "caveats": [
         "这是路由器的基础合约；选定任务后必须合并对应playbook和实际子技能能力，不得仅以repository_read宣称fix等任务能力齐全。",
         "常规任务分别读playbooks/investigation.md、bug-fix.md、feature.md、refactoring.md或perf-issue.md；路径前缀均为pstack/skills/poteto-mode/。",
+        "技能或提示词的配对评测用 task=eval，读取 pstack/skills/poteto-mode/playbooks/eval.md。指令精简的三组盲测用 task=no_prose_eval。",
         "直接spawn代理时必读pstack/skills/poteto-mode/worker.md；使用其专用角色时读pstack/agents/poteto-agent.md。",
         "上游setup-pstack已从本服务删除，不提供全局模型配置；不猜模型slug，不写用户全局配置。",
         "上游/loop、/create-skill、/automate和专用shipping等是宿主外部能力；本服务不因原文提及而承诺支持。",
         "开PR仅用户授权交付时读取playbooks/opening-a-pr.md并增加git_write/github_write；不从原文结尾推出发布授权。"
       ],
       "selection": {
-        "useWhen": "需要把明确目标归入调查、修复、新增功能、重构或性能等既有playbook，或用户明确要求poteto风格时。",
+        "useWhen": "需要把明确目标归入调查、修复、新增功能、重构、性能或技能评测等既有playbook，或用户明确要求poteto风格时。",
         "notWhen": "具体任务已有主方法时不重复启动路由；不能从流程结尾推导发布或外部写入授权。",
         "phases": [
           "understand",
@@ -1608,6 +1680,9 @@
         ],
         "keywords": [
           "任务分流",
+          "技能评测",
+          "提示词评测",
+          "eval",
           "全面治理",
           "排查故障",
           "修复bug",
@@ -2615,11 +2690,11 @@
       "caveats": [
         "POSIX可用pstack/skills/statechart/scripts/statechart包装器；原生Windows按正文使用支持TypeScript的Node。保留完整相对依赖目录，不能只下载statechart.ts。",
         "TLA+及本地Lean需command_execution和各自工具链；远程chart仅需已有执行授权，使用独立4.34.1快照；check使用4.36.0，不为画图改项目pin。",
-        "Lean命令运行项目元程序、初始化器及lake setup-file，可能写.lake和lake-manifest.json；不受信任项目须在隔离环境运行，out使用项目外的新目录。module-header文件不受支持。",
+        "本地 Lean 提取前将 Lake 项目复制到临时目录，在副本中运行 lake setup-file，避免写入原项目的 .lake 和 lake-manifest.json。输出指向项目外的新目录。不受信任的初始化器和元程序须隔离执行。module-header 文件不受支持。",
         "Lean退出0仅表示目标定理的图表审计无发现，1表示审计发现，2表示参数、工具链或内部检查错误；取消为130/143。其他声明的错误可能被忽略，仍须独立build和公理核验，不构成对抗性证明认证。",
         "STATECHART_LEAN_REPLAY及STATECHART_LEAN_EXTRACT_CMD可注入facts；可信运行须清除这两项并记录实际命令。replay和自定义extractor只作夹具或明确标注来源的解释，不能冒称本次真实Lean编译。",
         "Lean的--view不能隐藏目标、sorry、失败步骤、native code、自定义公理及受污染依赖；term-mode可能不生成proof.mmd或仅显示部分证明树。",
-        "仅图片渲染分支必读pstack/skills/statechart/references/render.md并按其使用Pele，缺工具诚实报未渲染。",
+        "仅图片渲染分支读取 pstack/skills/statechart/references/render.md，使用客户端的 Pele，将 <style> 放在根 <svg> 内首位。远程 chart 只返回图表源码和审计工件，不能据此宣称已渲染 SVG。",
         "远程chart每次仅一个完整ASCII定理名、12KiB基础库源码，无Mathlib/Lake/view；返回最多256KiB的具名Mermaid、report和facts，异常保持incomplete；status只报配置，不探测或启动VM。"
       ],
       "selection": {
@@ -3136,7 +3211,7 @@
       "primaryOutputs": {
         "intent": "用户原话、承接上下文的目标解释、授权范围和未确定事项",
         "scope": "目标版本、覆盖区域、分析深度、推进批次和成功判据；区分增量推进与仅限diff",
-        "selected_task": "依据用户目标和仓库事实选择task；明确要求整仓全面清理时选repository_cleanup，跨模块架构迁移选architecture_refactor，其余按实际目标分流；首次使用或只读全仓扫描不自动升级为清理"
+        "selected_task": "明确要求整仓清理用 repository_cleanup，跨模块架构迁移用 architecture_refactor。明确针对代理指令时，按只读盘点、落实检查或三组消融选择 no_prose_audit、no_prose 或 no_prose_eval。通用技能配对评测用 eval。首次使用或只读扫描不触发修改"
       },
       "conditional": []
     },
@@ -3497,6 +3572,64 @@
         }
       ]
     },
+    "no_prose_audit": {
+      "primary": "pstack/no-prose",
+      "steps": ["pstack/no-prose"],
+      "usage": {
+        "mode": "read_only",
+        "requirements": ["repository_read"],
+        "inputs": ["用户指定的代理指令、技能和文档范围及固定版本"],
+        "caveats": ["此任务仅盘点与建议，忽略上游原文的删除、替换和试验动作。不得以目录发现代替实际读取，也不得将审计报告复用为修改或盲测结果。"],
+        "procedure": [
+          "按范围检查根目录和下级目录的 AGENT.md、AGENTS.md、CLAUDE.md、.cursor/rules 及当前项目实际使用的技能目录。外部上下文只覆盖提交给服务的材料，列出未读区域。",
+          "逐条核对实现、类型和现有检查，列出已落实、可转成检查、仍需人工判断的规则。只给出建议与证据，保留原文，不改文件、不启动候选或评审。"
+        ],
+        "outputs": {
+          "claim_inventory": "按路径和规则分类，列出实际查阅的版本、文件与未覆盖范围",
+          "audit_findings": "已有执行保障的引用、缺少保障的约束及建议，不把未运行的检查写成已通过"
+        }
+      }
+    },
+    "no_prose": {
+      "primary": "pstack/no-prose",
+      "steps": ["pstack/no-prose"]
+    },
+    "no_prose_eval": {
+      "primary": "pstack/no-prose",
+      "steps": ["pstack/no-prose"],
+      "playbook": "eval",
+      "usage": {
+        "requirements": ["repository_read", "command_execution", "cross_vendor_models"],
+        "trials": {"arms":["full_instructions","domain_only","minimal_root"],"replicates":3},
+        "procedure": [
+          "核对逐条清单和检查证据。选择 1–2 个真实任务，运行前固定裁剪门槛及探针。只改变指令集，按同一任务与模型分别运行完整指令、仅领域指令、最少根指令三组，每组 3 次独立试验。",
+          "用获准的本次调用轨迹核查真实读取、未读文件、退出及泄漏。先跑探针，再请另一厂商的模型对去标识产物交换顺序盲评，记录分歧和长度偏差。",
+          "对照预注册标准决定取舍，将复发问题转为检查。任一必需能力或试验缺失时标记 blocked，保留未经评估的规则。"
+        ]
+      },
+      "additionalOutputs": {
+        "pruning_decision": "按预注册门槛、确定性探针和跨厂商盲评决定保留或精简，说明不确定性、反复出现的失败及新增检查",
+        "claim_inventory": "被评指令与范围、逐条分类及各文件和总字节变化",
+        "enforcement_evidence": "已替换的规则、违规样例和检查结果，仍须保留的运行及安全约束",
+        "full_instructions": "A 组完整指令和技能的 3 次独立运行，每次单独引用记录，三组之间也不能重复引用",
+        "domain_only": "B 组仅领域指令的 3 次独立运行，每次单独引用记录",
+        "minimal_root": "C 组仅最少根指令、无技能和额外文档的 3 次独立运行，每次单独引用记录",
+        "blind_judgment": "独立厂商、匿名产物、两种呈现顺序、翻转平局及长度偏差"
+      }
+    },
+    "eval": {
+      "primary": "pstack/poteto-mode",
+      "steps": ["pstack/poteto-mode"],
+      "playbook": "eval",
+      "usage": {
+        "inputs": ["待评技能或提示词、未修改对照、真实任务和可执行判据"],
+        "procedure": [
+          "预注册变量、排除标准和阈值，先试跑基线。有误触发风险时加负对照，多项变更做消融。",
+          "用宿主实际提供的模型按相同任务和模型配对，在相互隔离的目录执行。随机波动可能改变结论时每格至少独立运行两次。",
+          "先执行确定性检查。需要主观评价时使用跨厂商匿名盲评并交换顺序。核对本次轨迹和污染，先报告全部分配的试验，再报告依从样本。"
+        ]
+      }
+    },
     "correct": {
       "primary": "pstack/correct",
       "steps": [
@@ -3513,6 +3646,22 @@
     }
   },
   "playbooks": {
+    "eval": {
+      "mode": "workspace_write",
+      "requirements": ["repository_read", "command_execution", "subagents", "multiple_models", "current_session_transcript"],
+      "readBefore": [
+        "pstack/skills/poteto-mode/playbooks/eval.md",
+        "pstack/skills/poteto-mode/worker.md",
+        "pstack/skills/arena/SKILL.md"
+      ],
+      "outputs": {
+        "preregistration": "运行前冻结的版本、任务、判据、排除规则和取舍门槛",
+        "paired_runs": "配对的基线、变体、任务及模型，隔离方式、重复次数和适用的负对照",
+        "probe_results": "可重跑的确定性探针、各组通过率、中位数与分布",
+        "transcript_audit": "本次授权轨迹中实际读取、未读、泄漏、退出情况和全部分配样本的结果",
+        "pruning_decision": "按预设门槛决定保留、精简或拒绝。列出裁判结果或仅靠确定性检查即可决定的依据，噪声范围内给出不确定结论"
+      }
+    },
     "investigation": {
       "requirements": [
         "repository_read"

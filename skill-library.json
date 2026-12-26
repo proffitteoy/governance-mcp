@@ -26,9 +26,9 @@
     },
     "pstack": {
       "repository": "cursor/plugins",
-      "revision": "913efebac5e15f9dfb53407b24473275efa72d26",
+      "revision": "aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb",
       "directory": "pstack",
-      "version": "0.15.49",
+      "version": "0.15.51",
       "license": "MIT",
       "title": "pstack"
     }
@@ -209,8 +209,8 @@
       "mode": "100644"
     },
     "pstack/.cursor-plugin/plugin.json": {
-      "blob": "b90ec869714cc91c5a76696d7b675aa04a5d6022",
-      "sha256": "dc4301b77a7e4020c8ba0179fb1fe7f6b065f2482b8f8aafd03a57ef9274926d",
+      "blob": "5d0e628fbe7a901cd38ed877c97dd7587e493120",
+      "sha256": "3e01703abde9e1449ce20e3cc89d206c75462eeed91e70518895c57c997356d4",
       "bytes": 722,
       "mode": "100644"
     },
@@ -287,9 +287,9 @@
       "mode": "100644"
     },
     "pstack/docs/guide/09-make-it-yours.md": {
-      "blob": "92ed39b6ebf9637e70052de035330a890c0d729a",
-      "sha256": "4df83ef7dc44364921a9663c7d426a1b4d0acab6a0490ef1769257b51b74e65a",
-      "bytes": 7989,
+      "blob": "b43de185adc5aa5bcd6f3d1ef04bd1755a7471c8",
+      "sha256": "13b1a5d079d5d493f9e9ab97bf3461b7eacd882bdc848bcb75bfd3ae810ddd51",
+      "bytes": 8822,
       "mode": "100644"
     },
     "pstack/docs/guide/10-recipes-and-pitfalls.md": {
@@ -353,15 +353,15 @@
       "mode": "100644"
     },
     "pstack/plugin.json": {
-      "blob": "cab24a3db9672fc65fd4ebd49b323bbfd54ca84b",
-      "sha256": "17dbbf3dcda034e43121cc48e55399b5baf02e0e84290ab06f0e4b797e17979d",
+      "blob": "23a5e844c3d9fd940aacb645c79956f2e6885060",
+      "sha256": "2c873f28bbb638662ccbf5fcd9600c26fe872b63eb04a1fb29e773fe4044a622",
       "bytes": 619,
       "mode": "100644"
     },
     "pstack/README.md": {
-      "blob": "cbf5488cea9f3bfd850f9bee6afdfab6eb01ebba",
-      "sha256": "c35f543c96e970360a7a57ef08af7dc4d123b02b93d91cb94b5f463052ba9b38",
-      "bytes": 28650,
+      "blob": "487a3e1fcf1c1ff41b028d11dd6e94faa31e70e2",
+      "sha256": "d748ce1975d7055beb10d8c50af9801cd7c5867c94b597b51cce6650ef7fe688",
+      "bytes": 28946,
       "mode": "100644"
     },
     "pstack/skills/architect/SKILL.md": {
@@ -466,6 +466,12 @@
       "bytes": 2668,
       "mode": "100644"
     },
+    "pstack/skills/no-prose/SKILL.md": {
+      "blob": "fb8360ac759260d643a7e66bfb97d9ed2b7d07b4",
+      "sha256": "95434ab1187858c5f8025a2186d8dbef1b0791d3ea184e246fc1e6b8bbb8d070",
+      "bytes": 4332,
+      "mode": "100644"
+    },
     "pstack/skills/poteto-mode/playbooks/authoring-a-skill.md": {
       "blob": "8c5a55a44f5e95bba92f652da0ac87e941c49538",
       "sha256": "f6a13a445c360b48d6cd72780ac01955f45b82826476efe0e67c7559329407aa",
@@ -503,9 +509,9 @@
       "mode": "100644"
     },
     "pstack/skills/poteto-mode/playbooks/eval.md": {
-      "blob": "5e5762500dec34b63219c9002161215fb45ec438",
-      "sha256": "369bfda8bf305fb57bf4cabada7862c41dc21f1dc0ad7993cfcd29d0a4d99a68",
-      "bytes": 2695,
+      "blob": "89d25f58f342bdb36bff2d5921925463b30c22ae",
+      "sha256": "196940939bf05151705705e333ef73e12beabe8c362f4a4593aa69fe6705cb9f",
+      "bytes": 4185,
       "mode": "100644"
     },
     "pstack/skills/poteto-mode/playbooks/feature.md": {
@@ -875,9 +881,9 @@
       "mode": "100644"
     },
     "pstack/skills/statechart/references/render.md": {
-      "blob": "aaa98d6cd913def0489a92fe5f80782a3d577e26",
-      "sha256": "f2f97456246a8ee2d06e2999b347248dd9697ead0b73be3d30030eefad1e1a9b",
-      "bytes": 8758,
+      "blob": "e7174ac7f68659caa1a0934010e4185d2f8af257",
+      "sha256": "bc96fbf39d013fd8f580fba0a3a4edd49e939bf7e9c03f4f045cb6d13d897f84",
+      "bytes": 8525,
       "mode": "100644"
     },
     "pstack/skills/statechart/scripts/backends/cfg.ts": {
@@ -3857,9 +3863,9 @@
       "mode": "100644"
     },
     "pstack/skills/statechart/SKILL.md": {
-      "blob": "dbc7446a8221132d063f1b5d5df8b24817c03c61",
-      "sha256": "b43d453c3ce13b94128fe3eb3bd73fab88b584799bd99e1bd1e3905dec50a62f",
-      "bytes": 15395,
+      "blob": "700c456cc9d63e5dc29dcf25a9f1dfc4f9bccbd3",
+      "sha256": "2797da48cd8378b4667fca315d535f21340872763934db950b120ebb578f9e47",
+      "bytes": 13297,
       "mode": "100644"
     },
     "pstack/skills/swarm/SKILL.md": {

@@ -4,7 +4,7 @@ governance-mcp 的自有服务代码和文档采用根目录的 [MIT License](LI
 
 | 目录 | 来源与固定提交 | 版本 | 原版权声明与许可 |
 | --- | --- | --- | --- |
-| [`pstack/`](pstack/) | [cursor/plugins](https://github.com/cursor/plugins/tree/913efebac5e15f9dfb53407b24473275efa72d26)，`913efebac5e15f9dfb53407b24473275efa72d26` | 0.15.49 | Copyright (c) 2026 Lauren Tan；[MIT](pstack/LICENSE) |
+| [`pstack/`](pstack/) | [cursor/plugins](https://github.com/cursor/plugins/tree/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb)，`aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb` | 0.15.51 | Copyright (c) 2026 Lauren Tan；[MIT](pstack/LICENSE) |
 | [`plugins/cursor-team-kit/`](plugins/cursor-team-kit/) | [poteto/plugins](https://github.com/poteto/plugins/tree/74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12)，`74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12` | 1.2.0 | Copyright (c) 2026 Cursor；[MIT](plugins/cursor-team-kit/LICENSE) |
 | [`plugins/thermos/`](plugins/thermos/) | 同上，`74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12` | 1.0.0 | Copyright (c) 2026 Cursor；[MIT](plugins/thermos/LICENSE) |
 | [`plugins/cli-for-agent/`](plugins/cli-for-agent/) | 同上，`74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12` | 1.0.0 | Copyright (c) 2026 Cursor；[MIT](plugins/cli-for-agent/LICENSE) |

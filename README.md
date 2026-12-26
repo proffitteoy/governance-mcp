@@ -15,7 +15,7 @@ governance-mcp 通过 [Model Context Protocol（MCP）](https://modelcontextprot
 - **让任务留下明确产物。** 为解释、审查、修复、重构和验证规划最低步骤，检查具名产物和证据引用，用 checkpoint 续接；支持最多 8 个独立目标。
 - **接入项目已有验收。** 用 `governance.json` 关联功能、性质及检查，分别记录源码、实验、数据库、HTTP、浏览器和 CI 覆盖。
 
-当前选取 4 个来源的 **41 个操作技能、24 条原则及 655 份上游文件**，来自 pstack、cursor-team-kit、thermos 和 cli-for-agent。原文固定版本并保留原始字节和许可证，服务自己的调用合约独立维护。详见[技能指南](docs/skill-usage.md)和[第三方来源](THIRD_PARTY_NOTICES.md)。
+当前选取 4 个来源的 **42 个操作技能、24 条原则及 656 份上游文件**，来自 pstack、cursor-team-kit、thermos 和 cli-for-agent。原文固定版本并保留原始字节和许可证，服务自己的调用合约独立维护。详见[技能指南](docs/skill-usage.md)和[第三方来源](THIRD_PARTY_NOTICES.md)。
 
 服务不替客户端推送代码、合并 PR 或部署项目。`caller_reported` 表示报告结构和版本匹配，`independentlyVerified=false`；不能据此声称行为或数学结论已独立验证。
 
@@ -78,6 +78,14 @@ url = "https://governance-mcp.vercel.app/api/mcp"
 明确要求对混乱仓库做一次全面清理时，使用 `task=repository_cleanup`。`figure-it-out` 组织整轮调查、问题队列、实际清理与最终验收，覆盖代码架构、历史冗余、工程配置、正确性可靠性、测试验证和文档示例；六方面分别要求审查产物。首次使用 MCP 或只读全仓扫描本身不触发修改，见[全面仓库治理](docs/skill-usage.md#全面仓库治理)。
 
 跨模块职责、依赖或状态所有权迁移使用 `task=architecture_refactor`；只读架构分析和局部重构按各自范围选择方法。必跑远程 Lean 的任务开始时声明 `requiredChecks:["remote_lean"]`。详见[架构治理主线](docs/skill-usage.md#架构治理与重构)和[技能调用指南](docs/skill-usage.md)。
+
+要盘点项目中的 `AGENTS.md`、`CLAUDE.md`、规则和技能，可以先启动只读任务。将返回的 `next.arguments` 原样传给 `governance_get_skill`，保留只读范围。
+
+```json
+{"name":"governance_workflow","arguments":{"repository":"owner/repo","task":"no_prose_audit","action":"start","capabilities":[]}}
+```
+
+获准精简时用 `no_prose` 将规则落实为检查。剩余文字需要三组盲测时转入 `no_prose_eval`。一般技能或提示词的配对评测用 `eval`。详见[指令审计与评测](docs/governance-workflow.md#指令审计与评测)。
 
 ## 工具入口
 

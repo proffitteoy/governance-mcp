@@ -175,6 +175,12 @@ test("feedback: external project indexes bind companion revisions and retain the
     files:[{path:"governance.json",content:JSON.stringify(manifest)}],components:{web:companion}};
   const input={repository:"example/api",pullRequest:221,task:"review",externalContext:context,inputVersions:{fixture:"v1"}};
   const options={github:async()=>{throw Error("No GitHub access in external mode");}};
+  const audit=await govern({...input,task:"no_prose_audit",capabilities:[]},options);
+  assert.equal(audit.verificationValidation.status,"not_required");
+  assert.deepEqual(audit.execution.required,["repository_read"]);
+  const enforce=await govern({...input,action:"replan",checkpoint:audit.checkpoint,task:"no_prose",replanReason:"Implement checks",capabilities:[]},options);
+  assert.equal(enforce.plan.verification.required,true);
+  assert.deepEqual(enforce.execution.missing,["command_execution"]);
   const start=await govern({...input,action:"start"},options);
   assert.equal(start.plan.verification.targets.web.revision,companion);
   const saved=await govern({...input,action:"record",checkpoint:start.checkpoint,
