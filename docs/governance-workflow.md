@@ -22,7 +22,9 @@ Token 通过 MCP 客户端的秘密变量及请求头配置，不通过治理工
 
 ## 方法及资源的版本
 
-当前选取4个来源的65项技能（含24原则），655份上游文件保持原始字节和许可证。skill-library.json 管文件来源身份，skill-contracts.json 管当前服务的输入、步骤、能力、配套资料、产物和任务计划；后者及独立适配说明都参与 libraryVersion。pstack 0.15.49 的 statechart 新增 Lean 4.34.1 定理图表，可由调用方执行；受限基础库单文件也可通过 governance_verify_lean 的 action=chart 在独立 Sandbox 快照执行。图表目标审计不能替代项目验证门禁；原有 4.36.0 检查仍使用 action=check。
+当前从 4 个来源选取 66 项技能（含 24 条原则），656 份上游文件保持原始字节和许可证。`skill-library.json` 记录文件来源，`skill-contracts.json` 定义输入、步骤、能力、配套资料、产物和任务计划。两份清单与适配说明都参与 `libraryVersion`。
+
+pstack 0.15.51 提供显式调用的 [no-prose](skill-usage.md#pstackno-prose) 和更新的 Eval 评测指南。statechart 的 Lean 图表仍使用 4.34.1，调用方可在项目副本执行，受限基础库单文件也可通过 `governance_verify_lean` 的 `action=chart` 在独立 Sandbox 快照执行。目标图表审计不能替代项目验证，4.36.0 检查仍使用 `action=check`。
 
 自有说明通过 `governance` 资源目录和标准 resources/list 提供，与 README、调用合约、来源清单及共享执行器一起纳入 libraryVersion。客户端链接可用 governance_read_resource 的 relativeTo 跟随，目录及正文均支持分页，resources/read 返回完整文件。自有说明修改也会使旧 checkpoint 的库身份失效；本机忽略目录中的历史研究工件仍不属于分发资源。
 

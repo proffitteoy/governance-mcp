@@ -1,12 +1,12 @@
 # 技能调用与最低产物
 
-当前资源版本以来源清单及调用合约为准，文档导航见[索引](README.md)。导入审计逐项核对固定版本的97项原文，保留65项（41个操作技能、24条原则），删除32项及其独占资源。当前资源包是按治理用途选取的655份上游文件，保留文件的原始字节与许可证；不是上游完整插件安装。2026-11-30 将 pstack 固定至 0.15.49，吸收 [PR #1366](https://github.com/cursor/plugins/pull/1366) 的 Lean statechart 配套程序及回归语料，技能数量不变。
+当前资源版本以来源清单及调用合约为准，文档导航见[索引](README.md)。当前保留 66 项（42 个操作技能、24 条原则），另有 32 项及其独占资源未纳入。656 份上游文件保留原始字节与许可证。pstack 固定至 0.15.51，沿用 [PR #1366](https://github.com/cursor/plugins/pull/1366) 的 Lean 图表程序，纳入 [PR #1389](https://github.com/cursor/plugins/pull/1389) 的图表说明及 [PR #1422](https://github.com/cursor/plugins/pull/1422) 的 no-prose 和 Eval 更新。
 
 唯一的可执行配置是 [skill-contracts.json](../skill-contracts.json)：每项适用条件、输入、必读资源、步骤、能力、具名产物、限制及任务最小顺序都由它提供。本文是对该配置和原文审计的说明，不能替代完整SKILL.md。原文身份见 [skill-library.json](../skill-library.json)。
 
 ## 什么情况选择哪项技能
 
-全部65项均有独立selection说明；41项操作技能用于选择方法，24条原则只在对应场景中辅助。原版description和正文保持原样，服务的适用说明独立维护。MCP初始化instructions及目录工具description会指引调用方先发现方法；目录直接返回selection、inputs和mode，不要求先加载正文才能知道适用边界。resources/list也展示适用描述。
+每项都有独立的 `selection` 说明。选择方法时先查操作技能，原则只在对应场景中辅助。服务保留原版描述和正文，单独维护适用说明。目录直接返回 `selection`、`inputs` 和 `mode`，可在加载正文前核对使用条件。`resources/list` 也展示适用描述。
 
 | 当前情况 | 方法 | 相邻分界 |
 |---|---|---|
@@ -25,6 +25,8 @@
 | Git已产生合并冲突 | cursor-team-kit/fix-merge-conflicts | 根据双方意图修复并验证，不自动push |
 | 编译或类型检查失败 / 已有冒烟套件 | cursor-team-kit/check-compiler-errors / run-smoke-tests | 使用项目真实命令；不假设示例脚本存在 |
 | 技术文档结构及事实 / 已有文字去冗余 | pstack/technical-writing / unslop | 清理产品代码噪声用deslop |
+| 明确要求精简 AGENTS.md、规则或技能说明 | [pstack/no-prose](#pstackno-prose) | 追查重复错误用 correct，清理代码注释用 no-comments |
+| 评估技能或提示词改动 | pstack/poteto-mode 的 [Eval](../pstack/skills/poteto-mode/playbooks/eval.md) | 单次验证具体主张用 verify-this |
 | 整理已有PR / 新建PR / 检查修复后交付 | cursor-team-kit/make-pr-easy-to-review / new-branch-and-pr / review-and-ship | 已有PR、修改需求及用户授权决定分支 |
 
 选择接口示例：
@@ -455,9 +457,20 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 - 最低产物：`comment_audit`：删除数、恢复的注释、精确例外和被拒绝报告；`accepted_fixes`：接受的根因修正和architect设计条件；`encoding_offers`：约束的最小类型/运行时/测试/CI编码方案及所需授权；`open_constraints`：未编码约束及范围外工作；`rerun_outcome`：最多一次拒绝重跑及最终结果。
 - 限制：含义不清的约束需读pstack/skills/why/SKILL.md并增加history_read；有设计变化需读pstack/skills/architect/SKILL.md。 真正运行检查时增加command_execution。 本技能具有删除注释和改代码的意图，绝不能自动作为只读review的前置。 Comment Sicko的偏好服从仓库规范及用户范围；合法许可、公有API契约和外部约束不能因偏好删除。
 
+### pstack/no-prose
+
+用户明确要求精简代理指令时，用 `governance_get_skill` 读取 `{"name":"pstack/no-prose"}`。在允许修改的工作流里，也可以显式加入 `additionalSkills:["pstack/no-prose"]`。普通审查和全面清理都不会自动加入这一步。
+
+- 输入为指定的指令文件或目录及可修改范围。基础能力为 `repository_read` 和 `command_execution`，执行边界为 `workspace_write`。仅获审计授权时只报告发现。
+- 先读[把经验落实为检查](../pstack/skills/principle-encode-lessons-in-structure/SKILL.md)和 [Eval](../pstack/skills/poteto-mode/playbooks/eval.md)。逐条核对现有保障，新增检查要能拒绝真实违规。保留尚无可靠替代机制的运行、安全和政策约束。
+- 若无文字剩余，或单个短文件只剩无法编码的简短操作或政策约束，可直接结束。其余需要评测的文字，先定裁剪阈值，在相同任务上分别使用完整指令、仅领域指令、最少根指令，每组独立运行 3 次。
+- 完整盲测另需 `subagents`、`current_session_transcript`、`cross_vendor_models`。只核对本次获准的运行记录，检查实际读取和组间泄漏。缺少条件时标明阻塞并保留待评文字。
+- 最低产物包括逐条清单 `claim_inventory`、检查证据 `enforcement_evidence`、取舍依据 `pruning_decision`。最后一项记录提前结束的理由，或三组的分数分布、探针通过率、未读文件和泄漏情况。
+
 ### pstack/poteto-mode
 
 - 输入：用户目标、任务种类和可检查成功标准；当前宿主工具、授权、模型及仓库规范。
+- 检索“技能评测”或 `eval` 后，用 `governance_read_resource` 读取 `{"path":"playbooks/eval.md","relativeTo":"pstack/skills/poteto-mode/SKILL.md"}`。先冻结判据，设置同任务、同模型的配对对照，必要时加负对照。先看确定性检查，有主观维度再盲评。保留未按分组执行的样本，先报告全部分配结果。
 - 能力：repository_read；执行边界：read_only。
 - 配套必读：无额外文件。
 - 调用：识别用户任务并读取最窄适用playbook。 将其步骤转成实际计划，读取实际触发的依赖技能与原则。 按宿主工具执行已授权工作并复用验证证据。 以结果为中心报告实际取舍和未完成项。
@@ -654,4 +667,4 @@ Lean 提取会运行元程序、初始化器及 `lake setup-file`，可能写 `.
 
 已删除条目不进入工具目录、标准资源入口或部署包；用其完整id请求会返回移除原因。保留原文仍提到的setup-pstack、Cursor内置loop/automate和专用运行时不是本服务入口。使用当前宿主已公布的模型与工具；不写全局模型配置、不猜slug、不把同模型重试称为跨厂商审查。HTML版pr-review-canvas继续提供。
 
-审计只验证方法适配与本地身份，未运行65个技能的模型评估、Java/TLC或浏览器交互；服务接口测试和打包验收有各自覆盖范围。
+导入审计覆盖方法适配与文件身份。模型评估、Java/TLC 和浏览器交互需按具体任务另行验证。

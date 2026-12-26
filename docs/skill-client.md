@@ -66,6 +66,8 @@ phase值为understand（理解）、design（设计）、implement（实现）�
 
 Lean 提取会运行项目代码、初始化器及 `lake setup-file`；在已授权的项目副本或隔离环境执行，将 `--out` 指向项目外的新目录。真实编译前清除 `STATECHART_LEAN_REPLAY` 和 `STATECHART_LEAN_EXTRACT_CMD`；使用这些注入入口得到的图必须标注来源，不能作为本次真实编译证据。完整调用示例见[技能指南](skill-usage.md#pstackstatechart)。
 
+明确要求精简代理指令时可读取 [`pstack/no-prose`](skill-usage.md#pstackno-prose)。它标记为 `invocation=explicit`、`mode=workspace_write`，不加入只读审查。先核对规则的执行证据。只有需要评估剩余文字时才运行三组盲测，执行权限和评测条件由客户端核实。
+
 ## 读取计划及完整方法
 
 提交明确task后，按plan.steps读取/启动每个readWith，完整读取readBefore；每个方法需要哪些输入、如何执行、必须形成哪些产物，以governance_get_skill返回的usage为准。routing.primarySkill是主方法。辅助TDD、测量、模型检查及表面控制嵌入主playbook的相应阶段，不先将辅助技能完整执行完才开始主流程。
@@ -82,7 +84,7 @@ workflow 的 `plan.execution` 集中返回宿主执行约定：合约中递归�
 
 这份清单只解析已审计合约中的 `readBefore`，不推断任意原文提到的技能都应触发，也不增加 `plan.steps`。已按相同摘要读取的资料可复用。`reported_available` 仅来自本次 `capabilities` 声明，不是实际探测；省略当前声明时，适配结果为 unreported，不借用旧 checkpoint 的可用性声明。缺少独立子代理、多模型或浏览器时，返回缺项和降级边界，不能把替代观察标为同等验证。
 
-当前保留65项，移除32项专用运行时、个人会话、教学及重复入口，逐项理由见 [skill-usage.md](skill-usage.md)。读取原文中的旧引用不代表被删方法仍可调用。
+当前保留66项，移除32项专用运行时、个人会话、教学及重复入口，逐项理由见 [skill-usage.md](skill-usage.md)。读取原文中的旧引用不代表被删方法仍可调用。
 
 - Task/Agent/poteto-agent映射到宿主实际提供且指令允许的代理工具。先读对应worker/agent定义。只使用宿主公布的模型；继承宿主配置，不猜原文slug。
 - setup-pstack已删除，不安装或写全局Cursor模型规则；同模型的多次调用不能冒称跨模型或跨厂商审查。缺少必要能力要报告，不用一个普通审查冒充完整interrogate。

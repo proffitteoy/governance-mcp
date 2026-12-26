@@ -1043,6 +1043,10 @@
           {
             "skill": "pstack/why",
             "when": "需要先查清旧错误、回滚和规则来源时。"
+          },
+          {
+            "skill": "pstack/no-prose",
+            "when": "明确要从现有代理指令逐条核对约束并精简规则时。"
           }
         ]
       }
@@ -1565,6 +1569,70 @@
         ]
       }
     },
+    "pstack/no-prose": {
+      "inputs": [
+        "明确要求精简的代理指令、规则或技能文件及允许修改的范围",
+        "已有约束和可复现的违规样例，必要时提供代表性任务和客观探针"
+      ],
+      "readBefore": [
+        "pstack/skills/principle-encode-lessons-in-structure/SKILL.md",
+        "pstack/skills/poteto-mode/playbooks/eval.md"
+      ],
+      "outputs": {
+        "claim_inventory": "逐条区分已有保障、可执行约束和需要判断的规则，多文件记录各文件及总字节变化",
+        "enforcement_evidence": "规则与现有或新增检查的对应关系、新检查拒绝真实违规的证据、仍需保留的边界",
+        "pruning_decision": "保留和删除的依据，注明提前结束条件，或附预注册阈值、三组得分分布、探针通过率、未读文件和泄漏记录"
+      },
+      "requirements": [
+        "repository_read",
+        "command_execution"
+      ],
+      "procedure": [
+        "逐条盘点范围内的代理指令，核对代码和现有检查。用类型、lint 或测试落实能执行的约束，验证会拒绝真实违规后再删去对应文字。",
+        "无剩余文字，或单个短文件仅剩无法编码的简短操作或政策约束时，按原文简短收尾。",
+        "仍需判断文字价值时先登记裁剪标准。选 1–2 个真实任务，对完整指令、仅领域指令和最少根指令各做 3 次隔离试验。",
+        "核对每次实际读取和泄漏，先跑探针，再由另一厂商的模型对匿名产物交换顺序盲评。按预定规则取舍，将反复出现的失败转为检查。"
+      ],
+      "mode": "workspace_write",
+      "caveats": [
+        "只在用户明确要求的范围内修改。仅请求审计时只列发现。没有验证过的替代机制时保留运行、安全及政策约束。",
+        "三组消融另需 subagents、current_session_transcript 和 cross_vendor_models，按 Eval 读取 pstack/skills/arena/SKILL.md。只核对本次获准的运行记录，缺少条件时标明阻塞，不能据此删减待评文字。",
+        "创建提交或工作树另需 git_write。读取评测说明不授予启动代理、对外发送材料或修改仓库的权限。"
+      ],
+      "selection": {
+        "useWhen": "明确要求精简 AGENTS.md、CLAUDE.md、代理规则或技能说明，将可执行约束移入检查并评估剩余文字的价值时。",
+        "notWhen": "只读审查不加入写入步骤。由重复错误追查根因用 correct，整理代码注释用 no-comments，普通文字润色用 unslop。",
+        "phases": [
+          "implement",
+          "verify"
+        ],
+        "keywords": [
+          "指令瘦身",
+          "精简代理指令",
+          "精简规则",
+          "AGENTS.md",
+          "CLAUDE.md",
+          "盲测消融",
+          "agent instructions",
+          "blinded ablation",
+          "no prose"
+        ],
+        "related": [
+          {
+            "skill": "pstack/correct",
+            "when": "从重复犯错的历史实例出发选择约束时。"
+          },
+          {
+            "skill": "pstack/no-comments",
+            "when": "目标是代码注释中的重复解释或隐含约束时。"
+          },
+          {
+            "skill": "pstack/unslop",
+            "when": "仅需精简措辞，不改变代理规则和检查时。"
+          }
+        ]
+      }
+    },
     "pstack/poteto-mode": {
       "inputs": [
         "用户目标、任务种类和可检查成功标准",
@@ -1591,13 +1659,14 @@
       "caveats": [
         "这是路由器的基础合约；选定任务后必须合并对应playbook和实际子技能能力，不得仅以repository_read宣称fix等任务能力齐全。",
         "常规任务分别读playbooks/investigation.md、bug-fix.md、feature.md、refactoring.md或perf-issue.md；路径前缀均为pstack/skills/poteto-mode/。",
+        "技能或提示词评测读取 pstack/skills/poteto-mode/playbooks/eval.md。预先固定判据并设置配对对照，先执行确定性检查，按需使用盲评和负对照。仅核查本次获准的运行记录。",
         "直接spawn代理时必读pstack/skills/poteto-mode/worker.md；使用其专用角色时读pstack/agents/poteto-agent.md。",
         "上游setup-pstack已从本服务删除，不提供全局模型配置；不猜模型slug，不写用户全局配置。",
         "上游/loop、/create-skill、/automate和专用shipping等是宿主外部能力；本服务不因原文提及而承诺支持。",
         "开PR仅用户授权交付时读取playbooks/opening-a-pr.md并增加git_write/github_write；不从原文结尾推出发布授权。"
       ],
       "selection": {
-        "useWhen": "需要把明确目标归入调查、修复、新增功能、重构或性能等既有playbook，或用户明确要求poteto风格时。",
+        "useWhen": "需要把明确目标归入调查、修复、新增功能、重构、性能或技能评测等既有playbook，或用户明确要求poteto风格时。",
         "notWhen": "具体任务已有主方法时不重复启动路由；不能从流程结尾推导发布或外部写入授权。",
         "phases": [
           "understand",
@@ -1608,6 +1677,9 @@
         ],
         "keywords": [
           "任务分流",
+          "技能评测",
+          "提示词评测",
+          "eval",
           "全面治理",
           "排查故障",
           "修复bug",

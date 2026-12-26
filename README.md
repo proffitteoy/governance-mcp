@@ -15,7 +15,7 @@ governance-mcp 通过 [Model Context Protocol（MCP）](https://modelcontextprot
 - **让任务留下明确产物。** 为解释、审查、修复、重构和验证规划最低步骤，检查具名产物和证据引用，用 checkpoint 续接；支持最多 8 个独立目标。
 - **接入项目已有验收。** 用 `governance.json` 关联功能、性质及检查，分别记录源码、实验、数据库、HTTP、浏览器和 CI 覆盖。
 
-当前选取 4 个来源的 **41 个操作技能、24 条原则及 655 份上游文件**，来自 pstack、cursor-team-kit、thermos 和 cli-for-agent。原文固定版本并保留原始字节和许可证，服务自己的调用合约独立维护。详见[技能指南](docs/skill-usage.md)和[第三方来源](THIRD_PARTY_NOTICES.md)。
+当前选取 4 个来源的 **42 个操作技能、24 条原则及 656 份上游文件**，来自 pstack、cursor-team-kit、thermos 和 cli-for-agent。原文固定版本并保留原始字节和许可证，服务自己的调用合约独立维护。详见[技能指南](docs/skill-usage.md)和[第三方来源](THIRD_PARTY_NOTICES.md)。
 
 服务不替客户端推送代码、合并 PR 或部署项目。`caller_reported` 表示报告结构和版本匹配，`independentlyVerified=false`；不能据此声称行为或数学结论已独立验证。
 

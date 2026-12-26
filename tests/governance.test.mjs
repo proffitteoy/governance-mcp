@@ -762,7 +762,7 @@ test("reports require a checkpoint and cannot transfer coverage to a changed PR 
 test("the curated source pack retains selected original bytes, licenses and verification gates",()=> {
   const manifest=JSON.parse(readFileSync("skill-library.json","utf8"));
   assert.equal(Object.keys(manifest.sources).length,4);
-  assert.equal(Object.keys(manifest.files).length,655);
+  assert.equal(Object.keys(manifest.files).length,656);
   for(const [path,record] of Object.entries(manifest.files)) {
     const plugin=path.split("/")[0],local=`${manifest.sources[plugin].directory}/${path.slice(plugin.length+1)}`;
     const bytes=readFileSync(local);
@@ -770,9 +770,9 @@ test("the curated source pack retains selected original bytes, licenses and veri
     assert.equal(createHash("sha256").update(bytes).digest("hex"),record.sha256,path);
   }
   for(const plugin of Object.keys(manifest.sources)) assert.ok(readResource({path:`${plugin}/LICENSE`}).content.includes("MIT"));
-  assert.equal(librarySummary.skills,65);
+  assert.equal(librarySummary.skills,66);
   assert.equal(librarySummary.automations,0);
-  assert.equal(skillCatalog.filter(s=>s.plugin==="pstack"&&s.kind!=="automation").length,47);
+  assert.equal(skillCatalog.filter(s=>s.plugin==="pstack"&&s.kind!=="automation").length,48);
   assert.match(getSkill({name:"correct"}).content,/## Fix and prove/);
   assert.match(getSkill({name:"correct"}).content,/## Keep the rule table/);
   const maintain=getSkill({name:"maintain-verification-skill"});
@@ -795,7 +795,7 @@ test("discovery is searchable, paginated, qualified and keeps runtime setup dist
     offset=page.nextOffset;
   }
   assert.equal(ids.length,new Set(ids).size);
-  assert.equal(ids.length,65);
+  assert.equal(ids.length,librarySummary.skills);
   assert.ok(listSkills({query:"cli flags"}).skills.some(s=>s.id==="cli-for-agent/cli-for-agents"),"folded YAML descriptions must remain searchable");
   assert.equal(listSkills({plugin:"thermos"}).total,3);
   assert.equal(listSkills({kind:"automation"}).total,0);
@@ -813,7 +813,7 @@ test("selection conditions and neighbouring methods are visible before loading o
     if(!page.hasMore) break;
     offset=page.nextOffset;
   }
-  assert.equal(all.filter(s=>s.kind==="skill").length,41);
+  assert.equal(all.filter(s=>s.kind==="skill").length,42);
   assert.equal(all.filter(s=>s.kind==="principle").length,24);
   for(const skill of all) {
     assert.ok(skill.selection.useWhen && skill.selection.notWhen,skill.id);
@@ -876,6 +876,12 @@ test("situation discovery separates neighbouring methods in Chinese and English"
     ["PR delivery","deliver","cursor-team-kit/new-branch-and-pr"],
     ["审查并交付","deliver","cursor-team-kit/review-and-ship"],
     ["技术文档","deliver","pstack/technical-writing"],
+    ["精简代理指令","implement","pstack/no-prose"],
+    ["AGENTS.md","implement","pstack/no-prose"],
+    ["blinded ablation","verify","pstack/no-prose"],
+    ["技能评测","verify","pstack/poteto-mode"],
+    ["重复错误","implement","pstack/correct"],
+    ["整理注释","implement","pstack/no-comments"],
     ["去AI腔","deliver","pstack/unslop"],
     ["清理代码噪声","implement","cursor-team-kit/deslop"],
     ["cli flags","design","cli-for-agent/cli-for-agents"]
@@ -885,7 +891,7 @@ test("situation discovery separates neighbouring methods in Chinese and English"
     assert.equal(page.skills[0]?.id,expected,`${query} (${phase})`);
     assert.ok(page.skills[0].match.score>0 && page.skills[0].match.terms.length,query);
   }
-  for(const id of ["pstack/no-comments","cursor-team-kit/review-and-ship","cursor-team-kit/new-branch-and-pr"])
+  for(const id of ["pstack/no-comments","pstack/no-prose","cursor-team-kit/review-and-ship","cursor-team-kit/new-branch-and-pr"])
     assert.ok(!listSkills({phase:"review",kind:"skill",limit:50}).skills.some(s=>s.id===id),id);
   assert.equal(listSkills({query:"核验改动",phase:"design"}).total,0,"a known claim does not turn into a design method");
   assert.equal(listSkills({query:"对比多种方案",phase:"verify"}).total,0,"candidate competition is not verification");
@@ -915,9 +921,28 @@ test("ranked search remains deterministic, paginated and validates phase filters
   assert.throws(()=>listSkills({phase:["review"]}));
 });
 
+test("no-prose requires explicit workspace changes and resolves its enforcement and eval prerequisites",async()=> {
+  const id="pstack/no-prose",skill=getSkill({name:id,capabilities:[]});
+  assert.equal(skill.invocation,"explicit");
+  assert.equal(skill.mode,"workspace_write");
+  assert.deepEqual(skill.execution.missing,["command_execution"]);
+  assert.deepEqual(skill.requiredOutputs,["claim_inventory","enforcement_evidence","pruning_decision"]);
+  const state=fixture(),options={github:state.get},input={repository:state.repository,additionalSkills:[id]};
+  await assert.rejects(govern({...input,task:"review"},options),/Read-only/);
+  const {plan}=await govern({...input,task:"correct"},options);
+  const dependencies=plan.execution.dependencies.filter(d=>d.requiredBy.includes(id));
+  const principle=dependencies.find(d=>d.path==="pstack/skills/principle-encode-lessons-in-structure/SKILL.md");
+  assert.equal(principle.readWith.tool,"governance_get_skill");
+  const book=dependencies.find(d=>d.path==="pstack/skills/poteto-mode/playbooks/eval.md");
+  assert.equal(book.readWith.tool,"governance_read_resource");
+  assert.equal(book.sha256,readResource(book.readWith.arguments).sha256);
+});
+
 test("Lean statechart discovery exposes its complete interpreter pack and separate verification boundary",()=> {
   const skill=getSkill({name:"pstack/statechart"});
-  assert.equal(skill.source.version,"0.15.49");
+  assert.equal(skill.source.version,"0.15.51");
+  assert.match(skill.content,/Copy the Lake package into a temporary folder/);
+  assert.match(readResource({path:"references/render.md",relativeTo:skill.path}).content,/first inside the root .*<svg>/);
   assert.match(skill.content,/FILE\.lean THEOREM/);
   assert.match(skill.usage.caveats.join("\n"),/4\.34\.1.*4\.36\.0/);
   assert.match(skill.usage.caveats.join("\n"),/STATECHART_LEAN_REPLAY.*STATECHART_LEAN_EXTRACT_CMD/);
@@ -987,8 +1012,8 @@ test("client documentation links resolve through the same paginated and hashed r
 test("standard resources paginate completely, preserve legacy URIs and refuse invalid paths and cursors",()=> {
   const seen=[];let cursor;
   do {const page=listResources(cursor);seen.push(...page.resources.map(r=>r.uri));cursor=page.nextCursor;} while(cursor);
-  assert.equal(seen.length,78);
-  assert.equal(new Set(seen).size,78);
+  assert.equal(seen.length,librarySummary.skills+13);
+  assert.equal(new Set(seen).size,seen.length);
   assert.equal(readMcpResource("governance://skills/correct").contents[0].text,getSkill({name:"correct"}).content);
   assert.throws(()=>listResources(Buffer.from(JSON.stringify({version:"0".repeat(64),offset:30})).toString("base64url")),/Stale/);
   assert.throws(()=>listResources(Buffer.from("null").toString("base64url")),/invalid resource cursor/);
@@ -1218,7 +1243,7 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
     if(!page.hasMore) break;
     offset=page.nextOffset;
   }
-  assert.equal(ids.length,65);
+  assert.equal(ids.length,librarySummary.skills);
   assert.ok(ids.includes("pstack/create-verification-skill"));
   assert.ok(ids.includes("cursor-team-kit/control-ui"));
   assert.ok(!ids.includes("orchestrate/orchestrate"));
@@ -1232,13 +1257,20 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   const book=await call("governance_read_resource",{path:"playbooks/bug-fix.md",relativeTo:router.path});
   assert.match(book.content,/Reproduce it yourself/);
   assert.equal((await rpc("resources/read",{uri:book.uri})).result.contents[0].text,book.content);
+  const prose=await call("governance_get_skill",{name:"pstack/no-prose"});
+  assert.equal(prose.invocation,"explicit");
+  const evaluation=await call("governance_read_resource",{path:"../poteto-mode/playbooks/eval.md",relativeTo:prose.path});
+  assert.equal(evaluation.source.revision,prose.source.revision);
+  assert.match(evaluation.content,/negative-control task/);
+  assert.match(evaluation.content,/intention-to-treat/);
   const template=await call("governance_read_resource",{path:"pstack/skills/create-verification-skill/references/feature-map-example/search.md"});
   assert.match(template.content,/search/i);
   const image=await call("governance_read_resource",{path:"pstack/assets/logo.png"});
   assert.equal((await rpc("resources/read",{uri:image.uri})).result.contents[0].blob,image.content);
   const allResources=[];let cursor;
   do {const page=(await rpc("resources/list",cursor?{cursor}:{})).result;allResources.push(...page.resources);cursor=page.nextCursor;} while(cursor);
-  assert.equal(allResources.length,78);
+  assert.equal(allResources.length,librarySummary.skills+13);
+  assert.ok(allResources.some(resource=>resource.uri===prose.uri));
   for(const uri of ["governance://library/governance/client.md","governance://library/governance/governance-workflow.md","governance://library/governance/project-verification.md"])
     assert.ok(allResources.some(resource=>resource.uri===uri),uri);
   const owned=await call("governance_read_resource",{path:"governance-workflow.md#上下文失败与外部续接",relativeTo:"governance/client.md",limit:997});
@@ -1585,7 +1617,7 @@ test("workflow resolves one hashed host execution list without adding method ste
 
 test("every retained skill has an audited callable contract and all prerequisites remain readable",()=> {
   const contracts=JSON.parse(readFileSync("skill-contracts.json","utf8"));
-  assert.equal(Object.keys(contracts.skills).length,65);
+  assert.equal(Object.keys(contracts.skills).length,librarySummary.skills);
   assert.equal(Object.keys(contracts.removed).length,32);
   assert.equal(skillCatalog.filter(skill=>skill.kind==="principle").length,24);
   for(const skill of skillCatalog) {

@@ -207,9 +207,10 @@ try {
       const page=await call("governance_list_skills",{offset,limit:30});
       catalog.push(...page.skills);library=page.library;offset=page.nextOffset;
     } while(offset!==null);
-    assert.equal(catalog.length,65);
-    assert.equal(new Set(catalog.map(s=>s.id)).size,65);
-    assert.equal(library.skills,65);assert.equal(library.automations,0);
+    assert.equal(catalog.length,66);
+    assert.equal(new Set(catalog.map(s=>s.id)).size,catalog.length);
+    assert.equal(library.skills,catalog.length);assert.equal(library.automations,0);
+    assert.equal(catalog.find(s=>s.id==="pstack/no-prose")?.invocation,"explicit");
     assert.equal(library.plugins.length,4);
     const router=await call("governance_get_skill",{name:"pstack/poteto-mode"});
     const playbook=await call("governance_read_resource",{path:"playbooks/bug-fix.md",relativeTo:router.path});
