@@ -207,11 +207,15 @@ try {
       const page=await call("governance_list_skills",{offset,limit:30});
       catalog.push(...page.skills);library=page.library;offset=page.nextOffset;
     } while(offset!==null);
-    assert.equal(catalog.length,66);
+    assert.equal(catalog.length,67);
     assert.equal(new Set(catalog.map(s=>s.id)).size,catalog.length);
     assert.equal(library.skills,catalog.length);assert.equal(library.automations,0);
     assert.equal(catalog.find(s=>s.id==="pstack/no-prose")?.invocation,"explicit");
-    assert.equal(library.plugins.length,4);
+    assert.equal(library.plugins.length,5);
+    const web=await call("governance_get_skill",{name:"governance/web-performance-regression"});
+    assert.equal(web.sha256,catalog.find(skill=>skill.id===web.id)?.sha256);
+    assert.equal(createHash("sha256").update(web.content).digest("hex"),web.sha256);
+    assert.equal((await call("governance_read_resource",{path:web.path})).content,web.content);
     const audit=await call("governance_workflow",{target:serviceIdentity.repository,task:"no_prose_audit",capabilities:[]});
     assert.equal(audit.plan.instructionDiscovery.source,"github_tree");
     assert.equal((await call("governance_get_skill",audit.next.arguments)).mode,"read_only");

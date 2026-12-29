@@ -770,7 +770,7 @@ test("the curated source pack retains selected original bytes, licenses and veri
     assert.equal(createHash("sha256").update(bytes).digest("hex"),record.sha256,path);
   }
   for(const plugin of Object.keys(manifest.sources)) assert.ok(readResource({path:`${plugin}/LICENSE`}).content.includes("MIT"));
-  assert.equal(librarySummary.skills,66);
+  assert.equal(librarySummary.skills,67);
   assert.equal(librarySummary.automations,0);
   assert.equal(skillCatalog.filter(s=>s.plugin==="pstack"&&s.kind!=="automation").length,48);
   assert.match(getSkill({name:"correct"}).content,/## Fix and prove/);
@@ -813,7 +813,7 @@ test("selection conditions and neighbouring methods are visible before loading o
     if(!page.hasMore) break;
     offset=page.nextOffset;
   }
-  assert.equal(all.filter(s=>s.kind==="skill").length,42);
+  assert.equal(all.filter(s=>s.kind==="skill").length,43);
   assert.equal(all.filter(s=>s.kind==="principle").length,24);
   for(const skill of all) {
     assert.ok(skill.selection.useWhen && skill.selection.notWhen,skill.id);
@@ -883,6 +883,12 @@ test("situation discovery separates neighbouring methods in Chinese and English"
     ["blinded ablation","verify","pstack/no-prose"],
     ["技能评测","verify","pstack/poteto-mode"],
     ["重复错误","implement","pstack/correct"],
+    ["性能返修","understand","governance/web-performance-regression"],
+    ["首帧","design","governance/web-performance-regression"],
+    ["WebGL 静置","review","governance/web-performance-regression"],
+    ["重复下载","implement","governance/web-performance-regression"],
+    ["idle rendering","verify","governance/web-performance-regression"],
+    ["benchmark","verify","pstack/benchmark-checklist"],
     ["整理注释","implement","pstack/no-comments"],
     ["去AI腔","deliver","pstack/unslop"],
     ["清理代码噪声","implement","cursor-team-kit/deslop"],
@@ -901,6 +907,33 @@ test("situation discovery separates neighbouring methods in Chinese and English"
   assert.equal(missing.total,0);
   assert.match(missing.guidance,/Omit query/);
   assert.ok(listSkills({kind:"skill"}).total>0,"an empty search is recoverable by browsing");
+});
+
+test("web performance checks have a single owned source and join only selected workflows",async()=> {
+  const id="governance/web-performance-regression",path="docs/skills/web-performance-regression/SKILL.md";
+  const skill=getSkill({name:id}),content=readFileSync(path,"utf8").replaceAll("\r\n","\n");
+  assert.equal(skill.source.path,path);
+  assert.equal(skill.invocation,"task_matched");
+  assert.equal(skill.mode,"read_only");
+  assert.equal(skill.content,content);
+  assert.equal(skill.sha256,createHash("sha256").update(content).digest("hex"));
+  assert.equal(readResource({path:skill.path}).source,"governance-mcp");
+  assert.equal(readMcpResource(skill.uri).contents[0].text,content);
+  assert.deepEqual(listSkills({plugin:"governance",query:id}).skills.map(s=>s.id),[id]);
+  assert.ok(listSkillInputSchema.properties.plugin.enum.includes("governance"));
+  const state=fixture(),options={github:state.get};
+  for(const task of ["investigate","feature","fix","refactor","review","performance"]) {
+    const input={repository:state.repository,task};
+    const {plan}=await govern(input,options);
+    assert.ok(plan.conditional.some(rule=>rule.skill===id),task);
+    assert.ok(!plan.steps.some(step=>step.skill===id),task);
+    const selected=await govern({...input,additionalSkills:[id]},options);
+    const steps=selected.plan.steps,position=steps.findIndex(step=>step.skill===id);
+    assert.ok(position>=0 && position<steps.findIndex(step=>step.skill===plan.primarySkill),task);
+    assert.deepEqual(Object.keys(steps[position].outputs),["affected_paths","lifecycle_evidence","regression_checks"]);
+    assert.equal(selected.checkpoint.skillVersions[id],skill.sha256);
+    assert.ok(selected.plan.execution.dependencies.some(d=>d.path===skill.path && d.sha256===skill.sha256));
+  }
 });
 
 test("ranked search remains deterministic, paginated and validates phase filters",()=> {
@@ -1364,6 +1397,9 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.equal(ids.length,librarySummary.skills);
   assert.ok(ids.includes("pstack/create-verification-skill"));
   assert.ok(ids.includes("cursor-team-kit/control-ui"));
+  const web=await call("governance_get_skill",{name:"governance/web-performance-regression"});
+  assert.equal(web.content,getSkill({name:web.id}).content);
+  assert.equal((await rpc("resources/read",{uri:web.uri})).result.contents[0].text,web.content);
   assert.ok(!ids.includes("orchestrate/orchestrate"));
   const candidates=await call("governance_list_skills",{query:"代码质量审查",kind:"skill",phase:"review"});
   assert.ok(initialization.instructions.startsWith(candidates.guidance));

@@ -69,6 +69,8 @@ node pilot/verify-service.mjs --private owner/private
 
 修改接口、权限、任务产物或配置时同步指南及示例。自有文档参与 `libraryVersion`，更新也可能使旧 checkpoint 要求复查。新文档通过 MCP 分发须同时加入 `src/skills.mjs` 的 `ownedPaths` 和构建脚本的 `SHARED`，保持旧 URI 可读。
 
+项目自有技能放在 `docs/skills/<name>/SKILL.md`，按上述自有文档方式登记为 `governance/skills/<name>/SKILL.md`。在 `skill-contracts.json` 中配置 `governance/<name>` 的调用合约和适用任务，验证目录检索、正文读取、工作流和打包结果。自有技能不写入上游来源清单。
+
 项目自有代码与文档采用 [MIT License](https://github.com/proffitteoy/governance-mcp/blob/main/LICENSE)。`pstack/` 和 `plugins/` 保留各自版权声明、MIT 许可证与原始字节，宿主适配写在自有文档和调用合约中。更新来源须核对清单的 blob、摘要、大小及模式，同步[第三方声明](https://github.com/proffitteoy/governance-mcp/blob/main/THIRD_PARTY_NOTICES.md)，并运行对应回归。
 
 PR 说明包括具体问题、改后行为、验证证据及未运行范围。不得提交 Token、私仓正文、本机缓存或秘密请求头；发现凭据问题时先撤销，再提供脱敏复现。

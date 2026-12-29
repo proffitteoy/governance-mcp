@@ -1,8 +1,8 @@
 # 技能调用与最低产物
 
-当前资源版本以来源清单及调用合约为准，文档导航见[索引](README.md)。当前保留 66 项（42 个操作技能、24 条原则），另有 32 项及其独占资源未纳入。656 份上游文件保留原始字节与许可证。pstack 固定至 0.15.51，沿用 [PR #1366](https://github.com/cursor/plugins/pull/1366) 的 Lean 图表程序，纳入 [PR #1389](https://github.com/cursor/plugins/pull/1389) 的图表说明及 [PR #1422](https://github.com/cursor/plugins/pull/1422) 的 no-prose 和 Eval 更新。
+当前目录包含 67 项（43 个操作技能、24 条原则），其中 1 项为项目自有技能，文档导航见[索引](README.md)。另有 32 项及其独占资源未纳入。656 份上游文件保留原始字节与许可证。pstack 固定至 0.15.51，沿用 [PR #1366](https://github.com/cursor/plugins/pull/1366) 的 Lean 图表程序，纳入 [PR #1389](https://github.com/cursor/plugins/pull/1389) 的图表说明及 [PR #1422](https://github.com/cursor/plugins/pull/1422) 的 no-prose 和 Eval 更新。
 
-唯一的可执行配置是 [skill-contracts.json](../skill-contracts.json)：每项适用条件、输入、必读资源、步骤、能力、具名产物、限制及任务最小顺序都由它提供。本文是对该配置和原文审计的说明，不能替代完整SKILL.md。原文身份见 [skill-library.json](../skill-library.json)。
+[skill-contracts.json](../skill-contracts.json) 定义适用条件、输入、必读资源、步骤、能力、具名产物、限制及任务最小顺序。请按返回的 id 读取完整 SKILL.md。上游版本见 [skill-library.json](../skill-library.json)，自有技能以服务返回的正文 SHA-256 和 `libraryVersion` 为准。
 
 ## 什么情况选择哪项技能
 
@@ -334,6 +334,17 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 - 调用：将主张改写成可证伪声明。 选择最小实际表面，并以同一方法捕获旧新状态。 比较真实工件并检查混淆因素。 只给一个明确判定，负面结果不弱化。
 - 最低产物：`claim`：明确可证伪条件、指标和阈值；`baseline_evidence`：旧状态的原始结果和版本；`treatment_evidence`：新状态同条件原始结果和版本；`comparison`：原始工件差异、delta及阈值比较；`verification_verdict`：VERIFIED、NOT_VERIFIED或INCONCLUSIVE之一；`confounds`：噪声、版本、环境和测量限制。
 - 限制：UI时必读cursor-team-kit/skills/control-ui/SKILL.md并增加browser_control，交互CLI时必读cursor-team-kit/skills/control-cli/SKILL.md并增加terminal_control。 复用上层playbook已经生成的有效baseline/treatment，不为技能调用次数重复整套验证。 没有有效baseline应判INCONCLUSIVE，不能从当前绿测试推导前后改善。
+
+### governance/web-performance-regression
+
+[网页性能回归检查](skills/web-performance-regression/SKILL.md) 适用于首屏与首次转场、动画卡顿、静置与唤醒、重复请求和失败恢复。也适用于引入这些风险的新功能。可用 `governance_list_skills` 搜索“性能返修”，按完整 id 调用 `governance_get_skill`。
+
+`investigate`、`feature`、`fix`、`refactor`、`review` 和 `performance` 会在 `plan.conditional` 中给出触发条件。命中时把 `"additionalSkills":["governance/web-performance-regression"]` 加入请求，沿用主流程已有样本。默认任务步骤保持不变。
+
+- 遇到反复返修，先在本地核对相关原始反馈、上次承诺和用户后续纠正，再查实际访问版本和调用路径。只读分析需要 `repository_read`。历史不可用时标明缺口，不把私聊上传到服务。
+- 调研按现有证据解释上轮验收漏掉了什么。只在任务需要且获准时执行脚本或驱动浏览器。
+- 用 `affected_paths` 记录受影响路径与对照，用 `lifecycle_evidence` 区分实测、推断与未测状态，用 `regression_checks` 给出能抓住旧错的检查和 CI 覆盖情况。
+- 没有同条件对照时保留判断边界。具体数字的测量方法见 `pstack/benchmark-checklist`。
 
 ### pstack/architect
 

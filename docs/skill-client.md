@@ -86,7 +86,7 @@ workflow 的 `plan.execution` 集中返回宿主执行约定：合约中递归�
 
 这份清单只解析已审计合约中的 `readBefore`，不推断任意原文提到的技能都应触发，也不增加 `plan.steps`。已按相同摘要读取的资料可复用。`reported_available` 仅来自本次 `capabilities` 声明，不是实际探测；省略当前声明时，适配结果为 unreported，不借用旧 checkpoint 的可用性声明。缺少独立子代理、多模型或浏览器时，返回缺项和降级边界，不能把替代观察标为同等验证。
 
-当前保留66项，移除32项专用运行时、个人会话、教学及重复入口，逐项理由见 [skill-usage.md](skill-usage.md)。读取原文中的旧引用不代表被删方法仍可调用。
+目录包含 1 项项目自有技能及 66 项上游方法。另有 32 项专用运行时、个人会话、教学及重复入口未纳入，逐项理由见 [skill-usage.md](skill-usage.md)。读取原文中的旧引用不代表被删方法仍可调用。
 
 - Task/Agent/poteto-agent映射到宿主实际提供且指令允许的代理工具。先读对应worker/agent定义。只使用宿主公布的模型；继承宿主配置，不猜原文slug。
 - setup-pstack已删除，不安装或写全局Cursor模型规则；同模型的多次调用不能冒称跨模型或跨厂商审查。缺少必要能力要报告，不用一个普通审查冒充完整interrogate。
