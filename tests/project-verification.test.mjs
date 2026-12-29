@@ -28,6 +28,11 @@ test("local collection detects changed locks, same-name test contents and discov
     externalContext:{revision:before.workspaces.target.revision,evidence:["local/checkout"],files:[]}};
   const start=await govern(input),saved=await govern({...input,action:"record",checkpoint:start.checkpoint,report:{summary:"Source inspected",steps:steps(start)}});
   assert.equal(saved.reportValidation.status,"complete");
+  const reordered=JSON.parse(JSON.stringify(before,(_,value)=>value && typeof value==="object" && !Array.isArray(value)?
+    Object.fromEntries(Object.entries(value).reverse()):value));
+  const unchanged=await govern({...input,action:"status",checkpoint:saved.checkpoint,workspace:reordered});
+  assert.equal(unchanged.evidenceReuse.status,"reusable");
+  assert.equal(unchanged.checkpointUnchanged,true);
   await writeFile(join(root,"example.test.mjs"),"// changed test content at the same path\n");
   await writeFile(join(root,"new.test.mjs"),"// newly discovered test\n");
   await writeFile(join(root,"package-lock.json"),"private-fixture-content-2");

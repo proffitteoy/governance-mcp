@@ -352,8 +352,8 @@ function externalSnapshot(selection, context) {
     "External companions require named fixed revisions.");
   const target={repository:selection.repository,...(selection.pullRequest?{pullRequest:selection.pullRequest,baseRevision:context.baseRevision}:
     {ref:selection.ref??context.revision}),revision:context.revision};
-  const identity=fingerprint({target,sourceRepository,evidence:context.evidence,files:[...context.files].sort((a,b)=>a.path.localeCompare(b.path,"en")),
-    components:Object.fromEntries(Object.entries(context.components??{}).sort(([a],[b])=>a.localeCompare(b,"en")))});
+  const identity=checkpointHash({target,sourceRepository,evidence:context.evidence,
+    files:[...context.files].sort((a,b)=>a.path.localeCompare(b.path,"en")),components:context.components??{}});
   return {target,sourceRepository,external:context,context:{source:"caller_reported",identity},
     overview:{kind:selection.pullRequest?"pull_request":"repository",url:`https://github.com/${selection.repository}${selection.pullRequest?`/pull/${selection.pullRequest}`:""}`}};
 }
@@ -866,7 +866,7 @@ function validateSharedEvidence(evidence,steps=[]) {
 
 const auditCapabilities=["current_session_transcript","cross_vendor_models"];
 function completionLayers(result) {
-  const {plan,checkpoint,execution}=result;
+  const {plan,checkpoint,execution,reportValidation,requiredVerification,verificationValidation}=result;
   const evaluationSkill=taskWorkflows[result.task].playbook==="eval"?plan.primarySkill:undefined;
   const codePlan={...plan,steps:plan.steps.filter(step=>step.skill!=="pstack/show-me-your-work")};
   const codeSteps=(checkpoint.steps??[]).filter(step=>codePlan.steps.some(expected=>expected.skill===step.skill)).map(step=>
@@ -875,28 +875,34 @@ function completionLayers(result) {
   const codeRequired=new Set(codePlan.steps.flatMap(step=>step.requirements.filter(capability=>step.skill===evaluationSkill || !auditCapabilities.includes(capability))));
   if(plan.verification?.required)codeRequired.add("command_execution");
   const methods=reportCoverage(codePlan,codeSteps,checkpoint.evidence),missingCapabilities=(execution.missing??[]).filter(capability=>codeRequired.has(capability));
-  const stale=["context_changed","context_required"].includes(result.status);
-  const status=stale?"unverified":methods.status!=="complete"?"methods_pending":missingCapabilities.length?"capability_required":
-    result.requiredVerification.status==="failed" || result.verificationValidation?.status==="failed"?"failed":
-    result.requiredVerification.status==="blocked"?"blocked":result.requiredVerification.checks.some(check=>check.status!=="passed") ||
-    result.verificationValidation?.status==="incomplete"?"verification_pending":
-    checkpoint.requiredChecks?.length || plan.verification?.required?"complete":"methods_only";
+  const stale=result.status==="context_changed" || result.verification?.status==="incomplete";
+  function statusFor(coverage,missing) {
+    if(stale)return "unverified";
+    if(coverage.status!=="complete")return "methods_pending";
+    if(missing?.length)return "capability_required";
+    if(requiredVerification.status==="failed" || verificationValidation?.status==="failed")return "failed";
+    if(requiredVerification.status==="blocked")return "blocked";
+    if(requiredVerification.status==="incomplete" || verificationValidation?.status==="incomplete")return "verification_pending";
+    return checkpoint.requiredChecks?.length || plan.verification?.required?"complete":"methods_only";
+  }
   const auditSteps=plan.steps.filter(step=>step.requirements.some(capability=>auditCapabilities.includes(capability)));
   const auditSkills=auditSteps.map(step=>step.skill),auditRequired=new Set(auditSteps.flatMap(step=>step.requirements));
-  const missing=result.reportValidation.missing.filter(item=>auditSkills.includes(item.skill));
+  const missing=reportValidation.missing.filter(item=>auditSkills.includes(item.skill));
   const auditMissing=(execution.missing??[]).filter(capability=>auditRequired.has(capability));
-  return {codeGovernance:{status,methods:methods.status,missing:methods.missing,missingCapabilities,
-    scope:"declared_requirements_only",source:"caller_reported",independentlyVerified:false},
+  return {status:statusFor(reportValidation,execution.missing),scope:"declared_requirements_only",methods:reportValidation.status,
+    requiredVerification:requiredVerification.status,projectVerification:verificationValidation?.status??"not_configured",
+    source:"caller_reported",independentlyVerified:false,
+    codeGovernance:{status:statusFor(methods,missingCapabilities),methods:methods.status,missing:methods.missing,missingCapabilities,
+      scope:"declared_requirements_only",source:"caller_reported",independentlyVerified:false},
     audit:{status:!auditSkills.length?"not_configured":stale?"unverified":auditMissing.length?"blocked":missing.length?"incomplete":"complete",
       skills:auditSkills,missing,missingCapabilities:auditMissing,source:"caller_reported",independentlyVerified:false}};
 }
 
 function workflowResponse(result,input) {
   const {checkpoint,plan}=result;
-  const layers=completionLayers(result);
-  Object.assign(result.completion,layers);
+  result.completion=completionLayers(result);
   result.receipt={methods:result.completion.methods,verificationScope:result.completion.scope,
-    ...layers,
+    codeGovernance:result.completion.codeGovernance,audit:result.completion.audit,
     requiredVerification:result.completion.requiredVerification,projectVerification:result.completion.projectVerification,
     evidenceSource:"caller_reported",independentlyVerified:false,
     localBinding:checkpoint.workspace || checkpoint.execution?.workspace?"caller_reported":"not_reported",composition:result.composition.status,
@@ -1230,25 +1236,40 @@ export async function govern(input,options={}) {
   let verificationValidation;
   try { verificationValidation=executionCoverage(project?.plan,checkpoint.execution); }
   catch(error) { throw new GovernanceError(error.message); }
-  const pendingChecks=requiredVerification.checks.filter(check=>check.status!=="passed");
-  const completion={status:coverage.status!=="complete"?"methods_pending":
-    verificationValidation?.status==="failed" || requiredVerification.status==="failed"?"failed":
-    requiredVerification.status==="blocked"?"blocked":pendingChecks.length || verificationValidation?.status==="incomplete"?"verification_pending":
-    requiredChecks.length || project?.plan.required?"complete":"methods_only",
-    scope:"declared_requirements_only",methods:coverage.status,requiredVerification:requiredVerification.status,
-    projectVerification:verificationValidation?.status??"not_configured",source:"caller_reported",independentlyVerified:false};
+  const pendingCheck=requiredVerification.checks.find(check=>check.status!=="passed");
   if(currentCapabilities===undefined && input.capabilityStates===undefined && (capabilities!==undefined || capabilityStates!==undefined)) {
     execution.evidence="checkpoint_capabilities";
     // Keep unresolved gaps, but do not promote historical availability to a current declaration.
     if(execution.status==="reported_available") execution.status="unreported";
   }
+  let next=null;
+  if(coverage.status!=="complete") {
+    const step=plan.steps.find(step=>step.skill===coverage.missing[0]?.skill)??plan.steps[0];
+    next={tool:"governance_get_skill",...(evaluationBlocked?{instructions:"Resolve execution.missing, complete the required trials and resubmit the report with current capabilities."}:{}),
+      arguments:{...step.readWith.arguments,repository:snap.target.repository,
+        ...(currentCapabilities!==undefined?{capabilities:currentCapabilities}:{}),
+        ...(input.capabilityStates!==undefined?{capabilityStates:input.capabilityStates}:{}),
+        ...(snap.target.pullRequest ? {pullRequest:snap.target.pullRequest} : {ref:snap.target.revision})}};
+  } else if(pendingCheck) {
+    next={action:"execute_required_check",check:pendingCheck.check,status:pendingCheck.status};
+    if(pendingCheck.check==="remote_lean") {
+      next.preflight={tool:"governance_verify_lean",arguments:{action:"status"}};
+      next.instructions="Resolve preflight blockers, execute check/chart with the intended source, then record the result and evidence; status does not complete this check.";
+    }
+  } else if(verificationValidation && !["complete","not_required"].includes(verificationValidation.status)) {
+    next={action:"execute_project_verification",identity:project.plan.identity,missing:verificationValidation.missing,failed:verificationValidation.failed};
+  } else if(selected.verification?.status==="incomplete") {
+    next={action:"resolve_verification_context",reason:selected.verification.reason};
+  } else if(execution.missing?.length) {
+    next={action:"resolve_capabilities",missing:execution.missing};
+  }
   return workflowResponse({target:snap.target,overview:snap.overview,status:action==="replan"?"replanned":changed ? "context_changed" :
       selected.verification?.status==="incomplete" ? "context_required" : execution.status==="capability_required" ? "capability_required" :
       (action === "record" || retained?.summary!==undefined) && (verificationValidation?.status==="failed" || requiredVerification.status==="failed") ? "verification_failed" :
-      coverage.status==="complete" && pendingChecks.length ? "verification_required" :
+      coverage.status==="complete" && pendingCheck ? "verification_required" :
       (action === "record" && coverage.status==="incomplete" || (action === "record" || retained?.summary!==undefined) && verificationValidation?.status==="incomplete") ? "report_incomplete" :
       action === "record" ? "caller_reported" : action === "inspect" || action === "status" ? "ready" : "in_progress",
-    executor:"calling_ai",independentlyVerified:false,checkpoint,checkpointStorage:"caller",completion,requiredVerification,evidenceReuse,
+    executor:"calling_ai",independentlyVerified:false,checkpoint,checkpointStorage:"caller",requiredVerification,evidenceReuse,
     composition:compositionCoverage(project?.plan,workspace),
     context:{...context,repositoryVerified:!snap.external,...(snap.external?{evidence:snap.external.evidence,projectDiscovery:project?"provided":"unavailable"}:{})},
     coverage:{source:"caller_reported",categories:Object.fromEntries(coverageCategories.map(category=>[category,
@@ -1262,16 +1283,7 @@ export async function govern(input,options={}) {
       requirements:step.requirements,requiredOutputs:Object.keys(step.outputs)})),task,execution,
     routing:{reason:selected.reason,primarySkill:selected.skill.id,...(selected.playbook?{playbook:selected.playbook}:{})},
     ...(selected.verification?{verification:selected.verification}:{}),
-    next:coverage.status==="complete" ? pendingChecks.length ? {action:"execute_required_check",check:pendingChecks[0].check,status:pendingChecks[0].status,
-      ...(pendingChecks[0].check==="remote_lean"?{preflight:{tool:"governance_verify_lean",arguments:{action:"status"}},
-        instructions:"Resolve preflight blockers, execute check/chart with the intended source, then record the result and evidence; status does not complete this check."}: {})} :
-      verificationValidation && !["complete","not_required"].includes(verificationValidation.status) ?
-      {action:"execute_project_verification",identity:project.plan.identity,missing:verificationValidation.missing,failed:verificationValidation.failed} : null :
-      {tool:"governance_get_skill",...(evaluationBlocked?{instructions:"Resolve execution.missing, complete the required trials and resubmit the report with current capabilities."}:{}),
-      arguments:{...(plan.steps.find(step=>step.skill===coverage.missing[0]?.skill)??plan.steps[0]).readWith.arguments,repository:snap.target.repository,
-      ...(currentCapabilities!==undefined?{capabilities:currentCapabilities}:{}),
-      ...(input.capabilityStates!==undefined?{capabilityStates:input.capabilityStates}:{}),
-      ...(snap.target.pullRequest ? {pullRequest:snap.target.pullRequest} : {ref:snap.target.revision})}},
+    next,
     workflow:[snap.external?"Read instructions, source and the fixed head/base diff with the caller's authorized local tools; preserve external provenance.":
       "Read repository instructions and relevant source with governance_read_context.",
       "Load the appropriate complete Skill with governance_get_skill; the calling AI performs the analysis and authorized work.",
