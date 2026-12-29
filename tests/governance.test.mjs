@@ -41,12 +41,13 @@ test("self-review: private commit 404 retains access ambiguity after metadata su
   });
 });
 
+const reorder=value=>Array.isArray(value)?value.map(reorder):value && typeof value==="object"?
+  Object.fromEntries(Object.entries(value).reverse().map(([key,item])=>[key,reorder(item)])):value;
+
 test("self-review: delta survives independent JSON key ordering of checkpoint and report",async()=>{
   const repository="example/reordered",revision="c".repeat(40),input={repository,task:"explain",capabilities:["subagents"],externalContext:{revision,evidence:["audit/source.json"],files:[]}};
   const start=await govern(input),report={summary:"Observed fixed source",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
     outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed "+name,evidence:["audit/source.md"]}))}))};
-  const reorder=value=>Array.isArray(value)?value.map(reorder):value && typeof value==="object"?
-    Object.fromEntries(Object.keys(value).sort().reverse().map(key=>[key,reorder(value[key])])):value;
   const normal=await govern({...input,action:"record",checkpoint:start.checkpoint,report});
   for(const [checkpoint,submitted] of [[reorder(start.checkpoint),report],[start.checkpoint,reorder(report)],[reorder(start.checkpoint),reorder(report)]]) {
     const receipt=await govern({...input,action:"record",checkpoint,report:submitted,checkpointMode:"delta"});
@@ -94,6 +95,7 @@ test("self-review: pure audit requirements cannot block code or falsely complete
     assert.deepEqual(result.execution.missing,["command_execution","subagents"]);
     assert.equal(result.receipt.codeGovernance.status,"complete");
     assert.equal(result.receipt.audit.status,"blocked");
+    assert.equal(result.completion.status,blocked?"methods_pending":"capability_required");
     assert.deepEqual(result.receipt.audit.missingCapabilities,["command_execution","subagents"]);
   }
   const expired=new Date(Date.now()-600000).toISOString();
@@ -101,6 +103,50 @@ test("self-review: pure audit requirements cannot block code or falsely complete
   const result=await govern({...input,action:"record",checkpoint:start.checkpoint,capabilityStates:states,report});
   assert.equal(result.receipt.codeGovernance.status,"complete");
   assert.equal(result.receipt.audit.status,"blocked");
+});
+
+async function sourceReport() {
+  const target={repository:"example/replan",externalContext:{revision:"a".repeat(40),evidence:["audit/source"],files:[]}};
+  const start=await govern({...target,task:"explain",capabilities:["subagents"],requiredChecks:["source"]});
+  const report={summary:"Source mapped",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+    outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed "+name,evidence:["audit/source"]}))})),
+    coverage:[{category:"source",status:"passed",summary:"Read source",evidence:["audit/source"]}]};
+  return {...target,checkpoint:start.checkpoint,report};
+}
+
+test("replanning cannot turn reusable investigation evidence into completed verification without context",async()=>{
+  const {checkpoint,report,...target}=await sourceReport(),capabilities=["subagents","command_execution"];
+  const saved=await govern({...target,action:"record",checkpoint,capabilities,report});
+  assert.equal(saved.completion.status,"complete");
+  const batch=await govern({action:"replan",task:"verify",replanReason:"Verify the project",capabilities,
+    targets:[{...target,checkpoint:saved.checkpoint}]});
+  const [replanned]=batch.results;
+  assert.equal(replanned.status,"replanned");
+  assert.deepEqual(replanned.replan.reused,["pstack/how"]);
+  const status=await govern({...target,action:"status",checkpoint:replanned.checkpoint,capabilities});
+  assert.equal(status.status,"context_required");
+  for(const result of [replanned,status]) {
+    assert.equal(result.reportValidation.status,"complete");
+    assert.equal(result.completion.status,"unverified");
+    assert.equal(result.receipt.codeGovernance.status,"unverified");
+    assert.equal(result.next.action,"resolve_verification_context");
+    assert.equal(result.next.reason,"external_verification_discovery_unavailable");
+  }
+  assert.equal(batch.summary.methodsComplete,1);
+  assert.equal(batch.summary.userVerificationComplete,0);
+  assert.equal(batch.summary.codeGovernanceComplete,0);
+});
+
+test("a missing capability keeps a complete method report out of batch verification totals",async()=>{
+  const batch=await govern({action:"record",capabilities:[],targets:[await sourceReport()]});
+  const [result]=batch.results;
+  assert.equal(result.status,"capability_required");
+  assert.equal(result.completion.status,"capability_required");
+  assert.equal(result.receipt.codeGovernance.status,"capability_required");
+  assert.equal(result.next.action,"resolve_capabilities");
+  assert.deepEqual(result.next.missing,["subagents"]);
+  assert.equal(batch.summary.userVerificationComplete,0);
+  assert.equal(batch.summary.codeGovernanceComplete,0);
 });
 
 test("discoverable field schemas reject invalid arguments with paths before GitHub access",async()=>{
@@ -405,8 +451,17 @@ test("recovery packages save one checkpoint, restore completed steps and require
   assert.equal(pack.request.checkpoint.steps[0].status,"completed");assert.deepEqual(pack.evidencePaths,["audit/source.md"]);
   assert.equal(pack.next.check,"http");assert.equal(pack.independentlyVerified,false);
   const root=mkdtempSync(resolve(tmpdir(),"governance-recovery-")),path=resolve(root,"recovery.json"),raw=resolve(root,"response.json");
-  writeFileSync(raw,JSON.stringify({result:{content:[{type:"text",text:JSON.stringify(pack)}],structuredContent:pack}}));
+  const {sha256,...payload}=pack;
+  const legacyDigest=value=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  assert.equal(sha256,legacyDigest(payload),"old readers can still verify the emitted package");
+  const legacy=reorder(payload);
+  assert.deepEqual(makeRecoveryPackage({...legacy,sha256:legacyDigest(legacy)}).request,pack.request);
+  const reorderedOutputs=reorder(pack);
+  reorderedOutputs.request.checkpoint.steps[0].outputs.reverse();
+  assert.throws(()=>makeRecoveryPackage(reorderedOutputs),/checksum/);
+  writeFileSync(raw,JSON.stringify({result:{content:[{type:"text",text:JSON.stringify(pack)}],structuredContent:reorder(pack)}}));
   assert.equal((await verifyProject(["--save-recovery",path,"--receipt",raw])).recoveryFile,path);
+  writeFileSync(path,JSON.stringify(reorder(pack)));
   const restored=await verifyProject(["--recover",path]);
   const resumed=await govern({...restored.resumeRequest,capabilities:input.capabilities},options);
   assert.equal(resumed.reportValidation.status,"complete");assert.equal(resumed.next.check,"http");
@@ -495,6 +550,10 @@ test("feedback: external snapshots continue checkpoints offline and invalidate r
   assert.equal(saved.coverage.projectVerification,"unavailable");
   const resumed=await govern({...input,action:"resume",checkpoint:saved.checkpoint},options);
   assert.deepEqual(resumed.coverage,saved.coverage);
+  const status=await govern({...reorder(input),action:"status",checkpoint:saved.checkpoint},options);
+  assert.equal(status.status,"ready");
+  assert.equal(status.checkpointUnchanged,true);
+  assert.equal(status.coverage.categories.source.status,"passed");
   for(const change of [{baseRevision:"c".repeat(40)},{files:[{path:"README.md",content:"Changed context"}]}]) {
     const changed=await govern({...input,externalContext:{...input.externalContext,...change},action:"resume",checkpoint:saved.checkpoint},options);
     assert.equal(changed.status,"context_changed");
