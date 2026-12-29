@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
+import { serviceIdentity } from "./deployment.mjs";
 
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const manifest = JSON.parse(readFileSync(new URL("../skill-library.json",import.meta.url),"utf8"));
@@ -16,6 +17,7 @@ const ownedPaths={
   "governance/client.md":"docs/skill-client.md",
   "governance/governance-workflow.md":"docs/governance-workflow.md",
   "governance/skill-usage.md":"docs/skill-usage.md",
+  "governance/skills/web-performance-regression/SKILL.md":"docs/skills/web-performance-regression/SKILL.md",
   "governance/project-verification.md":"docs/project-verification.md",
   "governance/formal-verification-feasibility.md":"docs/formal-verification-feasibility.md",
   "governance/poteto-research.md":"docs/poteto-research.md",
@@ -65,6 +67,7 @@ function fileBytes(path) {
 
 const uriFor = path => `governance://library/${path.split("/").map(encodeURIComponent).join("/")}`;
 function sourceFor(path) {
+  if(Object.hasOwn(ownedPaths,path)) return {repository:serviceIdentity.repository,path:ownedPaths[path],license:"MIT"};
   const source=manifest.sources[path.split("/")[0]];
   return {repository:source.repository,revision:source.revision,version:source.version,path,
     gitBlob:manifest.files[path].blob,url:`https://github.com/${source.repository}/blob/${source.revision}/${path}`,
@@ -77,7 +80,7 @@ function mimeFor(path) {
     ".mjs":"text/javascript",".ts":"text/typescript"})[ext] ?? "text/plain";
 }
 
-export const skillCatalog = Object.keys(manifest.files).flatMap(path=>{
+export const skillCatalog = Object.entries({...manifest.files,...ownedResources}).flatMap(([path,record])=>{
   const match=path.match(/^([^/]+)\/skills\/([^/]+)\/SKILL\.md$/);
   const automation=path.match(/^([^/]+)\/automations\/([^/]+)\/skills\/([^/]+)\/SKILL\.md$/);
   if(!match && !automation) return [];
@@ -92,14 +95,15 @@ export const skillCatalog = Object.keys(manifest.files).flatMap(path=>{
       selection.related.some(item=>!Object.hasOwn(contracts.skills,item.skill) || !item.when))
     throw new Error(`Skill has no valid selection guidance: ${plugin}/${name}`);
   return [{id:`${plugin}/${automation ? `${automation[2]}/` : ""}${name}`,name,plugin,kind,path,
-    description:metadata(content,"description"),sha256:manifest.files[path].sha256,uri:uriFor(path),
+    description:metadata(content,"description"),sha256:record.sha256,uri:uriFor(path),
     invocation:metadata(content,"disable-model-invocation")==="true" ? "explicit" : "task_matched",
     mode:contract.mode,inputs:contract.inputs,selection,
     executionMode:"calling_ai",requirements:contract.requirements,requiredOutputs:Object.keys(contract.outputs),source:sourceFor(path)}];
 }).sort((a,b)=>a.id.localeCompare(b.id,"en"));
 export const libraryVersion = digest(JSON.stringify({manifest,contracts,adapter:clientAdapter.sha256,catalog:skillCatalog,
   ownedResources:Object.fromEntries(Object.entries(ownedResources).map(([path,file])=>[path,file.sha256]))}));
-export const librarySummary = {version:libraryVersion,plugins:Object.keys(manifest.sources),
+const plugins=[...Object.keys(manifest.sources),"governance"];
+export const librarySummary = {version:libraryVersion,plugins,
   skills:skillCatalog.filter(s=>s.kind!=="automation").length,automations:skillCatalog.filter(s=>s.kind==="automation").length,
   resources:Object.keys(manifest.files).length+Object.keys(ownedResources).length,catalog:{tool:"governance_list_skills",arguments:{}},adapter:clientAdapter.uri};
 
@@ -209,7 +213,7 @@ export const listSkillInputSchema = {type:"object",additionalProperties:false,pr
   query:{type:"string",maxLength:200,description:"Short Chinese or English keywords, a workflow alias or an exact plugin/name id. Omit to browse."},
   phase:{enum:skillPhases,description:"Optional current work phase; use selection.useWhen/notWhen and related skills to decide what applies."},
   responseMode:{enum:["compact","full"],default:"full",description:"Use compact to compare candidates with selection, inputs and requirements. Full also includes descriptions, source metadata and hashes."},
-  plugin:{enum:Object.keys(manifest.sources)},kind:{enum:["skill","principle","automation"]},
+  plugin:{enum:plugins},kind:{enum:["skill","principle","automation"]},
   offset:{type:"integer",minimum:0},limit:{type:"integer",minimum:1,maximum:50,default:20,description:"Page size from 1 to 50; continue with nextOffset."}}};
 
 // Keep Chinese substring search while separating CI from principle and Lean from cleanup.
@@ -239,12 +243,12 @@ export function listSkills(input={}) {
   if(!input || typeof input!=="object" || Array.isArray(input) || Object.keys(input).some(k=>!Object.hasOwn(listSkillInputSchema.properties,k))) throw new TypeError("Use query, phase, plugin, kind, responseMode, offset and limit.");
   const {query="",phase,plugin,kind,responseMode="full",offset=0,limit=20}=input;
   if(!listSkillInputSchema.properties.responseMode.enum.includes(responseMode))throw new TypeError("Use compact or full responseMode.");
-  if(typeof query!=="string" || query.length>200 || (plugin!==undefined && !Object.hasOwn(manifest.sources,plugin)) ||
+  if(typeof query!=="string" || query.length>200 || (plugin!==undefined && !plugins.includes(plugin)) ||
     (phase!==undefined && !skillPhases.includes(phase)) ||
     (kind!==undefined && !["skill","principle","automation"].includes(kind)) || !Number.isSafeInteger(offset) || offset<0 ||
     !Number.isSafeInteger(limit) || limit<1 || limit>50) throw new TypeError("Invalid skill filter or page; use a limit between 1 and 50.");
   const normalized=searchText(query);
-  const qualified=/^[\w-]+\/[\w-]+$/.test(normalized) && Object.hasOwn(manifest.sources,normalized.split("/")[0]);
+  const qualified=/^[\w-]+\/[\w-]+$/.test(normalized) && plugins.includes(normalized.split("/")[0]);
   const filtered=skillCatalog.filter(s=>(!qualified||s.id===normalized)&&(!plugin||s.plugin===plugin)&&(!kind||s.kind===kind)&&(!phase||s.selection.phases.includes(phase)))
     .map(skill=>normalized ? {...skill,match:skillMatch(skill,normalized)} : skill)
     .filter(skill=>!normalized || skill.match.score>0);
@@ -318,7 +322,8 @@ export function listResources(cursor) {
     if(!parsed || parsed.version!==libraryVersion || !Number.isSafeInteger(parsed.offset) || parsed.offset<0) throw new TypeError("Stale or invalid resource cursor; restart resources/list.");
     offset=parsed.offset;
   }
-  const resources=[...Object.keys(ownedResources).map(path=>({uri:uriFor(path),name:path===clientAdapter.path?"governance/client":path,
+  const references=Object.keys(ownedResources).filter(path=>!skillCatalog.some(skill=>skill.path===path));
+  const resources=[...references.map(path=>({uri:uriFor(path),name:path===clientAdapter.path?"governance/client":path,
       description:path===clientAdapter.path?"Read before following upstream skills in this MCP client.":`Service-owned reference: ${path}`,mimeType:mimeFor(path)})),
     ...skillCatalog.map(s=>({uri:s.uri,name:s.id,description:s.selection.useWhen,mimeType:"text/markdown"}))];
   return {resources:resources.slice(offset,offset+30),...(offset+30<resources.length ?

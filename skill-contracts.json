@@ -773,6 +773,44 @@
         ]
       }
     },
+    "governance/web-performance-regression": {
+      "inputs": [
+        "受影响的网页入口、操作路径、预期体验与改动版本",
+        "相关提交、既有浏览器检查、采样记录或可复测环境"
+      ],
+      "readBefore": [],
+      "outputs": {
+        "affected_paths": "访问路径、触发动作、就绪条件、工作量及不应受影响的对照",
+        "lifecycle_evidence": "各状态的证据、判定与局限，区分需求变化、遗漏路径和同条件回归",
+        "regression_checks": "可复现的行为判断、旧样本与候选结果、检查入口和 CI 覆盖缺口"
+      },
+      "requirements": ["repository_read"],
+      "procedure": [
+        "从实际路径和旧验收中找出目标变化与未覆盖状态，追踪发起、复用、取消和提交的归属。",
+        "按风险选择冷启动、转场、交互、停绘与唤醒、故障重试或缓存复访，检查真实工作和结果等价性。",
+        "用同一判断核对基线与候选，给出能抓住旧错的检查和未测范围。"
+      ],
+      "mode": "read_only",
+      "caveats": [
+        "调研可复核已有样本。追溯历史需要 history_read，运行脚本需要 command_execution，实测界面需要 browser_control。缺少证据时只列复测方案和未验证项。",
+        "任务中的写入权限由主方法和用户授权决定。不得自行降低画质、关掉功能或将本机观察外推到线上。"
+      ],
+      "selection": {
+        "useWhen": "网页性能反复返修，或改动首屏、预载、缓存、动效、Canvas 或 WebGL 可能影响首次可用、交互、静置、离场或重试时。",
+        "notWhen": "通用算法基准或服务端吞吐测量用 benchmark-checklist。纯视觉偏好或没有运行时影响的文案调整无需加载。",
+        "phases": ["understand","design","implement","verify","review"],
+        "keywords": [
+          "网页性能", "性能回归", "性能返修", "返修性能", "首屏", "首帧", "预加载", "重复下载", "重复请求",
+          "卡顿", "掉帧", "静置", "空闲耗电", "后台渲染", "WebGL", "web performance", "first frame",
+          "idle rendering", "duplicate requests", "animation jank"
+        ],
+        "related": [
+          {"skill":"pstack/why","when":"需要查明以往的启动策略、约束或回归原因时。"},
+          {"skill":"pstack/benchmark-checklist","when":"要采信或发布性能数字时，核对测量方法与误差。"},
+          {"skill":"cursor-team-kit/control-ui","when":"需要实际驱动浏览器复现与观察界面时。"}
+        ]
+      }
+    },
     "pstack/architect": {
       "inputs": [
         "拟修改行为及影响范围",
@@ -936,6 +974,10 @@
           "performance measurement"
         ],
         "related": [
+          {
+            "skill": "governance/web-performance-regression",
+            "when": "需要检查网页首帧、运动、休眠唤醒或资源重试等不同状态时。"
+          },
           {
             "skill": "cursor-team-kit/verify-this",
             "when": "还需要对明确改动主张给出前后对照结论时。"
@@ -3316,6 +3358,11 @@
       ],
       "conditional": [
         {
+          "skill": "governance/web-performance-regression",
+          "when": "审查网页首屏、资源加载或连续渲染改动的性能风险",
+          "before": "$selected"
+        },
+        {
           "skill": "pstack/why",
           "when": "需要解释历史动机、修复回归、删除防御逻辑或历史契约不明",
           "before": "$selected"
@@ -3336,6 +3383,11 @@
       ],
       "playbook": "bug-fix",
       "conditional": [
+        {
+          "skill": "governance/web-performance-regression",
+          "when": "修复网页加载慢、掉帧、静置开销或重复请求",
+          "before": "$selected"
+        },
         {
           "skill": "pstack/why",
           "when": "需要解释历史动机、修复回归、删除防御逻辑或历史契约不明",
@@ -3374,6 +3426,11 @@
       "playbook": "feature",
       "conditional": [
         {
+          "skill": "governance/web-performance-regression",
+          "when": "新功能会改变网页关键加载路径、资源预取或持续绘制",
+          "before": "$selected"
+        },
+        {
           "skill": "pstack/why",
           "when": "需要解释历史动机、修复回归、删除防御逻辑或历史契约不明",
           "before": "$selected"
@@ -3399,6 +3456,11 @@
       ],
       "playbook": "refactoring",
       "conditional": [
+        {
+          "skill": "governance/web-performance-regression",
+          "when": "迁移网页资源缓存、取消、渲染或唤醒的职责",
+          "before": "$selected"
+        },
         {
           "skill": "pstack/why",
           "when": "需要解释历史动机、修复回归、删除防御逻辑或历史契约不明",
@@ -3479,6 +3541,11 @@
       ],
       "playbook": "perf-issue",
       "conditional": [
+        {
+          "skill": "governance/web-performance-regression",
+          "when": "排查网页首帧、交互卡顿、后台开销或资源生命周期",
+          "before": "$selected"
+        },
         {
           "skill": "pstack/why",
           "when": "需要解释历史动机、修复回归、删除防御逻辑或历史契约不明",
