@@ -120,7 +120,7 @@ externalContext 可直接作为私仓接入方式，也可在 GitHub 不可用�
 
 `revision` 和 PR 的 `baseRevision` 必须是完整提交；仓库目标只传 revision。fork PR 可传 `sourceRepository`。`files` 最多 20 项，每项含相对 path 和完整 content（最多 20000 字符），可以只提供任务相关资料；证据引用为 1–4 项。资料应来自这些固定提交，由调用方读取真实规范、源码和 diff。服务在此模式下不请求 GitHub，也不读取客户端文件系统；`instructions.readWith` 指向调用方读取动作。
 
-返回 `context.source=caller_reported`、`repositoryVerified=false`，checkpoint.context 绑定目标、来源、文件内容、证据引用及 companion 提交的摘要。**每次 resume/status/record 都重新提交 externalContext**；保存 checkpoint 本身不构成新的上下文声明。head/base、文件、来源或 companion 变化以及改回 GitHub 模式，都使旧产物失效。来源标签与 `independentlyVerified=false` 始终保留。
+返回 `context.source=caller_reported`、`repositoryVerified=false`，checkpoint.context 绑定目标、来源、文件内容、证据引用及 companion 提交的摘要。**每次续接都要重新提交 externalContext**。交换文件对象里 `path` 和 `content` 的键序不会使旧产物失效。工作区比对也忽略 JSON 对象键序。更改文件内容、证据引用、head/base、来源或 companion 提交，或切回 GitHub 模式，仍会使旧产物失效。
 
 已知项目验收索引应以完整原文放入 `files` 的 `governance.json`，并用 `externalContext.components` 提供全部 companion 的固定 SHA，例如 `{"web":"3333333333333333333333333333333333333333"}`。companions 的仓库仍以索引为准；features、components ref 和 inputVersions 继续遵循项目验收协议。索引存在时照常建立 project identity 和执行报告闭环；verify/maintain 可按该索引选择维护方法。没有提供索引时，projectDiscovery 和项目验收显示 unavailable，不能推断项目没有验证。缺少可用材料的验证技能发现仍返回 context_required。外部模式不会免除计划内的方法、能力或产物要求。
 
@@ -134,7 +134,9 @@ externalContext 可直接作为私仓接入方式，也可在 GitHub 不可用�
 
 `results` 保持输入顺序，逐项返回完整计划和 checkpoint。每个 PR 绑定自己的 head/base，适用于堆叠 PR；这些独立读取不构成跨仓原子快照。单项失败保留安全诊断和其它结果，顶层为 partial。record 时在各条目放回原 checkpoint 及 report；续接重新解析版本，变化的条目清除覆盖，其它条目继续保留。顶层不接受一份共享报告或 checkpoint。请求总量仍受 32KiB 限制，较大的报告可按目标分批 record。
 
-`summary` 分开统计 sourceReviewed、methodsComplete、projectVerificationComplete、contextUnavailable、environmentBlocked，并按证据类别统计 passed/failed/blocked/not_run/unreported。审查了全部目标不能据此推导验收全部通过。
+`summary` 分别统计源码审查 `sourceReviewed`、方法产物 `methodsComplete`、项目验收 `projectVerificationComplete`、上下文缺失 `contextUnavailable` 和环境阻断 `environmentBlocked`。每类证据按 `passed`、`failed`、`blocked`、`not_run`、`unreported` 计数。
+
+`userVerificationComplete` 只统计 `completion.status=complete` 的目标。`codeGovernanceComplete` 和 `auditComplete` 分别按代码治理层和审计层的结果计数。
 
 单目标和批量条目的 `report.coverage` 使用相同格式：
 
@@ -165,9 +167,11 @@ externalContext 可直接作为私仓接入方式，也可在 GitHub 不可用�
 
 checkpoint绑定target、task、计划内全部skillVersions、libraryVersion和context，可带additionalSkills、capabilities、verificationPath、summary、findings、steps及分类coverage。任一目标、计划、上下文来源或资源版本变化，返回context_changed、previousCheckpoint、previousCoverage:unverified，不转移旧产物。
 
-record必须带checkpoint和report；其它action附report也必须带checkpoint。每个步骤记录skill、sha256、status和outputs，每个output包含name、summary和evidence。步骤不全、blocked、摘要不符或缺少具名产物时返回report_incomplete，并列出reportValidation.missing。方法及已声明检查的报告均完整时返回caller_reported；reportValidation.executionVerified和顶层independentlyVerified仍为false。next先指向缺失方法，再指向尚未完成的必跑验证；为null时仍须核对completion的范围，不能自行扩大为整个产品已验证。
+`record` 必须带 `checkpoint` 和 `report`。其它动作附报告时也必须带检查点。每个步骤记录 `skill`、`sha256`、`status` 和 `outputs`。每个产物都要有名称和证据，可用下文的共享证据格式。步骤不全、受阻、版本不符或缺少具名产物时，查看 `reportValidation.missing`。报告完整且无阻断时返回 `caller_reported`，`reportValidation.executionVerified` 和顶层 `independentlyVerified` 仍为 `false`。
 
-能力来自当前声明。未报告为unreported，缺项为capability_required；整个计划合并主技能、辅助技能和选定playbook的要求。续接省略声明保留缺项，历史可用声明仍降为unreported。状态优先级为context_changed、context_required、capability_required、verification_failed、verification_required、report_incomplete及动作状态；细节分别在verification、execution、requiredVerification、reportValidation中保留。
+`next` 依次提示缺失的方法、用户必跑检查和项目验收。三者都已报告完成后，如果验证材料仍不齐，`next.action=resolve_verification_context`，查看 `next.reason`。如果缺少执行能力，`next.action=resolve_capabilities`，查看 `next.missing`。即使 `next=null`，也要核对 `completion` 的范围。
+
+能力来自当前声明。整个计划合并主技能、辅助技能和选定 playbook 的要求。续接省略声明时保留缺项，历史可用声明降为 `unreported`。方法产物齐全但已知能力缺失时，`completion.status=capability_required`。普通续接的顶层状态优先级为 `context_changed`、`context_required`、`capability_required`、`verification_failed`、`verification_required`、`report_incomplete` 及动作状态。
 
 `completion` 和 `receipt` 另并列返回 `codeGovernance` 与 `audit`。前者检查代码方法产物、这些方法需要的能力、用户必跑项及项目验收；后者检查审计方法及其完整能力要求，包括执行命令和子代理。纯审计步骤所需的能力不阻塞代码层，共享能力按各方法的实际要求分别计入。代码层的 complete 仍仅覆盖 declared_requirements_only；没有声明验证要求时为 methods_only。顶层 status、methods 和完整审计门槛继续保留，审计受阻不会变成整轮通过。
 
@@ -214,7 +218,9 @@ node /absolute/verify-project.mjs --recover /absolute/ignored/recovery.json
 
 也可把一份原始返回经stdin传给--save-recovery。保存器拒绝失败的RPC/MCP结果，只选structuredContent或一份文本，不重复拼接。普通含checkpoint回执也能直接保存为恢复包；无变化status没有checkpoint时保留已有包，或明确请求recovery模式重新导出。恢复命令输出resumeRequest供调用，重新报告当前能力和工作树；省略当前能力不会把历史可用性当成当前事实。
 
-恢复GitHub目标会重新读取当前引用并检测漂移。外部上下文必须先重新读取固定资料，通过 `--recover package.json --external-context fresh-context.json` 显式补交；包本身不会把旧外部资料宣称为新观察。checksum只检测意外修改，不认证调用方陈述或证据真实性。
+恢复 GitHub 目标会重新读取当前引用并检测漂移。外部上下文必须先重新读取固定资料，通过 `--recover package.json --external-context fresh-context.json` 显式补交。
+
+新恢复包沿用 `governance-recovery/1`。生成校验和时递归排序对象键，保留数组顺序。用当前共享执行器保存或恢复新包时，客户端重排对象键不影响校验。旧包仍须保留生成时的键序。校验和只检测意外修改，不认证调用方陈述或证据真实性。
 
 ## 堆叠PR分析
 
@@ -231,6 +237,8 @@ afterMerge只建议先合并父项、核对已覆盖提交、重新比较diff后
 选择方法有误时，传 `action=replan`、原 checkpoint、新 task/additionalSkills 和非空 replanReason；本次不同时提交新报告。例如目标改为 `task=refactor`，说明“行为保持重构，没有已证实的缺陷”。
 
 返回 replan 中的方法 added/removed、reused/invalidated、原因、可复用证据、保留的检查，以及 previousCheckpoint。调用方保存完整旧 checkpoint；新 checkpoint 只保留最近一次转换及旧状态哈希，避免历史无限膨胀。审计仍是 caller_reported。
+
+顶层 `status=replanned` 只表示计划已切换。例如，从 `explain` 切换到 `verify` 时，如果外部材料不足以发现项目验证方法，仍可复用合约一致的 `pstack/how` 调查结果。此时 `completion.status` 和 `receipt.codeGovernance.status` 均为 `unverified`。补齐材料后再核对新计划。
 
 复用要求目标、上下文、资源库、项目组合及本地采集绑定一致，并且步骤合约摘要匹配；摘要包含原文、具名产物、能力、前置资料和 playbook。同一技能原文不保证 fix/refactor 的执行义务相同。旧 checkpoint 没有步骤合约摘要时保守要求重做。用户 requiredChecks 不能减少，已有项目功能验收范围不能缩小；源版本变化会列明失效并清除覆盖。
 

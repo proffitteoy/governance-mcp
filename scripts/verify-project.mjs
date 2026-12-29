@@ -197,23 +197,24 @@ export async function collectWorkspace(root,{components={},checks=[],probeRemote
   return {source:"caller_reported",capturedAt:new Date().toISOString(),workspaces,discovery,toolchain};
 }
 
+const canonicalJson = data => JSON.stringify(data,(_key,value)=>
+  value && typeof value==="object" && !Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value);
+export const checkpointHash = checkpoint => hash(canonicalJson(checkpoint));
+
 export function compareCollections(previous,current) {
   if(!previous || !current)return {status:"unreported",reusable:[],stale:[],source:"caller_reported"};
   const reusable=[],stale=[];
   for(const name of new Set([...Object.keys(previous.workspaces),...Object.keys(current.workspaces)])) {
     const before=previous.workspaces[name],after=current.workspaces[name];
     for(const field of ["revision","dirty","patchSha256","statusSha256","locks","toolchainFiles","gitlinks","submodules"])
-      (JSON.stringify(before?.[field])===JSON.stringify(after?.[field])?reusable:stale).push(`workspaces.${name}.${field}`);
+      (canonicalJson(before?.[field])===canonicalJson(after?.[field])?reusable:stale).push(`workspaces.${name}.${field}`);
   }
   for(const check of new Set([...Object.keys(previous.discovery),...Object.keys(current.discovery)]))
-    (JSON.stringify(previous.discovery[check])===JSON.stringify(current.discovery[check])?reusable:stale).push(`discovery.${check}`);
-  (JSON.stringify(previous.toolchain)===JSON.stringify(current.toolchain)?reusable:stale).push("toolchain");
+    (canonicalJson(previous.discovery[check])===canonicalJson(current.discovery[check])?reusable:stale).push(`discovery.${check}`);
+  (canonicalJson(previous.toolchain)===canonicalJson(current.toolchain)?reusable:stale).push("toolchain");
   return {status:stale.length?"stale":"reusable",reusable,stale,source:"caller_reported",
     instructions:stale.length?"Recollect and rerun affected checks; matching fields alone do not certify method conclusions.":"Version bindings match; reuse remains caller-reported."};
 }
-
-export const checkpointHash = checkpoint => hash(JSON.stringify(checkpoint,(_key,value)=>
-  value && typeof value==="object" && !Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value));
 
 export function applyCheckpointDelta(checkpoint,delta,report,checkpointSha256) {
   if(!checkpoint || checkpointHash(checkpoint)!==delta?.baseHash)throw Error("Checkpoint delta baseHash mismatch; retain the original checkpoint or request full/recovery");
@@ -228,6 +229,16 @@ export function applyCheckpointDelta(checkpoint,delta,report,checkpointSha256) {
   return next;
 }
 
+function checkedRecoveryPackage(pack) {
+  if(pack?.format!=="governance-recovery/1")throw Error("Recovery format or checksum mismatch");
+  const {sha256,...payload}=pack;
+  // Earlier packages used the original key order. Keep it when the checksum matches.
+  if(sha256===hash(JSON.stringify(payload)))return pack;
+  const serialized=canonicalJson(payload);
+  if(sha256!==hash(serialized))throw Error("Recovery checksum mismatch");
+  return {...JSON.parse(serialized),sha256};
+}
+
 export function makeRecoveryPackage(receipt,base={}) {
   if(receipt?.error || receipt?.result?.isError || receipt?.isError)throw Error("Cannot save a failed MCP response as recovery state");
   const result=receipt?.result??receipt;
@@ -238,9 +249,7 @@ export function makeRecoveryPackage(receipt,base={}) {
     if(hasPrevious && checkpointHash(base.checkpoint)!==data.previousCheckpointHash)throw Error("Recovery previous checkpoint hash mismatch");
     data={...data,checkpoint,...(hasPrevious?{previousCheckpoint:base.checkpoint}:{})};
   }
-  if(data?.format==="governance-recovery/1") {
-    const {sha256,...payload}=data;if(sha256!==hash(JSON.stringify(payload)))throw Error("Recovery checksum mismatch");return data;
-  }
+  if(data?.format==="governance-recovery/1")return checkedRecoveryPackage(data);
   if(!data?.checkpoint?.target || !data.checkpoint.skillVersions)throw Error("A recovery package requires a checkpoint; retain the existing package for an unchanged status");
   const checkpoint=data.checkpoint,target=checkpoint.target;
   const evidencePaths=[...(checkpoint.evidence??[]).map(item=>item.reference),
@@ -253,15 +262,15 @@ export function makeRecoveryPackage(receipt,base={}) {
     evidencePaths:[...new Set(evidencePaths)],requiresExternalContext:checkpoint.context?.source==="caller_reported",
     ...(data.previousCheckpoint?{previousCheckpoint:data.previousCheckpoint}:{}),
     instructions:"Save this JSON immediately after a meaningful checkpoint. Resume with request and fresh capabilities/workspace. External context must be reread and supplied explicitly; saved evidence paths are references, not embedded files. The checksum detects accidental changes, not authenticity."};
-  // Serialize once so optional undefined fields do not change the checksum after a JSON round trip.
-  const payload=JSON.parse(JSON.stringify(pack));return {...payload,sha256:hash(JSON.stringify(payload))};
+  // Emit the hashed key order so older readers can also verify new packages.
+  const serialized=canonicalJson(pack);
+  return {...JSON.parse(serialized),sha256:hash(serialized)};
 }
 
 async function recoveryCommand(args) {
   if(args[0]==="--recover") {
     if(!args[1] || ![2,4].includes(args.length) || args.length===4 && args[2]!=="--external-context")throw Error("Use --recover package.json [--external-context fresh-context.json]");
-    const pack=JSON.parse(await readFile(resolve(args[1]),"utf8")),{sha256,...payload}=pack;
-    if(pack.format!=="governance-recovery/1" || sha256!==hash(JSON.stringify(payload)))throw Error("Recovery format or checksum mismatch");
+    const pack=checkedRecoveryPackage(JSON.parse(await readFile(resolve(args[1]),"utf8")));
     if(pack.requiresExternalContext && args[2]!=="--external-context")throw Error("External recovery requires --external-context with freshly read fixed context");
     const request={...pack.request,...(args[2]?{externalContext:JSON.parse(await readFile(resolve(args[3]),"utf8"))}:{})};
     return {resumeRequest:request,next:pack.next};
@@ -276,8 +285,7 @@ async function recoveryCommand(args) {
   const hasReceipt=Object.hasOwn(files,"--receipt");
   if(!hasReceipt)for await(const chunk of process.stdin) {raw+=chunk;if(Buffer.byteLength(raw)>2_000_000)throw Error("Recovery input exceeds 2 MB");}
   const data=hasReceipt?files["--receipt"]:JSON.parse(raw);
-  const pack=data.format==="governance-recovery/1"?data:makeRecoveryPackage(data,{checkpoint:files["--base-checkpoint"],report:files["--report"]});
-  const {sha256,...payload}=pack;if(sha256!==hash(JSON.stringify(payload)))throw Error("Recovery checksum mismatch");
+  const pack=makeRecoveryPackage(data,{checkpoint:files["--base-checkpoint"],report:files["--report"]});
   const path=resolve(args[1]);if(path.split(/[\\/]/).includes(".git"))throw Error("Do not save recovery state inside .git");
   await mkdir(dirname(path),{recursive:true});await writeFile(path,JSON.stringify(pack,null,2)+"\n");
   return {recoveryFile:path,sha256:pack.sha256};
