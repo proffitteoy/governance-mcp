@@ -922,7 +922,7 @@ test("web performance checks have a single owned source and join only selected w
   assert.deepEqual(listSkills({plugin:"governance",query:id}).skills.map(s=>s.id),[id]);
   assert.ok(listSkillInputSchema.properties.plugin.enum.includes("governance"));
   const state=fixture(),options={github:state.get};
-  for(const task of ["feature","fix","refactor","review","performance"]) {
+  for(const task of ["investigate","feature","fix","refactor","review","performance"]) {
     const input={repository:state.repository,task};
     const {plan}=await govern(input,options);
     assert.ok(plan.conditional.some(rule=>rule.skill===id),task);

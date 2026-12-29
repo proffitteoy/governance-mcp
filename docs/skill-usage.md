@@ -339,9 +339,10 @@ report.steps最多16项，每项最多12个output；每个摘要1–1000字符�
 
 [网页性能回归检查](skills/web-performance-regression/SKILL.md) 适用于首屏与首次转场、动画卡顿、静置与唤醒、重复请求和失败恢复。也适用于引入这些风险的新功能。可用 `governance_list_skills` 搜索“性能返修”，按完整 id 调用 `governance_get_skill`。
 
-`feature`、`fix`、`refactor`、`review` 和 `performance` 会在 `plan.conditional` 中给出触发条件。命中时把 `"additionalSkills":["governance/web-performance-regression"]` 加入请求，沿用主流程已有样本。默认任务步骤保持不变。
+`investigate`、`feature`、`fix`、`refactor`、`review` 和 `performance` 会在 `plan.conditional` 中给出触发条件。命中时把 `"additionalSkills":["governance/web-performance-regression"]` 加入请求，沿用主流程已有样本。默认任务步骤保持不变。
 
-- 提供目标网页、访问路径、期望体验与可复查的记录。只读分析需要 `repository_read`。查询历史、执行脚本和驱动界面分别需要相应能力。
+- 遇到反复返修，先在本地核对相关原始反馈、上次承诺和用户后续纠正，再查实际访问版本和调用路径。只读分析需要 `repository_read`。历史不可用时标明缺口，不把私聊上传到服务。
+- 调研按现有证据解释上轮验收漏掉了什么。只在任务需要且获准时执行脚本或驱动浏览器。
 - 用 `affected_paths` 记录受影响路径与对照，用 `lifecycle_evidence` 区分实测、推断与未测状态，用 `regression_checks` 给出能抓住旧错的检查和 CI 覆盖情况。
 - 没有同条件对照时保留判断边界。具体数字的测量方法见 `pstack/benchmark-checklist`。
 
