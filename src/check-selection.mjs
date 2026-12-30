@@ -32,11 +32,12 @@ const suggestions={
   repository_cleanup:["B5","F5","F9"],performance:["D1","D2","D6","D7"],verify:["E4","E5","E12"],maintain:["E4","E12","H6"],
 };
 const evidenceIds={database:"E7",http:"E8",browser:"E9",ci:"E13",remote_lean:"G4"};
+const label=id=>checks.find(check=>check.id===id).title;
 const ordered=values=>ids.filter(id=>values.includes(id));
 const expand=items=>checks.filter(({id})=>items.includes(id)||items.includes(id[0])).map(({id})=>id);
 const scopeOf=(basis,target,context,project,ids,extras)=>checkpointHash({basis,target,context,project:project?.identity,ids,
   extras:extras?.length?extras:undefined});
-export const selectionGuide="Inspect the target and its rules, assess impactChecks and preview affected features. Ask once: for next.action=ask_user, show mandatory checks and reasons, relevant recommendations and all eight groups. Offer individual ids or resolve next.pickerPath against the MCP origin. Send an explicit answer as checkSelection with the displayed scope. Without an answer follow next.ifNoAnswer and leave all extras unchecked. Never invent a choice or policy. Report evidence per id in report.checkResults. Checking does not authorize edits or external actions.";
+export const selectionGuide="Inspect the target and its rules, assess impactChecks and preview affected features. Ask once: use a native start form or, for next.action=ask_user, show mandatory checks and reasons, relevant recommendations and all eight groups. Offer individual ids or resolve next.pickerPath against the MCP origin. Send an explicit answer as checkSelection with the displayed scope. Without an answer follow next.ifNoAnswer and leave all extras unchecked. Never invent a choice or policy. Report evidence per id in report.checkResults. Checking does not authorize edits or external actions.";
 
 export function selectChecks({input,task,target,context,plan,requiredChecks,previous,answer,invalid}) {
   const prior=previous?.selection;
@@ -136,4 +137,42 @@ export function askUser(menu,ifNoAnswer) {
     pickerPath:"/checks.html#"+fragment,
     choices:{required:"仅必做",recommended:"采纳推荐",custom:"按组或按项多选",all:"全部检查",cancel:"取消本轮"},
     instructions:selectionGuide};
+}
+
+// Stateless MCP multi-round trip. The request key binds answers to the current preview.
+// No client-provided state is used to grant permissions or to compute mandatory items.
+export function checkForm(target,menu) {
+  const fixed=[...menu.mandatory,...menu.retained];
+  const describe=values=>values.map(id=>id+" "+label(id)).join("、")||"无";
+  const message=[target.repository+(target.pullRequest?" #"+target.pullRequest:"")+" @ "+target.revision.slice(0,10),
+    "必做　"+describe(fixed),"项目与证据要求　"+[...menu.projectChecks,...menu.requiredChecks].join("、"),
+    "推荐　"+describe(menu.recommended),"选择自定义时，可勾选整组或单项。未回答时不加选。检查不授权修改、发布或付费操作。"].join("\n");
+  const properties={mode:{type:"string",title:"选择检查范围",default:"required",oneOf:[
+    {const:"required",title:"仅必做"},{const:"recommended",title:"采纳推荐"},{const:"custom",title:"自定义"},
+    {const:"all",title:"全部检查"},{const:"cancel",title:"取消本轮治理"}]}};
+  for(const group of checkGroups) {
+    const available=group.checks.filter(c=>!fixed.includes(c.id));
+    if(available.length)properties[group.id]={type:"array",title:group.id+" "+group.title,items:{anyOf:[
+      {const:group.id,title:"全选本组"},...available.map(c=>({const:c.id,title:c.id+" "+c.title}))]}};
+  }
+  return {method:"elicitation/create",params:{mode:"form",message,requestedSchema:{type:"object",properties,required:["mode"]}}};
+}
+
+export function formChoice(response,menu,invalid) {
+  // Dismissing an elicitation is not an explicit instruction to stop the workflow.
+  if(["cancel","decline"].includes(response?.action))return {mode:"defaulted"};
+  const content=response?.content;
+  if(response?.action!=="accept" || !content || !modes.includes(content.mode))
+    invalid("inputResponses","Expected an explicit check selection.");
+  const items=[];
+  for(const [group,values] of Object.entries(content)) {
+    if(group==="mode")continue;
+    if(!groups.includes(group)||!Array.isArray(values)||values.some(id=>typeof id!=="string"||id[0]!==group||
+        id!==group&&(!ids.includes(id)||menu.mandatory.includes(id)||menu.retained.includes(id))))
+      invalid("inputResponses","Invalid check group or item.");
+    items.push(...values);
+  }
+  if(new Set(items).size!==items.length || (content.mode==="custom")!==(items.length>0))
+    invalid("inputResponses","Choose distinct checks only in custom mode.");
+  return {scope:menu.scope,mode:content.mode,...(items.length?{items}:{})};
 }

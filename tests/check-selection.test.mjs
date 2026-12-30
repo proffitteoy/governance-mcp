@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { govern } from "../src/coordinator.mjs";
 import { applyCheckpointDelta, checkpointHash, makeRecoveryPackage } from "../scripts/verify-project.mjs";
 import { observedChecks } from "./selection-fixture.mjs";
@@ -98,7 +100,18 @@ test("cancelled checkpoints stay stopped after scope changes, stale replies and 
   }
   const moved={...resume,externalContext:{...draft.externalContext,revision:"b".repeat(40)}};
   await assert.rejects(govern({...moved,action:"record",report:complete(run)}),/cancelled/);
+  const native=await rpc({name:"governance_workflow",arguments:{...resume,impactChecks:["C2"]}});
+  assert.equal(native.result.resultType,"complete");
+  assert.equal(native.result.structuredContent.next.action,"stop");
+});
 
+test("status preserves a preview until native start presents the question",async()=>{
+  const preview=await govern({...draft,action:"inspect"});
+  const status=await govern({...draft,action:"status",checkpoint:preview.checkpoint});
+  assert.equal(status.checkpointUnchanged,true);
+  const start=await rpc({name:"governance_workflow",arguments:{...draft,checkpoint:status.checkpoint??preview.checkpoint}});
+  assert.equal(start.result.resultType,"input_required");
+  assert.ok(start.result.inputRequests["checks_"+preview.next.scope]);
 });
 
 test("explicit extras count as configured user checks in the receipt",async()=>{
@@ -236,4 +249,81 @@ test("every batch target has independent mandatory checks and a scoped human ans
   assert.equal(result.results[1].next.action,"ask_user");
   const wrong=await govern({...batch,targets:[first,{...other,checkSelection:choice}]});
   assert.equal(wrong.results[1].status,"invalid_request");
+});
+
+const endpoint=process.env.PREVIEW_OUTPUT?resolve(process.env.PREVIEW_OUTPUT,"functions/api/mcp.func/api/mcp.mjs"):resolve("api/mcp.mjs");
+const {default:mcp}=await import(pathToFileURL(endpoint));
+const version="2026-07-28";
+function rpc(params={},method="tools/call",extraHeaders={},clientCapabilities={elicitation:{form:{}}}) {
+  const body={jsonrpc:"2.0",id:params.inputResponses?2:1,method,params:{_meta:{
+    "io.modelcontextprotocol/protocolVersion":version,"io.modelcontextprotocol/clientCapabilities":clientCapabilities},...params}};
+  const headers={"mcp-protocol-version":version,"content-type":"application/json","mcp-method":method,
+    ...(params.name?{"mcp-name":params.name}:{}),...extraHeaders};
+  return new Promise((resolve,reject)=>mcp({body,method:"POST",headers},{setHeader(){},
+    end(text){resolve({status:this.statusCode,...(text?JSON.parse(text):{})});}}).catch(reject));
+}
+
+test("stateless MCP discovery and native multi-select work without server sessions or method header ambiguity",async()=>{
+  const discovery=await rpc({},"server/discover");
+  assert.equal(discovery.result.resultType,"complete");
+  assert.ok(discovery.result.supportedVersions.includes(version));
+  const args={name:"governance_workflow",arguments:draft};
+  assert.equal((await rpc(args,"tools/call",{"mcp-name":"other"})).error.code,-32020);
+  const first=await rpc(args);
+  assert.equal(first.result.resultType,"input_required");
+  const [[key,form]]=Object.entries(first.result.inputRequests);
+  assert.equal(form.method,"elicitation/create");
+  assert.equal(form.params.requestedSchema.properties.D.type,"array");
+  assert.ok(form.params.requestedSchema.properties.D.items.anyOf.some(v=>v.const==="D2"));
+  const accept={action:"accept",content:{mode:"custom",D:["D2","D3"],C:["C"]}};
+  const retry=response=>rpc({...args,inputResponses:{[key]:response}});
+  const accepted=await retry(accept);
+  assert.equal(accepted.result.resultType,"complete");
+  const result=accepted.result.structuredContent;
+  assert.equal(result.selection.status,"confirmed");
+  assert.ok(["D2","D3","C1","C7"].every(id=>result.selection.ids.includes(id)));
+  for(const action of ["decline","cancel"]) {
+    const declined=(await retry({action})).result.structuredContent;
+    assert.equal(declined.selection.status,"defaulted");
+    assert.deepEqual(declined.selection.ids,declined.selection.mandatory);
+    assert.equal(declined.next.tool,"governance_get_skill");
+  }
+  assert.equal((await retry({action:"accept",content:{mode:"cancel"}})).result.structuredContent.status,"cancelled");
+  for(const content of [{},{mode:"custom",D:["Z"]},{mode:"all",D:["D2"]},{mode:"custom",C:["E9"]}])
+    assert.equal((await retry({action:"accept",content})).error.code,-32602);
+  const changed=await rpc({...args,arguments:{...draft,task:"fix"},inputResponses:{[key]:accept}});
+  assert.equal(changed.error.code,-32602);
+  for(const capabilities of [{},{elicitation:{url:{}}},{elicitation:{form:[]}}, {elicitation:{form:true}}]) {
+    const fallback=await rpc(args,"tools/call",{},capabilities);
+    assert.equal(fallback.result.structuredContent.next.action,"ask_user");
+  }
+  const chat=await rpc({...args,arguments:{...draft,selectionUI:"chat"}});
+  assert.equal(chat.result.structuredContent.next.action,"ask_user");
+  const resume=await rpc({...args,arguments:{...draft,action:"resume",checkpoint:result.checkpoint}});
+  assert.equal(resume.result.resultType,"complete");
+  assert.deepEqual(resume.result.structuredContent.selection.ids,result.selection.ids);
+});
+
+test("native start after inspect asks once, and every batch response matches one exact preview",async()=>{
+  const args={name:"governance_workflow",arguments:{...draft,action:"inspect"}};
+  const preview=(await rpc(args)).result.structuredContent;
+  const start={...args,arguments:{...draft,checkpoint:preview.checkpoint}};
+  const key="checks_"+preview.next.scope;
+  assert.ok((await rpc(start)).result.inputRequests[key]);
+  const proceed=(await rpc({...start,inputResponses:{[key]:{action:"decline"}}})).result.structuredContent;
+  assert.deepEqual(proceed.selection.ids,preview.selection.mandatory);
+  assert.equal((await rpc({...args,arguments:{...draft,checkpoint:proceed.checkpoint}})).result.resultType,"complete");
+  const targets=["example/first","example/second"].map(repository=>({repository,externalContext:draft.externalContext}));
+  const batch={...args,arguments:{task:"review",action:"start",targets}};
+  const forms=(await rpc(batch)).result.inputRequests;
+  assert.equal(Object.keys(forms).length,2);
+  const [one,two]=Object.keys(forms).sort((a,b)=>forms[a].params.message.localeCompare(forms[b].params.message));
+  const accept={action:"accept",content:{mode:"custom",D:["D2"]}},skip={action:"decline"};
+  for(const inputResponses of [{[one]:accept},{[one]:accept,[key]:skip},{[one]:accept,[two]:skip,[key]:skip},
+    {[one]:accept,[two]:{action:"accept",content:{mode:"custom",D:["C1"]}}}])
+    assert.equal((await rpc({...batch,inputResponses})).error.code,-32602);
+  const result=(await rpc({...batch,inputResponses:{[one]:accept,[two]:skip}})).result.structuredContent;
+  assert.equal(result.summary.selectionDefaulted,1);
+  assert.ok(result.results[0].selection.ids.includes("D2"));
+  assert.deepEqual(result.results[1].selection.ids,result.results[1].selection.mandatory);
 });

@@ -185,6 +185,20 @@ test("public MCP needs no login and never inherits deployment credentials or com
   assert.equal(start.context.source,"caller_reported");
   assert.equal(start.next.action,"ask_user");
   assert.ok(!decodeURIComponent(start.next.pickerPath).includes("private/project"));
+  const params={name:"governance_workflow",arguments:{...input,action:"start"}};
+  const protocolVersion="2025-11-25";
+  assert.equal((await rpc("initialize",{protocolVersion})).protocolVersion,protocolVersion);
+  assert.deepEqual((await rpc("tools/call",params,{"mcp-protocol-version":protocolVersion})).structuredContent,start);
+  const version="2026-07-28";
+  const headers={"mcp-protocol-version":version,"mcp-method":"tools/call","mcp-name":params.name};
+  const _meta={"io.modelcontextprotocol/protocolVersion":version,"io.modelcontextprotocol/clientCapabilities":{elicitation:{form:{}}}};
+  const form=await rpc("tools/call",{...params,_meta},headers);
+  assert.equal(form.resultType,"input_required");
+  const inputResponses={["checks_"+start.next.scope]:{action:"decline"}};
+  const unanswered=await rpc("tools/call",{...params,_meta,inputResponses},headers);
+  assert.equal(unanswered.resultType,"complete");
+  assert.deepEqual(unanswered.structuredContent.checkpoint,start.checkpoint);
+  assert.deepEqual(unanswered.structuredContent.next,start.next.ifNoAnswer);
   const recorded = (await rpc("tools/call",{name:"governance_workflow",arguments:{...input,action:"record",checkpoint:start.checkpoint,
     report:{checkResults:observedChecks(start.checkpoint),summary:"Private source reviewed",steps:start.plan.steps.map(step => ({skill:step.skill,sha256:step.sha256,status:"completed",
       outputs:Object.keys(step.outputs).map(name => ({name,summary:"Fixed source traced",evidence:["local/review.md"]}))}))}}})).structuredContent;
