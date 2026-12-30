@@ -43,13 +43,14 @@ Remove-Item Env:PREVIEW_OUTPUT
 |---|---|
 | [api/mcp.mjs](../api/mcp.mjs)、[api/workflow.mjs](../api/workflow.mjs) | 共用 [src/http.mjs](../src/http.mjs) 的协议、鉴权和分发 |
 | [coordinator.mjs](../src/coordinator.mjs) | GitHub 上下文、项目材料发现、任务计划和 checkpoint |
+| [check-selection.mjs](../src/check-selection.mjs) | 必做项合并、询问与表单、逐项证据校验 |
 | [skills.mjs](../src/skills.mjs) | 技能、调用合约、自有文档和资源 URI |
 | [project-verification.mjs](../src/project-verification.mjs) | 项目索引、版本组合和报告校验 |
 | [verify-project.mjs](../scripts/verify-project.mjs) | 无第三方依赖的调用方项目执行器 |
 | [lean.mjs](../src/lean.mjs) | Lean 权限、快照准备、执行及结果判定；监督器位于 pilot/ |
 | [deployment.mjs](../src/deployment.mjs)、[actions-auth.mjs](../src/actions-auth.mjs) | 部署身份及受限 Actions 认证 |
 | [legacy.mjs](../src/legacy.mjs)、[workflow.mjs](../src/workflow.mjs) | 按需加载的旧业务接口；历史目标位于 pilot/policy.json |
-| [public/index.html](../public/index.html) | 静态首页，构建复制到 static/index.html |
+| [public/index.html](../public/index.html)、[public/checks.html](../public/checks.html) | 静态首页与勾选页。构建时从 `skill-contracts.json` 注入清单，打开输出目录的 `static/checks.html` 即可离线勾选 |
 
 请求从 API 进入 http，完成身份和权限判断后分发到 coordinator/skills；显式 Lean 执行动作才启动临时 Sandbox。服务 GitHub 客户端只发送 GET，任务状态由调用方通过 checkpoint 传回。
 

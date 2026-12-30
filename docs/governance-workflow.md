@@ -30,13 +30,77 @@ pstack 0.15.51 提供显式调用的 [no-prose](skill-usage.md#pstackno-prose) �
 
 移除32项专用运行时、个人会话、教学或重复入口，同时移除独占资源。完整清单和逐项调用方式见 [skill-usage.md](skill-usage.md)。保留原文中的旧工具或模型引用不构成支持承诺，适配规则见 [skill-client.md](skill-client.md)。
 
+## 选择检查范围
+
+AI 先用 `inspect` 读取目标和项目计划，核对实际改动、仓库规则、影响到的功能和可用环境。确定 `task`、`features`、`impactChecks`、`requiredChecks` 后再向人展示本轮范围。只有工作流询问检查范围，单独查目录、读技能或翻页不会触发询问。
+
+| 来源 | 纳入规则 |
+| --- | --- |
+| 基础检查 | 每轮固定 16 项。A1、A2、A3、A5、A7，B1、B4，C3、C5，E11，F7，H1–H5。核对本次范围及其直接影响。 |
+| 改动影响 | 18 项按条件触发。调用方对照目录的 `detail` 判断，将适用编号放入 `impactChecks`。例如改动并发控制传 `["C6"]`。未触发的项也可以加选。 |
+| 任务和项目 | 合并任务固定要求、用户指定的 `requiredChecks` 和必跑项目验收。按功能选择项目范围，未指定功能时项目索引默认覆盖全部功能。 |
+| 人工加选 | 其余 31 项通常可选。任何一项已由任务或项目要求时都锁定。推荐仅供参考，默认加选为空。 |
+
+`selection.menu.groups` 按 A 代码质量、B 架构设计、C 安全与可靠性、D 性能、E 测试与实际验证、F 工程与仓库治理、G 形式化验证、H AI 工作质量审计列出完整目录。每项有稳定编号、标题、规则和具体边界。目录来自 [skill-contracts.json](../skill-contracts.json) 的 `checkGroups`。检查项和执行方法分别选择，额外检查不会自动授权修改代码、访问私仓、推送、部署或付费计算。
+
+### 询问一次，按答复继续
+
+当 `next.action=ask_user` 时，AI 向用户展示 `selection.mandatory` 和 `selection.menu.reasons`，说明已保留的 `retained`、推荐的 `recommended`、需要的环境和证据。给出按组或单项选择的方法。原生多选表单及可复制的勾选页见[客户端执行约定](skill-client.md#询问检查范围)。
+
+> 本次会完成基础检查，并核对并发重试和项目要求的接口回归。建议加查 E9，确认上传失败后页面仍保留所选文件。还想加查哪些？可以回复“仅必做”“采纳推荐”“D 组、E9”“全部检查”或“取消本轮”。不回复就按必做范围继续。
+
+**未回答时，按 `next.ifNoAnswer` 继续，保留返回的 checkpoint，省略 `checkSelection`。** `next.defaultItems=[]`，`selection.status=defaulted`。不要代选推荐项、填写虚构策略或反复追问。选过的项目在续接时保留。明确回答“仅必做”会记录为 `confirmed`，与未回答分开统计。
+
+明确回答时，沿用同一目标、上下文和 checkpoint，用 `start` 或 `resume` 传入 `checkSelection`。例如，用户选择整个性能组及浏览器操作时，参数中增加以下字段，`scope` 要原样取自刚刚展示的 `next.scope`。
+
+```json
+{"checkSelection":{"mode":"custom","items":["D","E9"],"scope":"替换为本轮返回的64位摘要"}}
+```
+
+| mode | 行为 |
+| --- | --- |
+| `required` | 明确只做必做项，保留同轮已确认项 |
+| `recommended` | 加入这次展示的推荐项 |
+| `custom` | 传非空 `items`，可混合组号和单项编号。整组与单项重合时只检查一次 |
+| `all` | 本轮覆盖目录全部 65 项 |
+| `cancel` | 结束本轮，返回 `cancelled` 和 `next.action=stop`。原检查点不能恢复执行或提交报告。要重新开始，请用 `start` 创建新检查点 |
+
+仅 `custom` 接受 `items`。范围摘要绑定目标、版本、上下文、任务和检查范围，旧答复不能套用到新预览。无人值守且有用户预先指定的适用规则时，可用 `checkSelection.policy` 引用该规则，省略 `scope`。没有规则就沿用未回答的默认行为。服务只能核对调用方的声明，无法独立认定人是否点选或改动是否已被全面识别。
+
+### 保存选择和报告
+
+`checkpoint.selection.ids` 是本轮需要完成的检查，`extras` 单独记录人工加选。预览时可按实际影响缩小候选功能。查询 `status` 会保留预览，之后仍可用 `start` 显示原生表单。
+
+重规划时重新计算任务必做项，保留人工加选、已触发的 `impactChecks`、用户指定的 `requiredChecks` 和已确定的项目功能。任务或义务变化时展示差异，未回答仍不加选。例如，性能任务改为普通修复后，若 D8 只来自性能任务，就随原任务结束。若用户曾单独勾选 D8，或改动仍需性能对照，D8 继续保留。
+
+版本变化需要重验旧证据。若只更新了资料，检查要求没变，已确认的选择继续有效，无需重复询问。尚未提交的表单仍需使用最新范围摘要。
+
+批量任务为每个 `targets[]` 条目分别传入选择、检查点和报告。旧检查点没有选择记录时重新生成必做范围，旧方法报告不会自动补齐证据。
+
+按 `selection.ids` 逐项填 `report.checkResults`。以下是报告片段，两项可以引用同一份真实观察。缺少的项目保留为 `not_run`。
+
+```json
+{
+  "evidence":[{"id":"retry","kind":"result","summary":"并发提交只产生一条记录","reference":"audit/retry.log"}],
+  "checkResults":[
+    {"id":"A1","status":"passed","evidenceRefs":["retry"]},
+    {"id":"C6","status":"passed","evidenceRefs":["retry"]},
+    {"id":"E9","status":"blocked","summary":"当前环境没有可用浏览器"}
+  ]
+}
+```
+
+`passed` 和 `failed` 需要摘要及证据引用，或用 `evidenceRefs` 关联共享证据。`blocked` 和 `not_run` 也要说明原因。重复、未选或未知编号和悬空引用会被拒绝。`checkValidation.pending` 给出未通过项。另有未要求的类别失败时，`receipt.otherFailures` 单独列出，交付时应说明风险。
+
+选中 E7、E8、E9、E13 分别要求数据库、HTTP、浏览器和 CI 的相应证据。项目索引已要求同类验收时，按项目计划提交 `report.execution`。显式 `requiredChecks` 始终独立保留。G4 允许本地 Lean，只有显式要求 `remote_lean` 才核对远程执行结果。
+
 ## 任务的最低流程
 
-1. 确认实际task和目标提交，读取仓库规范。
+1. 确认实际 task 和目标提交，读取仓库规范，按上文询问检查范围。
 2. 完整读取plan.steps中每个技能及其readBefore资料。顺序指读取和启动，主方法控制实际执行阶段。
 3. 形成实际源码调研。how给出source_map、runtime_flow、boundaries、gaps；why在历史动机类问题形成带出处的decision_history、tradeoffs、inferences、record_gaps。
 4. 按任务执行。修改任务必须有实际基线和处理后证据；性能必须测量；验证创建/维护必须实际执行项目检查。辅助技能嵌入主方法，复用工件。
-5. 逐步记录具名产物及证据引用，再用原checkpoint提交report。服务不把自报当独立运行证明。
+5. 逐步记录具名产物、每项检查结果及证据引用，再用原 checkpoint 提交 report。服务不把自报当独立运行证明。
 
 默认govern只做目标分流；explain/investigate至少how，rationale至少why，review至少how与interrogate。fix/refactor包含对应playbook及verify-this；feature增加architect；performance增加benchmark-checklist。correct要求重复错误的历史证据、约束选择、旧错失败证明和规则执行表。
 
@@ -163,17 +227,17 @@ externalContext 可直接作为私仓接入方式，也可在 GitHub 不可用�
 
 远程要求也可报告 failed、blocked 或 not_run。passed 必须带证据引用和 check/chart 的 checked 执行结果，不能用 action=status 的配置查询代替。该结果摘要仍由调用方提交，服务不认证引用真实性；`requiredVerification.executionVerified=false`、`independentlyVerified=false` 与 `source=caller_reported` 始终保留。
 
-`reportValidation` 只描述方法产物，`requiredVerification` 描述用户声明的必跑检查，`completion` 合并方法、用户要求和项目索引检查，范围仅为 `declared_requirements_only`。方法完整但要求未完成时，顶层返回 `verification_required`（真实失败为 `verification_failed`），`next` 保留具体检查待办；远程 Lean 待办先给出安全的 status 预检，不自动启动计算。未声明用户验证且没有必跑项目索引时，方法完整只得到 `completion.status=methods_only`，不能据此宣称整个用户任务已验证。
+`reportValidation` 只描述方法产物，`checkValidation` 描述清单结果，`requiredVerification` 描述必跑证据类别和远程执行，`completion` 合并方法、清单、用户要求和项目索引检查，范围仅为 `declared_requirements_only`。方法完整但要求未完成时，顶层返回 `verification_required`（真实失败为 `verification_failed`），`next` 保留具体检查待办；远程 Lean 待办先给出安全的 status 预检，不自动启动计算。只有必做清单、没有加选、用户验证和必跑项目索引时，方法和清单全部通过也只得到 `completion.status=methods_only`，不能据此宣称整个用户任务已验证。
 
 checkpoint绑定target、task、计划内全部skillVersions、libraryVersion和context，可带additionalSkills、capabilities、verificationPath、summary、findings、steps及分类coverage。任一目标、计划、上下文来源或资源版本变化，返回context_changed、previousCheckpoint、previousCoverage:unverified，不转移旧产物。
 
 `record` 必须带 `checkpoint` 和 `report`。其它动作附报告时也必须带检查点。每个步骤记录 `skill`、`sha256`、`status` 和 `outputs`。每个产物都要有名称和证据，可用下文的共享证据格式。步骤不全、受阻、版本不符或缺少具名产物时，查看 `reportValidation.missing`。报告完整且无阻断时返回 `caller_reported`，`reportValidation.executionVerified` 和顶层 `independentlyVerified` 仍为 `false`。
 
-`next` 依次提示缺失的方法、用户必跑检查和项目验收。三者都已报告完成后，如果验证材料仍不齐，`next.action=resolve_verification_context`，查看 `next.reason`。如果缺少执行能力，`next.action=resolve_capabilities`，查看 `next.missing`。即使 `next=null`，也要核对 `completion` 的范围。
+处理询问后，`next` 依次提示缺失的方法、必跑证据和项目验收。三者都已报告完成后，如果验证材料仍不齐，`next.action=resolve_verification_context`，查看 `next.reason`。如果缺少执行能力，`next.action=resolve_capabilities`，查看 `next.missing`。剩余清单缺项通过 `next.action=complete_checks` 和 `next.items` 返回。即使 `next=null`，也要核对 `completion` 的范围。
 
 能力来自当前声明。整个计划合并主技能、辅助技能和选定 playbook 的要求。续接省略声明时保留缺项，历史可用声明降为 `unreported`。方法产物齐全但已知能力缺失时，`completion.status=capability_required`。普通续接的顶层状态优先级为 `context_changed`、`context_required`、`capability_required`、`verification_failed`、`verification_required`、`report_incomplete` 及动作状态。
 
-`completion` 和 `receipt` 另并列返回 `codeGovernance` 与 `audit`。前者检查代码方法产物、这些方法需要的能力、用户必跑项及项目验收；后者检查审计方法及其完整能力要求，包括执行命令和子代理。纯审计步骤所需的能力不阻塞代码层，共享能力按各方法的实际要求分别计入。代码层的 complete 仍仅覆盖 declared_requirements_only；没有声明验证要求时为 methods_only。顶层 status、methods 和完整审计门槛继续保留，审计受阻不会变成整轮通过。
+`completion` 和 `receipt` 另并列返回 `codeGovernance` 与 `audit`。前者检查代码方法产物、这些方法需要的能力、检查清单、用户必跑项及项目验收；后者检查审计方法及其完整能力要求，包括执行命令和子代理。纯审计步骤所需的能力不阻塞代码层，共享能力按各方法的实际要求分别计入。代码层的 complete 仍仅覆盖 declared_requirements_only；没有声明验证要求时为 methods_only。顶层 status、methods 和完整审计门槛继续保留，审计受阻不会变成整轮通过。
 
 混合步骤确实只因轨迹或跨厂商审计受阻时，报告可用 `{"status":"blocked","blockedOn":"audit"}` 明确声明。服务只对原计划包含 current_session_transcript/cross_vendor_models 的步骤接受该标注，代码层仍须满足该步骤全部代码产物、版本和检查。省略 blockedOn、缺少任何代码产物、普通代码步骤 blocked、代码能力缺失或检查失败，都不会获得代码治理完成。独立的 show-me-your-work 步骤归入审计层；该分层仍为 caller_reported，不认证实际执行。
 
@@ -193,7 +257,7 @@ HTTP请求体限制32KiB，报告最多16个步骤、每步12个产物，每个�
 node /absolute/verify-project.mjs --save-recovery /absolute/ignored/recovery.json --receipt /absolute/response.json --base-checkpoint /absolute/previous-checkpoint.json --report /absolute/submitted-report.json
 ```
 
-`receipt` 始终并列展示 methods、verificationScope、requiredVerification、projectVerification、evidenceSource、unconfigured、blockers、本地绑定和组合状态。`complete` 的范围仍是已声明要求，不能盖过未配置项。当前通用报告没有受信 CI/执行器结果获取通道；包括 `source=ci` 的声明都不提升独立验证可信度。
+`receipt` 始终并列展示 methods、verificationScope、requiredVerification、projectVerification、evidenceSource、unconfigured、blockers、本地绑定和组合状态。有人工加选或指定 `requiredChecks` 时，`unconfigured` 不再列出 `user_required_checks`。`complete` 的范围仍是已声明要求，不能盖过未配置项。当前通用报告没有受信 CI/执行器结果获取通道；包括 `source=ci` 的声明都不提升独立验证可信度。
 
 首次 `governance_get_skill` 仍返回完整技能原文；公共adapter默认只返回摘要和readWith，首次按引用读取或用responseMode=full展开一次。保存已完整读取的 SHA-256 后，可以通过 `knownHashes` 声明保留的技能和adapter摘要；仅匹配的原文被省略，并标记contentUnchanged。未知或改变的技能原文仍完整返回。
 

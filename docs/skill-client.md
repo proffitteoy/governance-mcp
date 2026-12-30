@@ -6,6 +6,21 @@
 
 直接添加公开 MCP 地址即可读取 Skill、方法及资源，无需登录或服务密钥。公开仓库默认匿名读取，不能使用部署方的私仓凭据。私仓优先由客户端自己的已授权 GitHub 工具或固定 checkout 提供 externalContext，每次续接重新提交必要资料；GitHub 凭据可以留在客户端，传入的资料仍由服务处理。显式传入的 X-Governance-Github-Token 仅在本次请求中使用；身份与仓库访问分别核验，匿名请求不获得 Lean 计算权限。
 
+## 询问检查范围
+
+AI 在正式治理前核对仓库规范、改动和受影响功能，用 `governance_workflow` 预览。按[检查规则](governance-workflow.md#选择检查范围)声明适用的 `impactChecks`。每轮只用一种方式询问，续接原有范围无需重复提问。
+
+- **对话与勾选页**。REST、使用 `initialize` 的 MCP 客户端（`2025-06-18`、`2025-11-25`）及指定 `selectionUI:"chat"` 的请求使用这一方式。看到 `next.action=ask_user` 时，说明必做项和推荐理由。可接受自然语言、组号或编号。把 `next.pickerPath` 按当前 MCP 地址的站点根路径解析为链接，例如 `new URL(next.pickerPath, mcpUrl)`。页面在本地处理选择，用户复制结果回对话。链接片段只含范围摘要、锁定编号和推荐编号，不添加仓库材料或凭据。直接打开 `/checks.html` 只得到通用清单。
+- **原生表单**。`2026-07-28` 客户端使用 `server/discover`，在每次请求的 `params._meta` 提供 `io.modelcontextprotocol/protocolVersion` 和 `io.modelcontextprotocol/clientCapabilities`。HTTP 头 `MCP-Protocol-Version`、`Mcp-Method` 与请求一致，`tools/call` 和 `resources/read` 的 `Mcp-Name` 分别为工具名和资源 URI。支持表单的客户端声明 `elicitation.form`。先用 `inspect` 预览，带预览 checkpoint 调用 `start` 即可发起表单。不要再用对话重复询问。
+- **表单往返**。`resultType=input_required` 时，按 `inputRequests` 中的 `elicitation/create` 显示必做项和可多选的分组。用新的 JSON-RPC id 重试原请求，将每个请求键对应的回答放入 `params.inputResponses`，与 `arguments` 同级。批量目标各自回答。收到 `resultType=complete` 后读取工具结果。服务不保存会话。宿主无法展示多选时改用 `selectionUI:"chat"`。
+- **未回答**。对话未收到答复就按 `next.ifNoAnswer` 继续，省略 `checkSelection`。原生表单拒答或关闭（`decline`、`cancel`）按未回答处理。客户端仍需将该动作回传给无状态服务。两种方式都不加选，不自动采纳推荐。明确提交 `mode:"cancel"` 才取消本轮治理。
+
+例如，以下是原生表单按项勾选后重试的参数片段。键名取自本次 `inputRequests`，保留原请求的工具名、参数和元数据。
+
+```json
+{"inputResponses":{"checks_替换为本次范围摘要":{"action":"accept","content":{"mode":"custom","C":["C6"],"E":["E9"]}}}}
+```
+
 ## 私仓凭据与连接检查
 
 MCP 面向 AI 客户端。私仓直读的 Token 由客户端的秘密配置经 `X-Governance-Github-Token` 请求头发送，无需服务网页表单；不放入工具参数、URL、对话或 checkpoint。服务不持久化该请求头，带凭据的 GitHub 读取不进入匿名共享缓存；撤销或更换凭据后，下次读取按当前凭据重新检查。
@@ -115,7 +130,7 @@ GitHub 获取失败时读取结构化 diagnostics；404 的存在性/权限原�
 
 ## 避免重复正文
 
-workflow的status/record默认compact。先展示receipt中的方法完成、验证范围、来源、未配置项和阻断项，再处理next。保存返回的checkpoint；checkpointUnchanged=true时继续使用已保存版本。需要完整计划时传responseMode=full，外部模式继续补交externalContext。get_skill首次完整读取后，可以提交已保存的knownHashes省去匹配正文和adapter；必须真正保留并读完该摘要对应的内容。
+workflow的status/record默认compact。先展示 receipt 中的选择状态、清单结果、方法完成、验证范围、来源、未配置项、阻断项及 otherFailures，再处理 next。保存返回的checkpoint；checkpointUnchanged=true时继续使用已保存版本。需要完整计划时传responseMode=full，外部模式继续补交externalContext。get_skill首次完整读取后，可以提交已保存的knownHashes省去匹配正文和adapter；必须真正保留并读完该摘要对应的内容。
 
 同时展示 receipt.codeGovernance 和 receipt.audit；审计缺口保留为缺口。只有确实仅受轨迹／跨厂商审计阻塞的混合步骤才标记 blockedOn=audit，且仍提交全部代码产物。工具参数错误先按 error.data.issues 的字段路径修正；GitHub 失败时补齐 diagnostics.continuation.arguments 的占位符再续接，不自动切换身份或猜测 head/base。
 
