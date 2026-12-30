@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { validateManifest, projectPlan, fingerprint, executionCoverage, compositionCoverage, validateWorkspace } from "../src/project-verification.mjs";
-import { govern } from "../src/coordinator.mjs";
+import { governWithChecks as govern } from "./selection-fixture.mjs";
 import { verifyProject, plannedTestFiles, collectWorkspace, compareCollections } from "../scripts/verify-project.mjs";
 
 const revision = "1".repeat(40), companion = "2".repeat(40);

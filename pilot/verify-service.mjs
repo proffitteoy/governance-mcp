@@ -216,10 +216,11 @@ try {
     assert.equal(web.sha256,catalog.find(skill=>skill.id===web.id)?.sha256);
     assert.equal(createHash("sha256").update(web.content).digest("hex"),web.sha256);
     assert.equal((await call("governance_read_resource",{path:web.path})).content,web.content);
-    const audit=await call("governance_workflow",{target:serviceIdentity.repository,task:"no_prose_audit",capabilities:[]});
+    const checkSelection={mode:"required",policy:"pilot/verify-service.mjs mandatory-only protocol probe"};
+    const audit=await call("governance_workflow",{target:serviceIdentity.repository,task:"no_prose_audit",capabilities:[],checkSelection});
     assert.equal(audit.plan.instructionDiscovery.source,"github_tree");
     assert.equal((await call("governance_get_skill",audit.next.arguments)).mode,"read_only");
-    const ablation=await call("governance_workflow",{target:serviceIdentity.repository,task:"no_prose_eval",capabilities:["command_execution"]});
+    const ablation=await call("governance_workflow",{target:serviceIdentity.repository,task:"no_prose_eval",capabilities:["command_execution"],checkSelection});
     assert.equal(ablation.status,"capability_required");
     assert.ok(ablation.execution.missing.includes("cross_vendor_models"));
     assert.equal(ablation.plan.steps[0].trials.replicates,3);
@@ -240,14 +241,19 @@ try {
     assert.match(html.content,/template\.html/);
     assert.ok(!catalog.some(skill=>skill.id==="pr-review-canvas/pr-review-canvas"));
     assert.ok(catalog.every(skill=>skill.requiredOutputs.length>0));
-    const fixPlan=await call("governance_workflow",{target:serviceIdentity.repository,task:"fix",capabilities:[]});
+    const fixPlan=await call("governance_workflow",{target:serviceIdentity.repository,task:"fix",capabilities:[],checkSelection});
     assert.equal(fixPlan.status,"capability_required");
     assert.ok(fixPlan.execution.missing.includes("command_execution"));
     assert.ok(fixPlan.execution.missing.includes("subagents"));
     assert.deepEqual(fixPlan.plan.steps.map(step=>step.skill),["pstack/how","pstack/poteto-mode","cursor-team-kit/verify-this"]);
     const targets=[process.argv[3] ?? "https://github.com/gduf-community/ai-data-competitions-ui/pull/231",serviceIdentity.repository];
     for(const target of targets) {
-      const request={target,action:"start"};
+      const preview=await call("governance_workflow",{target,action:"inspect"});
+      assert.equal(preview.selection.status,"defaulted");
+      assert.deepEqual(preview.selection.ids,preview.selection.mandatory);
+      assert.equal(preview.next.action,"ask_user");
+      assert.equal(preview.selection.menu.groups.length,8);
+      const request={target,action:"start",checkSelection:{...checkSelection,scope:preview.next.scope}};
       const rest=await post(endpoint,request),mcp=await call("governance_workflow",request);
       assert.deepEqual(rest,mcp);
       assert.equal(rest.status,"in_progress");

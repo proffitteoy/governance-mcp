@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SHARED = (
     "src/http.mjs", "src/workflow.mjs", "src/legacy.mjs", "src/deployment.mjs",
-    "src/coordinator.mjs", "src/project-verification.mjs", "src/skills.mjs", "src/actions-auth.mjs", "pilot/policy.json",
+    "src/coordinator.mjs", "src/check-selection.mjs", "src/project-verification.mjs", "src/skills.mjs", "src/actions-auth.mjs", "pilot/policy.json",
     "skill-library.json", "skill-contracts.json", "docs/skill-client.md",
     "docs/skills/web-performance-regression/SKILL.md",
     "README.md", "docs/README.md", "docs/development.md", "docs/deployment.md", "scripts/verify-project.mjs", "docs/governance-workflow.md", "docs/skill-usage.md",

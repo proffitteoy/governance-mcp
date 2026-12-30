@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { govern,readContext,getSkill,normalizeTarget,githubClient,governanceInputSchema,contextInputSchema } from "../src/coordinator.mjs";
+import { governWithChecks as govern, testChoice, observedChecks } from "./selection-fixture.mjs";
+import { readContext,getSkill,normalizeTarget,githubClient,governanceInputSchema,contextInputSchema } from "../src/coordinator.mjs";
 import { listSkills, readResource, readMcpResource, listResources, libraryVersion, librarySummary, skillCatalog, listSkillInputSchema } from "../src/skills.mjs";
 import { verifyProject, makeRecoveryPackage, applyCheckpointDelta } from "../scripts/verify-project.mjs";
 
@@ -46,7 +47,7 @@ const reorder=value=>Array.isArray(value)?value.map(reorder):value && typeof val
 
 test("self-review: delta survives independent JSON key ordering of checkpoint and report",async()=>{
   const repository="example/reordered",revision="c".repeat(40),input={repository,task:"explain",capabilities:["subagents"],externalContext:{revision,evidence:["audit/source.json"],files:[]}};
-  const start=await govern(input),report={summary:"Observed fixed source",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+  const start=await govern(input),report={checkResults:observedChecks(start.checkpoint),summary:"Observed fixed source",steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
     outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed "+name,evidence:["audit/source.md"]}))}))};
   const normal=await govern({...input,action:"record",checkpoint:start.checkpoint,report});
   for(const [checkpoint,submitted] of [[reorder(start.checkpoint),report],[start.checkpoint,reorder(report)],[reorder(start.checkpoint),reorder(report)]]) {
@@ -60,7 +61,7 @@ test("self-review: delta survives independent JSON key ordering of checkpoint an
 
 test("self-review: delta references a saved previous checkpoint during drift and replan",async()=>{
   const repository="example/drift",input={repository,task:"explain",capabilities:["subagents"],externalContext:{revision:"d".repeat(40),evidence:["audit/source.json"],files:[]}};
-  const start=await govern(input),report={summary:"S".repeat(2000),steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+  const start=await govern(input),report={checkResults:observedChecks(start.checkpoint),summary:"S".repeat(2000),steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
     outputs:Object.keys(step.outputs).map(name=>({name,summary:"O".repeat(1000),evidence:["audit/source.md"]}))}))};
   const saved=await govern({...input,action:"record",checkpoint:start.checkpoint,report});
   const variants=[{...input,action:"status",externalContext:{...input.externalContext,revision:"e".repeat(40)}},
@@ -230,7 +231,7 @@ test("an unresolved remote ref is distinct from denied access and transport fail
 
 test("compact deltas reuse submitted reports and safely reconstruct recovery state",async t=>{
   const state=fixture(),options={github:state.get},input={repository:state.repository,task:"explain",capabilities:["subagents"]};
-  const start=await govern(input,options),report={summary:"Source reviewed",findings:[],steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
+  const start=await govern(input,options),report={checkResults:observedChecks(start.checkpoint),summary:"Source reviewed",findings:[],steps:start.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",
     outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed source. ".repeat(50),evidence:["audit/repeated-evidence.md"]}))}))};
   const request={...input,action:"record",checkpoint:start.checkpoint,report};
   const full=await govern(request,options),delta=await govern({...request,checkpointMode:"delta"},options);
@@ -448,7 +449,8 @@ test("recovery packages save one checkpoint, restore completed steps and require
     outputs:Object.keys(step.outputs).map(name=>({name,summary:"Observed fixed source",evidence:["audit/source.md"]}))}))};
   const pack=await govern({...input,action:"record",responseMode:"recovery",checkpoint:start.checkpoint,report},options);
   assert.equal(pack.format,"governance-recovery/1");assert.equal(pack.checkpoint,undefined);
-  assert.equal(pack.request.checkpoint.steps[0].status,"completed");assert.deepEqual(pack.evidencePaths,["audit/source.md"]);
+  assert.equal(pack.request.checkpoint.steps[0].status,"completed");
+  assert.deepEqual(pack.evidencePaths,["audit/source.md",...observedChecks(start.checkpoint).flatMap(item=>item.evidence)]);
   assert.equal(pack.next.check,"http");assert.equal(pack.independentlyVerified,false);
   const root=mkdtempSync(resolve(tmpdir(),"governance-recovery-")),path=resolve(root,"recovery.json"),raw=resolve(root,"response.json");
   const {sha256,...payload}=pack;
@@ -1329,6 +1331,17 @@ test("changing a referenced resource invalidates coverage while the selected Ski
   assert.equal(resumed.previousCoverage,"unverified");
   assert.equal(resumed.previousCheckpoint.summary,"Prior coverage");
   assert.equal(resumed.checkpoint.summary,undefined);
+  const {govern:updatedWorkflow}=await import(pathToFileURL(resolve(scratch,"src/coordinator.mjs")));
+  const explicit=await govern({...input,checkSelection:{mode:"custom",scope:first.selection.scope,items:["B7"]}},options);
+  const observed=await govern({...input,action:"record",checkpoint:explicit.checkpoint,
+    report:{summary:"Observed original checks",checkResults:observedChecks(explicit.checkpoint)}},options);
+  assert.equal(observed.checkValidation.status,"complete");
+  const renewed=await updatedWorkflow({...input,action:"resume",checkpoint:observed.checkpoint},options);
+  assert.equal(renewed.status,"context_changed");
+  assert.equal(renewed.selection.status,"confirmed");
+  assert.deepEqual(renewed.selection.ids,explicit.selection.ids);
+  assert.equal(renewed.next.tool,"governance_get_skill");
+  assert.equal(renewed.checkValidation.passed,0);
 });
 
 test("invalid targets, conflicting identities and traversal are rejected before file access",async()=> {
@@ -1388,7 +1401,7 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   const typo=await rpc("tools/call",{name:"governance_get_skill",arguments:{name:"pstack/verify-this"}});
   assert.equal(typo.error.code,-32602);
   assert.equal(typo.error.data.suggestions[0].arguments.name,"cursor-team-kit/verify-this");
-  const request={target:"https://github.com/another/project/pull/37",action:"start"};
+  const request={target:"https://github.com/another/project/pull/37",action:"start",checkSelection:testChoice};
   const first=await (await post("workflow",request)).json();
   const second=(await rpc("tools/call",{name:"governance_workflow",arguments:request})).result.structuredContent;
   assert.deepEqual(first,second);
@@ -1427,9 +1440,9 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.equal(compactStatus.checkpointUnchanged,true);assert.equal(compactStatus.checkpoint,undefined);
   const fullStatus=await call("governance_workflow",{target:request.target,action:"status",responseMode:"full",checkpoint:recorded.checkpoint});
   assert.ok(fullStatus.plan.steps.length);
-  const replanned=await call("governance_workflow",{target:request.target,action:"replan",task:"refactor",checkpoint:recorded.checkpoint,replanReason:"Change the method scope explicitly"});
+  const replanned=await call("governance_workflow",{target:request.target,action:"replan",task:"refactor",checkSelection:testChoice,checkpoint:recorded.checkpoint,replanReason:"Change the method scope explicitly"});
   assert.equal(replanned.status,"replanned");assert.equal(replanned.checkpoint.task,"refactor");
-  const sharedStart=await call("governance_workflow",{target:request.target,action:"start",task:"explain",capabilities:["subagents"]});
+  const sharedStart=await call("governance_workflow",{target:request.target,action:"start",task:"explain",capabilities:["subagents"],checkSelection:testChoice});
   const sharedReport={summary:"Transport fixture",evidence:[{id:"entry",kind:"observation",summary:"Observed entry",reference:"fixture/entry.mjs:1"}],
     steps:sharedStart.plan.steps.map(step=>({skill:step.skill,sha256:step.sha256,status:"completed",outputs:Object.keys(step.outputs).map(name=>({name,evidenceRefs:["entry"]}))}))};
   const sharedRecorded=await call("governance_workflow",{target:request.target,action:"record",capabilities:["subagents"],checkpoint:sharedStart.checkpoint,report:sharedReport});
@@ -1508,7 +1521,7 @@ test("key-authenticated MCP and REST expose generic targets, complete Skills and
   assert.equal(removed.error.code,-32602);
   assert.match(removed.error.message,/removed/);
   assert.equal((await rpc("tools/call",{name:"governance_read_resource",arguments:{path:"../policy.json"}})).error.code,-32602);
-  const fresh=await call("governance_workflow",{target:state.repository,action:"start",task:"verify"});
+  const fresh=await call("governance_workflow",{target:state.repository,action:"start",task:"verify",checkSelection:testChoice});
   assert.equal(fresh.routing.primarySkill,"pstack/create-verification-skill");
   assert.equal(fresh.next.arguments.name,"pstack/how");
   assert.match((await call("governance_get_skill",{name:fresh.routing.primarySkill})).content,/Prove the generated skill/);
