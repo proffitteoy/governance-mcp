@@ -1,6 +1,7 @@
 import { readGovernanceSkill, capabilityNames, capabilityStatesSchema, executionRequirements, resolveExecution, libraryVersion, librarySummary, skillByName, skillUsage, taskWorkflows } from "./skills.mjs";
 import { createHash } from "node:crypto";
 import { fingerprint, projectPlan, executionCoverage, compositionCoverage, validateExecution, validateSelection, validateWorkspace, workspaceSchema, executionSchema, projectFeaturesSchema, projectComponentsSchema, inputVersionsSchema } from "./project-verification.mjs";
+import { askUser, selectChecks, checkProgress, impactSchema, choiceSchema, savedSelectionSchema, checkResultsSchema } from "./check-selection.mjs";
 import { compareCollections, makeRecoveryPackage, checkpointHash } from "../scripts/verify-project.mjs";
 
 const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
@@ -35,6 +36,7 @@ function validateArguments(value,schema,path="arguments") {
     argumentError(path,`expected ${schema.minimum??"-Infinity"}..${schema.maximum??"Infinity"}`);
   if(Array.isArray(value)) {
     if(value.length<(schema.minItems??0) || value.length>(schema.maxItems??Infinity))argumentError(path,`expected ${schema.minItems??0}..${schema.maxItems??"unbounded"} items`);
+    if(schema.uniqueItems && new Set(value).size!==value.length)argumentError(path,"Use distinct items.");
     if(schema.items)value.forEach((item,index)=>validateArguments(item,schema.items,`${path}[${index}]`));
   } else if(value && typeof value==="object") {
     for(const key of schema.required??[])if(value[key]===undefined)argumentError(path==="arguments"?key:`${path}.${key}`,"required");
@@ -216,6 +218,7 @@ const externalContextSchema={type:"object",additionalProperties:false,required:[
   }}},components:{type:"object",maxProperties:6,additionalProperties:{type:"string",pattern:"^[a-f0-9]{40}$"}},
 }};
 const reportSchema={type:"object",additionalProperties:false,required:["summary"],properties:{
+  checkResults:checkResultsSchema,
   summary:{type:"string",minLength:1,maxLength:2000,description:"Required nonempty report summary."},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500},description:"Optional; up to 20 textual findings."},steps:stepsSchema,evidence:sharedEvidenceSchema,execution:executionSchema,coverage:coverageSchema,
   checks:{type:"array",maxItems:1,items:{type:"object",additionalProperties:false,required:["check","status","summary","evidence"],properties:{
     check:{const:"remote_lean"},status:{enum:["passed","failed","blocked","not_run"]},summary:{type:"string",minLength:1,maxLength:1000},evidence:evidenceSchema,
@@ -234,7 +237,7 @@ const checkpointSchema = {type:"object",additionalProperties:false,required:["ta
   replan:{type:"object",description:"Last caller-reported transition; retain the returned previousCheckpoint in the audit log."},
   additionalSkills:additionalSkillsSchema,steps:stepsSchema,
   project:projectCheckpointSchema,execution:executionSchema,context:contextSchema,coverage:coverageSchema,
-  requiredChecks:requiredChecksSchema,checks:reportSchema.properties.checks,
+  requiredChecks:requiredChecksSchema,checks:reportSchema.properties.checks,selection:savedSelectionSchema,checkResults:checkResultsSchema,
   verificationPath:{type:"string",maxLength:500},
   summary:{type:"string",maxLength:2000},findings:{type:"array",maxItems:20,items:{type:"string",maxLength:500}},
 }};
@@ -248,12 +251,13 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
   description:"Provide target/repository OR targets. record requires checkpoint and report (report.summary is required; findings is optional). replan requires checkpoint and replanReason, without report. Batch entries carry their own checkpoint/report. These conditional requirements are validated by the server.",
   properties:{...targetProperties,
     action:{type:"string",enum:["inspect","start","resume","status","record","replan"],default:"inspect",description:"inspect/start: target required; resume/status: resupply saved checkpoint; record: checkpoint and report.summary required; replan: checkpoint and replanReason required, report forbidden."},
+    selectionUI:{enum:["auto","chat"],description:"Use chat when native multi-select forms are unavailable. inspect always provides a noninteractive preview."},
     responseMode:responseModeSchema,replanReason:{type:"string",minLength:1,maxLength:1000},
     checkpointMode:{type:"string",enum:["full","delta"],default:"full",description:"Opt in to compact checkpointDelta. Apply to the exact prior checkpoint with the submitted report, then verify checkpointSha256. full/recovery retain the full checkpoint."},
     task:{enum:tasks,default:"govern",description:"Execution task after interpreting the user's goal, scope and depth. repository_cleanup is explicitly requested comprehensive repository cleanup; architecture_refactor is cross-module architecture migration. First use or read-only whole-repository scanning does not select cleanup. verify/maintain discover existing verification before choosing create or maintain. For explicit agent instruction work use no_prose_audit (read only), no_prose (enforce and stop if eligible) or no_prose_eval (three-arm blinded ablation). eval pairs skill or prompt variants with controls. Omit to load the task router."},
     capabilities:capabilitiesSchema,
     capabilityStates:capabilityStatesSchema,
-    requiredChecks:requiredChecksSchema,
+    requiredChecks:requiredChecksSchema,impactChecks:impactSchema,checkSelection:choiceSchema,
     additionalSkills:{...additionalSkillsSchema,description:"Add a retained skill when a conditional trigger applies; its requirements and outputs become mandatory."},
     verificationPath:{type:"string",maxLength:500,description:"Optional known project verification SKILL.md, relative to the target repository."},
     features:{...projectFeaturesSchema,description:"Select feature ids from repository governance.json; omitted means all features. Assess new obligations as well."},
@@ -263,7 +267,7 @@ export const governanceInputSchema = {type:"object",additionalProperties:false,
     externalContext:{...externalContextSchema,description:"Explicit caller-reported fixed context when GitHub access is unavailable. Resupply on every call; never treated as server-verified source."},
     targets:{type:"array",minItems:1,maxItems:8,description:"Batch with independent head/base, checkpoint and report per target. Shared task/action/capabilities apply to every item.",
       items:{type:"object",additionalProperties:false,anyOf:[{required:["target"]},{required:["repository"]}],properties:{...targetProperties,
-        externalContext:externalContextSchema,checkpoint:checkpointSchema,report:reportSchema,workspace:workspaceSchema,requiredChecks:requiredChecksSchema,features:projectFeaturesSchema,components:projectComponentsSchema,inputVersions:inputVersionsSchema}}},
+        externalContext:externalContextSchema,checkpoint:checkpointSchema,report:reportSchema,workspace:workspaceSchema,requiredChecks:requiredChecksSchema,impactChecks:impactSchema,checkSelection:choiceSchema,features:projectFeaturesSchema,components:projectComponentsSchema,inputVersions:inputVersionsSchema}}},
     runId:{type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER,
       description:"Optional legacy #231 evidence lookup only. Omit for normal PR/repository governance."},
   }};
@@ -426,7 +430,7 @@ function contextFailure(error,input,snapshot) {
   if(prior?.repository===selection.repository && input.checkpoint.project?.components)
     externalContext.components=Object.fromEntries(Object.entries(input.checkpoint.project.components).map(([id,entry])=>[id,sha(entry.ref)?entry.ref:"<FULL_COMPANION_COMMIT_SHA>"]));
   const args={...selection,action:input.checkpoint?"resume":"start",
-    ...Object.fromEntries(["task","checkpoint","requiredChecks","features","components","inputVersions","additionalSkills","verificationPath"].filter(key=>input[key]!==undefined).map(key=>[key,input[key]])),externalContext};
+    ...Object.fromEntries(["task","checkpoint","requiredChecks","impactChecks","checkSelection","features","components","inputVersions","additionalSkills","verificationPath"].filter(key=>input[key]!==undefined).map(key=>[key,input[key]])),externalContext};
   return new GovernanceError(error.message,error.status,{...error.diagnostics,continuation:{tool:"governance_workflow",arguments:args,isTemplate:true,
     knownTarget:fixed,revisionSource:resolved?"server_resolved":revision?"caller_supplied":"not_resolved",
     requiredMaterials:[...(!revision?["externalContext.revision"]:[]),...(selection.pullRequest&&!baseRevision?["externalContext.baseRevision"]:[]),
@@ -865,7 +869,7 @@ function validateSharedEvidence(evidence,steps=[]) {
 }
 
 const auditCapabilities=["current_session_transcript","cross_vendor_models"];
-function completionLayers(result) {
+function completionLayers(result,hasUserChecks) {
   const {plan,checkpoint,execution,reportValidation,requiredVerification,verificationValidation}=result;
   const evaluationSkill=taskWorkflows[result.task].playbook==="eval"?plan.primarySkill:undefined;
   const codePlan={...plan,steps:plan.steps.filter(step=>step.skill!=="pstack/show-me-your-work")};
@@ -877,19 +881,20 @@ function completionLayers(result) {
   const methods=reportCoverage(codePlan,codeSteps,checkpoint.evidence),missingCapabilities=(execution.missing??[]).filter(capability=>codeRequired.has(capability));
   const stale=result.status==="context_changed" || result.verification?.status==="incomplete";
   function statusFor(coverage,missing) {
+    if(result.selection.status==="cancelled")return "cancelled";
     if(stale)return "unverified";
     if(coverage.status!=="complete")return "methods_pending";
     if(missing?.length)return "capability_required";
-    if(requiredVerification.status==="failed" || verificationValidation?.status==="failed")return "failed";
-    if(requiredVerification.status==="blocked")return "blocked";
-    if(requiredVerification.status==="incomplete" || verificationValidation?.status==="incomplete")return "verification_pending";
-    return checkpoint.requiredChecks?.length || plan.verification?.required?"complete":"methods_only";
+    if(result.checkValidation.status==="failed" || requiredVerification.status==="failed" || verificationValidation?.status==="failed")return "failed";
+    if(result.checkValidation.status==="blocked" || requiredVerification.status==="blocked")return "blocked";
+    if(result.checkValidation.status==="incomplete" || requiredVerification.status==="incomplete" || verificationValidation?.status==="incomplete")return "verification_pending";
+    return hasUserChecks || plan.verification?.required?"complete":"methods_only";
   }
   const auditSteps=plan.steps.filter(step=>step.requirements.some(capability=>auditCapabilities.includes(capability)));
   const auditSkills=auditSteps.map(step=>step.skill),auditRequired=new Set(auditSteps.flatMap(step=>step.requirements));
   const missing=reportValidation.missing.filter(item=>auditSkills.includes(item.skill));
   const auditMissing=(execution.missing??[]).filter(capability=>auditRequired.has(capability));
-  return {status:statusFor(reportValidation,execution.missing),scope:"declared_requirements_only",methods:reportValidation.status,
+  return {status:statusFor(reportValidation,execution.missing),scope:"declared_requirements_only",methods:reportValidation.status,checks:result.checkValidation.status,
     requiredVerification:requiredVerification.status,projectVerification:verificationValidation?.status??"not_configured",
     source:"caller_reported",independentlyVerified:false,
     codeGovernance:{status:statusFor(methods,missingCapabilities),methods:methods.status,missing:methods.missing,missingCapabilities,
@@ -900,14 +905,19 @@ function completionLayers(result) {
 
 function workflowResponse(result,input) {
   const {checkpoint,plan}=result;
-  result.completion=completionLayers(result);
+  const hasUserChecks=Boolean(checkpoint.requiredChecks?.length || checkpoint.selection.extras.length);
+  result.completion=completionLayers(result,hasUserChecks);
   result.receipt={methods:result.completion.methods,verificationScope:result.completion.scope,
+    selection:checkpoint.selection.status,checks:result.checkValidation.status,
+    otherFailures:(checkpoint.coverage??[]).filter(item=>item.status==="failed"&&!result.requiredVerification.checks.some(c=>c.check===item.category)).map(item=>item.category),
     codeGovernance:result.completion.codeGovernance,audit:result.completion.audit,
     requiredVerification:result.completion.requiredVerification,projectVerification:result.completion.projectVerification,
     evidenceSource:"caller_reported",independentlyVerified:false,
     localBinding:checkpoint.workspace || checkpoint.execution?.workspace?"caller_reported":"not_reported",composition:result.composition.status,
-    unconfigured:[...(plan.verification?[]:["project_verification"]),...(checkpoint.requiredChecks?.length?[]:["user_required_checks"])],
-    blockers:[...result.reportValidation.missing.map(item=>({area:"methods",...item})),
+    unconfigured:[...(plan.verification?[]:["project_verification"]),...(hasUserChecks?[]:["user_required_checks"])],
+    blockers:[...(checkpoint.selection.status!=="cancelled"?result.checkValidation.pending.map(item=>({area:"checks",...item})):
+        [{area:"selection",status:checkpoint.selection.status}]),
+      ...result.reportValidation.missing.map(item=>({area:"methods",...item})),
       ...result.requiredVerification.checks.filter(item=>item.status!=="passed").map(({check,status})=>({area:"required_verification",check,status})),
       ...(result.verificationValidation?.missing??[]).map(item=>({area:"project_verification",...item})),
       ...(result.verificationValidation?.failed??[]).map(item=>({area:"project_verification",...item})),
@@ -1017,7 +1027,7 @@ function requiredCheckCoverage(required=[],checkpoint={}) {
 }
 
 async function governBatch(input,options) {
-  fields(input,["targets","action","task","capabilities","capabilityStates","additionalSkills","verificationPath","requiredChecks","responseMode","checkpointMode","replanReason"]);
+  fields(input,["targets","action","task","capabilities","capabilityStates","additionalSkills","verificationPath","requiredChecks","selectionUI","responseMode","checkpointMode","replanReason"]);
   requireValue(input.responseMode!=="recovery","Export recovery one target at a time; each target has its own checkpoint.");
   requiredCheckCoverage(input.requiredChecks);
   requireValue(Array.isArray(input.targets) && input.targets.length>0 && input.targets.length<=8,"Use one to eight distinct batch targets.");
@@ -1026,7 +1036,7 @@ async function governBatch(input,options) {
   executionRequirements([],input.capabilities,input.capabilityStates);
   const seen=new Set();
   for(const item of input.targets) {
-    fields(item,[...Object.keys(targetProperties),"externalContext","checkpoint","report","workspace","features","components","inputVersions","requiredChecks"]);
+    fields(item,[...Object.keys(targetProperties),"externalContext","checkpoint","report","workspace","features","components","inputVersions","requiredChecks","impactChecks","checkSelection"]);
     const target=normalizeTarget(item),key=JSON.stringify({...target,repository:target.repository.toLowerCase()});
     requireValue(!seen.has(key),"Use distinct batch targets."); seen.add(key);
   }
@@ -1038,7 +1048,8 @@ async function governBatch(input,options) {
   return {status:results.some(item=>item.error)?"partial":"batch",executor:"calling_ai",independentlyVerified:false,
     composition:{status:compositionMissing.length?"incomplete":results.some(item=>item.composition?.status==="complete")?"complete":"not_configured",missing:compositionMissing,
       targets:results.map(item=>({repository:item.target.repository,order:item.composition?.order??[],status:item.composition?.status??"unavailable"})),source:"caller_reported",independentlyVerified:false},
-    checkpointStorage:"caller_per_target",results,summary:{total:results.length,errors:results.filter(item=>item.error).length,contextUnavailable:results.filter(item=>item.status==="context_unavailable").length,
+    checkpointStorage:"caller_per_target",results,summary:{total:results.length,selectionDefaulted:results.filter(item=>item.selection?.status==="defaulted").length,
+      checksComplete:results.filter(item=>item.checkValidation?.status==="complete").length,errors:results.filter(item=>item.error).length,contextUnavailable:results.filter(item=>item.status==="context_unavailable").length,
       sourceReviewed:results.filter(item=>item.coverage?.categories.source.status==="passed").length,
       methodsComplete:results.filter(item=>item.reportValidation?.status==="complete").length,
       codeGovernanceComplete:results.filter(item=>item.completion?.codeGovernance.status==="complete").length,
@@ -1057,10 +1068,10 @@ export async function govern(input,options={}) {
   try {
   validateArguments(input,governanceInputSchema);
   if(input && Object.hasOwn(input,"targets")) return governBatch(input,options);
-  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","capabilityStates","additionalSkills","verificationPath","checkpoint","report","workspace","runId","features","components","inputVersions","externalContext","requiredChecks","responseMode","checkpointMode","replanReason"]);
+  fields(input,[...Object.keys(targetProperties),"action","task","capabilities","capabilityStates","additionalSkills","verificationPath","checkpoint","report","workspace","runId","impactChecks","checkSelection","features","components","inputVersions","externalContext","requiredChecks","selectionUI","responseMode","checkpointMode","replanReason"]);
   try {validateWorkspace(input.workspace);}catch(error){throw new GovernanceError(error.message);}
   requiredCheckCoverage(input.requiredChecks);
-  const selection=normalizeTarget(input),action=input.action ?? "inspect";
+  const targetRequest=normalizeTarget(input),action=input.action ?? "inspect";
   requireValue(["inspect","start","resume","status","record","replan"].includes(action),"Choose an action from the tool schema.");
   requireValue(input.responseMode===undefined || ["full","compact","recovery"].includes(input.responseMode),"Use full, compact or recovery responseMode.");
   if(action==="replan") {
@@ -1079,13 +1090,13 @@ export async function govern(input,options={}) {
   if (input.runId !== undefined) {
     requireValue(action === "status","runId is an optional legacy evidence lookup; omit it for normal governance.");
     const {verifyPilot}=await import("./legacy.mjs");
-    return verifyPilot({...selection,action,runId:input.runId},options);
+    return verifyPilot({...targetRequest,action,runId:input.runId},options);
   }
-  snap=input.externalContext!==undefined?externalSnapshot(selection,input.externalContext):await targetSnapshot(selection,options.github ?? githubClient());
+  snap=input.externalContext!==undefined?externalSnapshot(targetRequest,input.externalContext):await targetSnapshot(targetRequest,options.github ?? githubClient());
   const context=snap.context??{source:"github"};
   const previous=input.checkpoint;
   if (previous !== undefined) {
-    fields(previous,["target","skillVersions","stepContracts","libraryVersion","task","capabilities","capabilityStates","additionalSkills","verificationPath","summary","findings","steps","evidence","workspace","project","execution","context","coverage","requiredChecks","checks","replan"]);
+    fields(previous,["target","skillVersions","stepContracts","libraryVersion","task","capabilities","capabilityStates","additionalSkills","verificationPath","summary","findings","steps","evidence","workspace","project","execution","context","coverage","requiredChecks","checks","replan","selection","checkResults"]);
     try {validateWorkspace(previous.workspace);}catch(error){throw new GovernanceError(error.message);}
     validateSteps(previous.steps);
     validateSharedEvidence(previous.evidence,previous.steps);
@@ -1153,12 +1164,15 @@ export async function govern(input,options={}) {
   if(instructionDiscovery)plan.instructionDiscovery=instructionDiscovery;
   const requiredChecks=[...(input.requiredChecks??previous?.requiredChecks??[])].sort();
   requireValue((previous?.requiredChecks??[]).every(check=>requiredChecks.includes(check)),"Preserve all user-required checks; replan cannot remove requiredChecks.");
-  requireValue(action!=="replan" || !previous.project || previous.project.features.every(feature=>project?.checkpoint.features.includes(feature)),
-    "replan cannot reduce the existing project feature verification scope.");
-  plan.requiredChecks=requiredChecks.map(check=>({check,source:"caller_reported",
+  requireValue(!previous?.project || previous.selection?.preview || (action!=="replan" && !input.features) ||
+    previous.project.features.every(feature=>project?.checkpoint.features.includes(feature)),
+    "A continuation cannot reduce the existing project feature verification scope.");
+  if(project) plan.verification=project.plan;
+  const {selection,menu,prompt,evidenceChecks}=selectChecks({input,task,target:snap.target,context,plan,requiredChecks,previous,
+    answer:options.selectionAnswer,invalid:argumentError});
+  plan.requiredChecks=evidenceChecks.map(check=>({check,source:"caller_reported",
     instructions:check==="remote_lean"?"Run governance_verify_lean action=check or chart after its status preflight. Report the actual result and evidence in report.checks; status alone is not execution.":
       "Report this required evidence category in report.coverage; method reports do not satisfy it."}));
-  if(project) plan.verification=project.plan;
   const versions=Object.fromEntries(plan.steps.map(step=>[step.skill,step.sha256]));
   const stepContracts=Object.fromEntries(plan.steps.map(step=>[step.skill,fingerprint({sha256:step.sha256,mode:step.mode,trials:step.trials,outputs:step.outputs,requirements:step.requirements,readBefore:step.readBefore,
     playbook:step.skill===selected.skill.id?taskWorkflows[task].playbook:undefined})]));
@@ -1172,8 +1186,12 @@ export async function govern(input,options={}) {
     !same([...(previous.requiredChecks??[])].sort(),requiredChecks) ||
     previous.project?.identity!==project?.checkpoint.identity || !same(previous.context??{source:"github"},context) || evidenceReuse.status==="stale" || workspaceMismatch));
   const report=input.report;
+  if(report && selection.status==="cancelled")
+    argumentError("report","Cannot record a cancelled workflow. Start a new workflow without the cancelled checkpoint.");
+  if(report && !changed && previous?.selection && (previous.selection.basis!==selection.basis || !same(previous.selection.ids,selection.ids)))
+    argumentError("report","Cannot record a changed check selection. Resume the workflow first.");
   if (report !== undefined) {
-    fields(report,["summary","findings","steps","evidence","execution","coverage","checks"]);
+    fields(report,["summary","findings","steps","evidence","execution","coverage","checks","checkResults"]);
     validateSteps(report.steps);
     validateSharedEvidence(report.evidence,report.steps);
     validateCoverage(report.coverage);
@@ -1187,7 +1205,7 @@ export async function govern(input,options={}) {
         report.findings.every(item=>typeof item === "string" && item.length<=500))),"Use a short summary and up to 20 textual findings.");
   }
   requireValue(action !== "record" || report,"record requires the caller's report.");
-  const checkpoint={target:snap.target,skillVersions:versions,stepContracts,libraryVersion,task,context};
+  const checkpoint={target:snap.target,skillVersions:versions,stepContracts,libraryVersion,task,context,selection};
   if(requiredChecks.length)checkpoint.requiredChecks=requiredChecks;
   if(project) checkpoint.project=project.checkpoint;
   if(additional.length) checkpoint.additionalSkills=[...additional];
@@ -1224,6 +1242,9 @@ export async function govern(input,options={}) {
   if(checkpoint.execution?.workspace)delete checkpoint.workspace;
   if (retained?.coverage !== undefined) checkpoint.coverage=retained.coverage;
   if (retained?.checks !== undefined) checkpoint.checks=retained.checks;
+  if(selection.status!=="cancelled" && retained?.checkResults && (report || previous?.selection?.basis===selection.basis))
+    checkpoint.checkResults=retained.checkResults;
+  const checkValidation=checkProgress(selection,checkpoint.checkResults,checkpoint.evidence,argumentError);
   const execution=executionRequirements([...new Set([...plan.steps.flatMap(step=>step.requirements),
     ...(project?.plan.required ? ["command_execution"] : [])])],capabilities,capabilityStates);
   const evaluationBlocked=evaluation && plan.steps.find(step=>step.skill===plan.primarySkill).requirements.some(c=>execution.missing?.includes(c));
@@ -1232,7 +1253,7 @@ export async function govern(input,options={}) {
     checkpoint.steps=checkpoint.steps.map(step=>step.skill===plan.primarySkill?{...step,status:"blocked"}:step);
   }
   const coverage=reportCoverage(plan,checkpoint.steps,checkpoint.evidence);
-  const requiredVerification=requiredCheckCoverage(requiredChecks,checkpoint);
+  const requiredVerification=requiredCheckCoverage(evidenceChecks,checkpoint);
   let verificationValidation;
   try { verificationValidation=executionCoverage(project?.plan,checkpoint.execution); }
   catch(error) { throw new GovernanceError(error.message); }
@@ -1243,7 +1264,8 @@ export async function govern(input,options={}) {
     if(execution.status==="reported_available") execution.status="unreported";
   }
   let next=null;
-  if(coverage.status!=="complete") {
+  if(selection.status==="cancelled")next={action:"stop"};
+  else if(coverage.status!=="complete") {
     const step=plan.steps.find(step=>step.skill===coverage.missing[0]?.skill)??plan.steps[0];
     next={tool:"governance_get_skill",...(evaluationBlocked?{instructions:"Resolve execution.missing, complete the required trials and resubmit the report with current capabilities."}:{}),
       arguments:{...step.readWith.arguments,repository:snap.target.repository,
@@ -1262,11 +1284,17 @@ export async function govern(input,options={}) {
     next={action:"resolve_verification_context",reason:selected.verification.reason};
   } else if(execution.missing?.length) {
     next={action:"resolve_capabilities",missing:execution.missing};
+  } else if(checkValidation.pending.length) {
+    next={action:"complete_checks",items:checkValidation.pending};
   }
-  return workflowResponse({target:snap.target,overview:snap.overview,status:action==="replan"?"replanned":changed ? "context_changed" :
+  return workflowResponse({target:snap.target,overview:snap.overview,
+    selection:{...selection,mandatory:menu.mandatory,source:"caller_reported",
+      ...(prompt || workflowResponseMode(input)==="full"?{menu}:{})},checkValidation,
+    status:selection.status==="cancelled"?"cancelled":changed && action!=="replan" ? "context_changed" :
+      action==="replan"?"replanned":
       selected.verification?.status==="incomplete" ? "context_required" : execution.status==="capability_required" ? "capability_required" :
-      (action === "record" || retained?.summary!==undefined) && (verificationValidation?.status==="failed" || requiredVerification.status==="failed") ? "verification_failed" :
-      coverage.status==="complete" && pendingCheck ? "verification_required" :
+      (action === "record" || retained?.summary!==undefined) && (verificationValidation?.status==="failed" || requiredVerification.status==="failed" || checkValidation.status==="failed") ? "verification_failed" :
+      coverage.status==="complete" && (pendingCheck || checkValidation.pending.length && !verificationValidation?.missing?.length) ? "verification_required" :
       (action === "record" && coverage.status==="incomplete" || (action === "record" || retained?.summary!==undefined) && verificationValidation?.status==="incomplete") ? "report_incomplete" :
       action === "record" ? "caller_reported" : action === "inspect" || action === "status" ? "ready" : "in_progress",
     executor:"calling_ai",independentlyVerified:false,checkpoint,checkpointStorage:"caller",requiredVerification,evidenceReuse,
@@ -1283,9 +1311,10 @@ export async function govern(input,options={}) {
       requirements:step.requirements,requiredOutputs:Object.keys(step.outputs)})),task,execution,
     routing:{reason:selected.reason,primarySkill:selected.skill.id,...(selected.playbook?{playbook:selected.playbook}:{})},
     ...(selected.verification?{verification:selected.verification}:{}),
-    next,
+    next:prompt?askUser(menu,next):next,
     workflow:[snap.external?"Read instructions, source and the fixed head/base diff with the caller's authorized local tools; preserve external provenance.":
       "Read repository instructions and relevant source with governance_read_context.",
+      "Assess impactChecks. When next.action=ask_user, ask once about extras. If unanswered, follow next.ifNoAnswer with no new extras.",
       "Load the appropriate complete Skill with governance_get_skill; the calling AI performs the analysis and authorized work.",
       "Verify concrete observations with the caller's tools. Distinguish observed checks from plans and reports.",
       "Return a checkpoint with findings and evidence references; preserve it in the caller's workspace or repository for future governance."]},input);

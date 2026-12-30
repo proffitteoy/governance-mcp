@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SHARED = (
     "src/http.mjs", "src/workflow.mjs", "src/legacy.mjs", "src/deployment.mjs",
-    "src/coordinator.mjs", "src/project-verification.mjs", "src/skills.mjs", "src/actions-auth.mjs", "pilot/policy.json",
+    "src/coordinator.mjs", "src/check-selection.mjs", "src/project-verification.mjs", "src/skills.mjs", "src/actions-auth.mjs", "pilot/policy.json",
     "skill-library.json", "skill-contracts.json", "docs/skill-client.md",
     "docs/skills/web-performance-regression/SKILL.md",
     "README.md", "docs/README.md", "docs/development.md", "docs/deployment.md", "scripts/verify-project.mjs", "docs/governance-workflow.md", "docs/skill-usage.md",
@@ -80,6 +80,13 @@ def build(output):
     release = dict(revision=revision, environment=os.environ.get("VERCEL_ENV", "local"))
     (output / "static").mkdir()
     emit("static/index.html", (ROOT / "public/index.html").read_bytes())
+    catalog = json.loads((ROOT / "skill-contracts.json").read_text(encoding="utf-8"))["checkGroups"]
+    picker = (ROOT / "public/checks.html").read_text(encoding="utf-8")
+    payload = json.dumps(catalog, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    marker = '<script id="catalog" type="application/json">[]</script>'
+    if picker.count(marker) != 1:
+        raise RuntimeError("Expected a single check catalog placeholder")
+    emit("static/checks.html", picker.replace(marker, marker.replace("[]", payload)).encode())
     for route in ("workflow", "mcp"):
         prefix = f"functions/api/{route}.func/"
         entry = f"api/{route}.mjs"
@@ -108,7 +115,7 @@ def build(output):
                 for p in output.rglob("*") if p.is_file()}
     if observed != expected:
         raise RuntimeError("Unexpected build output")
-    print(f"Verified {len(observed)} files, 2 Node functions, 1 static file")
+    print(f"Verified {len(observed)} files, 2 Node functions, 2 static files")
 
 
 if __name__ == "__main__":

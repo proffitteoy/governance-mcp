@@ -2,7 +2,7 @@
 
 ## Vercel 构建
 
-[vercel.json](../vercel.json) 使用 `npm ci --ignore-scripts` 安装锁定依赖，由 [scripts/build-preview.py](../scripts/build-preview.py) 生成 Build Output API v3：两个 Node 24 Functions（`/api/mcp`、`/api/workflow`，`maxDuration=60`）和静态首页。构建仅允许 Vercel preview/production 环境，本地使用[开发命令](development.md#环境与命令)。
+[vercel.json](../vercel.json) 使用 `npm ci --ignore-scripts` 安装锁定依赖，由 [scripts/build-preview.py](../scripts/build-preview.py) 生成 Build Output API v3：两个 Node 24 Functions（`/api/mcp`、`/api/workflow`，`maxDuration=60`）和静态首页、`/checks.html` 勾选页。构建仅允许 Vercel preview/production 环境，本地使用[开发命令](development.md#环境与命令)。
 
 函数包保留 src/、scripts/、docs/、pilot/ 和上游资源的相对目录。revision 来自 `VERCEL_GIT_COMMIT_SHA`，本地回退到 Git HEAD。构建校验固定资源、精确输出清单，并在禁用实验性 `require(ESM)` 的 Node 下检查 Sandbox SDK 的 ESM bundle。
 

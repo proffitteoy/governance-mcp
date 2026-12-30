@@ -38,7 +38,7 @@ url = "https://governance-mcp.vercel.app/api/mcp"
 
 > 使用 governance 查找适合这次代码审查的方法。比较适用条件后读取原文，按方法检查代码，并分别报告已验证的问题和未执行的检查。
 
-客户端先完成 MCP `initialize`，再发现工具；协议版本为 `2025-06-18`，REST 入口为 `/api/workflow`。本文描述当前源码，托管实例的工具和配置以实际发现及诊断结果为准。
+MCP `2025-06-18` 和 `2025-11-25` 客户端用 `initialize` 接入，`2026-07-28` 客户端用 `server/discover` 发现能力。REST 入口为 `/api/workflow`。本文描述当前源码，托管实例的工具和配置以实际发现及诊断结果为准。
 
 ### 私仓与执行权限
 
@@ -55,8 +55,12 @@ url = "https://governance-mcp.vercel.app/api/mcp"
 
 1. 用 `governance_list_skills` 浏览或搜索。传 `responseMode=compact` 可精简目录，仍可比较 `selection.useWhen`、`notWhen` 和 `related`。
 2. 把选中条目的 `id` 传给 `governance_get_skill` 的 `name`，读取完整原文。按 `usage.readBefore` 获取前置资料，分页按 `nextOffset` 继续。
-3. 需要任务计划和续接时调用 `governance_workflow`，保存返回的 checkpoint，按 `plan.steps` 执行。`capabilities` 只声明宿主实际能力，不授予权限。
-4. 用原 checkpoint 提交 `report.steps` 和证据引用。项目有验收索引时，还要执行计划内检查并提交 `report.execution`。
+3. 用 `governance_workflow` 预览目标，核对仓库规则和改动影响。AI 列出必做项，询问一次还要加查哪些。**未回答时不加选，继续完成必做项。** 同一轮续接保留已确认的检查。
+4. 保存 checkpoint，按 `plan.steps` 和 `selection.ids` 执行。用原 checkpoint 提交 `report.steps`、`report.checkResults` 及证据。项目有必跑验收时，还要提交 `report.execution`。
+
+检查清单共 **8 组 65 项**。16 项基础检查每次必做，18 项按改动影响触发，其余 31 项可选。任务、项目和用户明确要求的检查一并锁定。推荐项默认不勾选。可以回复“仅必做”“采纳推荐”“D 组、E9”或“全部检查”，也可以明确取消本轮。
+
+支持多选的客户端可使用原生表单。对话模式下，AI 可提供本次的 `next.pickerPath` 勾选页链接，用户复制选择回对话即可。勾选只决定检查范围，修改、发布或付费操作仍须有相应授权。详见[选择检查范围](docs/governance-workflow.md#选择检查范围)和[客户端接入](docs/skill-client.md#询问检查范围)。
 
 下面是工具调用示例，`owner/repo` 和 PR 编号须替换为实际目标：
 
@@ -79,7 +83,7 @@ url = "https://governance-mcp.vercel.app/api/mcp"
 
 跨模块职责、依赖或状态所有权迁移使用 `task=architecture_refactor`；只读架构分析和局部重构按各自范围选择方法。必跑远程 Lean 的任务开始时声明 `requiredChecks:["remote_lean"]`。详见[架构治理主线](docs/skill-usage.md#架构治理与重构)和[技能调用指南](docs/skill-usage.md)。
 
-要盘点项目中的 `AGENTS.md`、`CLAUDE.md`、规则和技能，可以先启动只读任务。将返回的 `next.arguments` 原样传给 `governance_get_skill`，保留只读范围。
+要盘点项目中的 `AGENTS.md`、`CLAUDE.md`、规则和技能，可以先启动只读任务。处理检查范围后，当 `next.tool=governance_get_skill` 时原样传入 `next.arguments`，保留只读范围。
 
 ```json
 {"name":"governance_workflow","arguments":{"repository":"owner/repo","task":"no_prose_audit","action":"start","capabilities":[]}}
@@ -96,7 +100,7 @@ url = "https://governance-mcp.vercel.app/api/mcp"
 | `governance_read_resource` | 读取固定配套资料和自有文档，支持相对引用、分页和图片 |
 | `governance_read_context` | 读取 GitHub 规范、源码、PR、历史和 CI 元数据 |
 | `governance_check_access` | 检查连接身份及目标的实际读取权限 |
-| `governance_workflow` | 创建或续接计划，核对 checkpoint、报告与项目验收 |
+| `governance_workflow` | 询问检查范围，创建或续接计划，核对检查证据、方法报告与项目验收 |
 | `governance_verify_lean` | 查询配置，或在 Vercel Sandbox 中运行受限 Lean 检查及图表生成 |
 
 服务同时提供标准 MCP resources。历史业务工具保留兼容，新集成使用上表中的通用入口。
@@ -128,7 +132,7 @@ npm run test:statechart
 npm run build
 ```
 
-公开层构建和离线测试无需凭据，普通构建不创建 Lean 快照。构建核对上游资源，生成两个 Node 24 Functions 和一个静态首页；输出目录必须不存在，重复构建可用 `npm run build -- /absolute/fresh-output` 指定新目录。Windows Python 配置、打包检查和真实服务验收见[开发指南](docs/development.md)。
+公开层构建和离线测试无需凭据，普通构建不创建 Lean 快照。构建核对上游资源，生成两个 Node 24 Functions、静态首页与勾选页 `static/checks.html`。输出目录必须不存在，重复构建可用 `npm run build -- /absolute/fresh-output` 指定新目录。Windows Python 配置、打包检查和真实服务验收见[开发指南](docs/development.md)。
 
 当前通过源码和 HTTP 服务交付；`package.json` 的 `private: true` 用于避免误发 npm。自托管使用 Vercel Build Output API，公开层无需认证变量；执行权限、快照、限流、fork 身份配置和上线验收见[部署文档](docs/deployment.md)。
 

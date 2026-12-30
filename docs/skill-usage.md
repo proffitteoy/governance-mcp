@@ -115,7 +115,7 @@ verify-this 与playbook共享同一组baseline/treatment工件，不重复启动
 | change_results | 问题与实际修改、调用方和旧路径迁移、配置文档同步及共享前后证据的对应关系 |
 | cleanup_acceptance | 对照最初整轮目标的验收结果、必跑验证、剩余问题和未完成范围 |
 
-record检查这些具名产物、步骤状态和声明的必跑检查，不读取引用文件来独立认证清理效果。缺少任一产物或主步骤blocked时为report_incomplete；方法报告完整但必跑验证未通过时仍不能完成。没有声明用户检查和项目验收时仅得到methods_only，不能扩大为整仓已验证。各方面的关键遗漏应由实际审查如实标为blocked，不用一份总评覆盖未知项。
+record检查这些具名产物、步骤状态、检查清单和声明的必跑检查，不读取引用文件来独立认证清理效果。缺少任一产物或主步骤blocked时为report_incomplete；方法报告完整但必跑验证未通过时仍不能完成。没有加选、用户声明的检查和必跑项目验收时仅得到methods_only，不能扩大为整仓已验证。各方面的关键遗漏应由实际审查如实标为blocked，不用一份总评覆盖未知项。
 
 ```json
 {"name":"governance_workflow","arguments":{"target":"owner/repo","task":"repository_cleanup","action":"start","capabilities":["command_execution","subagents","current_session_transcript","cross_vendor_models"]}}
@@ -162,13 +162,13 @@ capabilities只声明当前真实能力。完整figure-it-out审计需要本次�
 
 ## 一次具体调用
 
-1. 用 governance_workflow 提交target、task和当前capabilities。调用方保存checkpoint。
+1. 用 governance_workflow 提交 target、task 和当前 capabilities，核对规范和受影响范围。按[检查清单](governance-workflow.md#选择检查范围)询问用户一次，未回答时不加选。调用方保存 checkpoint。
 2. 按plan.steps的readWith加载完整技能，读取readBefore；子代理、模型及命令全部映射到当前宿主实际允许的工具。
 3. 使用workflow返回的instructions读取仓库规范。读取其它上下文时传checkpoint中的expectedRevision；PR还传expectedBaseRevision。PR文件下一页使用返回的next，不能自行丢掉版本参数。
 4. 调用方执行、验证并保存原始工件；每步填写稳定的output名称、真实观察摘要和可定位的证据引用。
-5. 用原checkpoint和report.steps调用record。缺步骤、缺产物、blocked或skill摘要不符返回report_incomplete；合法报告保留为caller_reported。只有声明完整时next为null。
+5. 用原 checkpoint、report.steps 和逐项的 report.checkResults 调用 record。缺步骤、缺产物、blocked或skill摘要不符返回report_incomplete；合法报告保留为caller_reported。只有声明完整时next为null。
 
-报告示例的结构如下。值必须来自实际执行；不能把占位文字作为证据：
+下面的示例只展示方法报告和一项检查。提交时按 `selection.ids` 补齐所有检查，使用实际执行的摘要和证据。
 
 ```json
 {
@@ -178,6 +178,7 @@ capabilities只声明当前真实能力。完整figure-it-out审计需要本次�
   "checkpoint": "替换为start返回的完整对象",
   "report": {
     "summary": "实际解释范围及未查清事项",
+    "checkResults": [{"id":"B1","status":"passed","summary":"实际模块职责和边界","evidence":["源码路径:行号"]}],
     "findings": [],
     "steps": [{
       "skill": "pstack/how",

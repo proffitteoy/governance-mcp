@@ -3245,6 +3245,89 @@
     "teaching/create-learning-path": "长期学习路线与回顾不属于代码治理服务的任务主线。",
     "teaching/run-learning-retrospective": "长期学习路线与回顾不属于代码治理服务的任务主线。"
   },
+  "checkGroups": [
+    {"id":"A","title":"代码质量","checks":[
+      {"id":"A1","title":"功能正确性与逻辑错误","rule":"base","detail":"对照预期和关键分支。可扩展到整个功能的组合条件。"},
+      {"id":"A2","title":"可读性与可维护性","rule":"base","detail":"确认改动可以理解和维护。可扩展到模块级复杂度。"},
+      {"id":"A3","title":"重复代码与重复业务规则","rule":"base","detail":"查本次是否重复实现。可扩展到跨目录、跨仓重复规则。"},
+      {"id":"A4","title":"死代码与历史遗留","rule":"optional","detail":"查真实调用方和兼容义务。删除另需授权。"},
+      {"id":"A5","title":"过度抽象与不必要复杂度","rule":"base","detail":"核对新抽象是否解决当前问题。可扩展到存量设计。"},
+      {"id":"A6","title":"AI 生成的冗余代码与注释","rule":"optional","detail":"找无效分支、重复注释和无证据的防御逻辑，不推断谁写的。"},
+      {"id":"A7","title":"命名、风格与项目规范","rule":"base","detail":"检查本次范围。可扩展到全模块一致性。"}
+    ]},
+    {"id":"B","title":"架构设计","checks":[
+      {"id":"B1","title":"模块职责与边界","rule":"base","detail":"明确受影响模块及责任。可扩展到全局架构。"},
+      {"id":"B2","title":"耦合度与依赖关系","rule":"optional","detail":"核对依赖方向、耦合和环路。"},
+      {"id":"B3","title":"状态所有权与数据流","rule":"impact","detail":"改变状态归属或跨层写入时追踪来源、更新和失效。"},
+      {"id":"B4","title":"接口设计与契约","rule":"base","detail":"确认直接调用双方约定。可扩展到所有消费者。"},
+      {"id":"B5","title":"跨模块、跨仓影响","rule":"impact","detail":"涉及跨仓接口、共享存储或依赖变更时核对下游。"},
+      {"id":"B6","title":"兼容性与迁移风险","rule":"impact","detail":"更改持久化格式、公共接口或迁移方案时核对旧数据和旧调用方。"},
+      {"id":"B7","title":"历史决策与技术债务","rule":"optional","detail":"查提交、讨论和旧约束。删除历史防御逻辑时应查依据。"}
+    ]},
+    {"id":"C","title":"安全与可靠性","checks":[
+      {"id":"C1","title":"身份认证与权限","rule":"impact","detail":"涉及身份、权限或访问范围时，核对授权与拒绝路径。"},
+      {"id":"C2","title":"输入校验与数据安全","rule":"impact","detail":"新增或改变外部输入时核对合法、越界与拒绝行为。"},
+      {"id":"C3","title":"密钥与敏感信息保护","rule":"base","detail":"核对本次代码、配置、日志和报告是否暴露敏感数据。"},
+      {"id":"C4","title":"第三方依赖安全","rule":"optional","detail":"核对依赖来源、版本及适用的安全公告。"},
+      {"id":"C5","title":"异常处理与故障恢复","rule":"base","detail":"查关键失败路径。可扩展到故障注入与恢复演练。"},
+      {"id":"C6","title":"并发、竞态与状态一致性","rule":"impact","detail":"改变并发控制或共享状态时验证时序。可扩展到并发压力和重试组合。"},
+      {"id":"C7","title":"资源泄漏与生命周期","rule":"impact","detail":"新建或改变资源所有权时核对释放、取消、异常退出。"},
+      {"id":"C8","title":"数据完整性与事务","rule":"impact","detail":"更改写入或迁移时核对约束、原子性与失败后数据。"}
+    ]},
+    {"id":"D","title":"性能","checks":[
+      {"id":"D1","title":"算法复杂度","rule":"optional","detail":"分析输入规模、最坏情形和额外空间。"},
+      {"id":"D2","title":"CPU 与内存","rule":"optional","detail":"在约定负载下记录时间、峰值和长期占用。"},
+      {"id":"D3","title":"GPU 与渲染","rule":"optional","detail":"测帧耗时、显存和实际绘制频率。"},
+      {"id":"D4","title":"网络请求与缓存","rule":"optional","detail":"核对重复请求、缓存命中、失效和重试。"},
+      {"id":"D5","title":"数据库查询性能","rule":"optional","detail":"查代表性数据量下的执行计划、次数和耗时。"},
+      {"id":"D6","title":"首屏加载与交互响应","rule":"optional","detail":"记录从访问到第一次有效操作的时间。"},
+      {"id":"D7","title":"空闲资源消耗","rule":"optional","detail":"区分静置、遮挡、后台和恢复后的实际活动。"},
+      {"id":"D8","title":"基准与性能回归","rule":"impact","detail":"提出性能改善或不回退结论时，需要可比基线、重复测量和不利结果。"}
+    ]},
+    {"id":"E","title":"测试与实际验证","checks":[
+      {"id":"E1","title":"编译与类型检查","rule":"impact","detail":"变更影响可编译代码或类型，按项目适用命令验证。"},
+      {"id":"E2","title":"静态分析与 Lint","rule":"impact","detail":"项目对本次文件有相应规则时运行。"},
+      {"id":"E3","title":"单元测试","rule":"impact","detail":"变更逻辑有对应单测或需要以单测证明修复时运行。"},
+      {"id":"E4","title":"集成测试","rule":"optional","detail":"核对多组件调用和错误传播。"},
+      {"id":"E5","title":"端到端测试","rule":"optional","detail":"从用户入口验证到可观察的最终结果。"},
+      {"id":"E6","title":"冒烟测试","rule":"optional","detail":"确认关键入口能启动并完成基本操作。"},
+      {"id":"E7","title":"真实数据库验证","rule":"optional","detail":"使用隔离测试库与合成数据验证真实读写。"},
+      {"id":"E8","title":"HTTP 接口验证","rule":"optional","detail":"走真实请求，核对权限、响应与副作用。"},
+      {"id":"E9","title":"浏览器实际操作","rule":"optional","detail":"操作目标页面，记录实际可见状态及交互结果。"},
+      {"id":"E10","title":"跨平台与兼容性","rule":"optional","detail":"按指定系统、设备或浏览器分别记录。"},
+      {"id":"E11","title":"测试覆盖有效性","rule":"base","detail":"确认验证路径确实触及目标。可扩展到所有消费者的覆盖追踪。"},
+      {"id":"E12","title":"变异测试","rule":"optional","detail":"在获准的隔离副本中验证测试能否识别破坏。"},
+      {"id":"E13","title":"CI 结果","rule":"impact","detail":"评估合并或交付状态时核对指定提交、作业、跳过项和失败原因。"}
+    ]},
+    {"id":"F","title":"工程与仓库治理","checks":[
+      {"id":"F1","title":"目录结构与文件组织","rule":"optional","detail":"检查模块、产物、测试资料和脚本的归属。"},
+      {"id":"F2","title":"依赖与版本管理","rule":"impact","detail":"更改依赖时核对声明、锁文件和运行时兼容。"},
+      {"id":"F3","title":"构建与打包配置","rule":"impact","detail":"改变入口、构建、资源或分发内容时核对真实产物。"},
+      {"id":"F4","title":"CI/CD 配置","rule":"optional","detail":"核对触发条件、权限、作业依赖和环境隔离。"},
+      {"id":"F5","title":"环境可复现性","rule":"optional","detail":"用约定工具链和冻结依赖在干净环境复现。"},
+      {"id":"F6","title":"无用文件与构建残留","rule":"optional","detail":"辨别生成物、本地临时文件和真实分发资源。"},
+      {"id":"F7","title":"文档与实现一致性","rule":"base","detail":"核对修改是否影响说明、注释和示例。可扩展到整套文档。"},
+      {"id":"F8","title":"示例代码与使用说明","rule":"impact","detail":"改动示例、命令或接入流程时实际核对对应步骤。"},
+      {"id":"F9","title":"许可证与第三方声明","rule":"impact","detail":"引入或重新分发第三方材料时检查来源、许可与声明。"}
+    ]},
+    {"id":"G","title":"形式化验证","checks":[
+      {"id":"G1","title":"数学性质与不变量","rule":"optional","detail":"明确性质、前提、范围和违反性质的反例。"},
+      {"id":"G2","title":"算法正确性证明","rule":"optional","detail":"区分数学证明、有限样本与实验一致性。"},
+      {"id":"G3","title":"状态机与 TLA+","rule":"optional","detail":"写明状态模型、搜索边界、使用的检查器与反例。"},
+      {"id":"G4","title":"Lean 定理与公理","rule":"optional","detail":"区分本地项目与远程小文件，核对目标声明和实际执行结果。"},
+      {"id":"G5","title":"模型与代码一致性","rule":"impact","detail":"用形式结果支持产品结论时，说明模型假设、真实代码映射与未覆盖行为。"}
+    ]},
+    {"id":"H","title":"AI 工作质量审计","checks":[
+      {"id":"H1","title":"需求理解","rule":"base","detail":"逐项核对用户要求、完成条件和后续纠正。"},
+      {"id":"H2","title":"遵守仓库指令","rule":"base","detail":"核对适用本地规范、文档和已有工作流。"},
+      {"id":"H3","title":"未经要求的修改","rule":"base","detail":"对比修改前后的范围和相关性，保护已有本地改动。"},
+      {"id":"H4","title":"虚假完成或过度声明","rule":"base","detail":"区分阅读、执行、通过、合并、部署和真实环境验证。"},
+      {"id":"H5","title":"验证证据充分性","rule":"base","detail":"每项结论关联版本、检查对象、证据和限制。"},
+      {"id":"H6","title":"重复历史错误","rule":"optional","detail":"核对以往失败、修复承诺及回归覆盖。"},
+      {"id":"H7","title":"代理指令与技能有效性","rule":"optional","detail":"分别选择只读盘点、修改或对照评测，保持授权边界。"},
+      {"id":"H8","title":"独立交叉审查","rule":"optional","detail":"按需要指定独立角色或模型。任务已有的必需审查不能取消。"}
+    ]}
+  ],
   "tasks": {
     "govern": {
       "primary": "pstack/poteto-mode",

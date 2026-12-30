@@ -254,10 +254,12 @@ export function makeRecoveryPackage(receipt,base={}) {
   const checkpoint=data.checkpoint,target=checkpoint.target;
   const evidencePaths=[...(checkpoint.evidence??[]).map(item=>item.reference),
     ...(checkpoint.steps??[]).flatMap(step=>step.outputs.flatMap(output=>output.evidence??[])),
+    ...(checkpoint.checkResults??[]).flatMap(item=>item.evidence??[]),
     ...[...(checkpoint.coverage??[]),...(checkpoint.checks??[])].flatMap(item=>item.evidence),
     ...(checkpoint.execution?.checks??[]).flatMap(check=>[...check.artifacts,...check.assertions.flatMap(assertion=>[...assertion.evidence,...(assertion.coverage?.evidence??[])])])];
   const pack={format:"governance-recovery/1",savedAt:new Date().toISOString(),source:"caller_reported",independentlyVerified:false,
     request:{repository:target.repository,...(target.pullRequest?{pullRequest:target.pullRequest}:{ref:target.ref??target.revision}),action:"resume",checkpoint},
+    ...(data.next?.action==="ask_user"?{selection:data.selection}:{}),
     next:data.next??null,receipt:data.receipt,resourceHashes:data.resourceHashes??{library:checkpoint.libraryVersion,skills:checkpoint.skillVersions,stepContracts:checkpoint.stepContracts},
     evidencePaths:[...new Set(evidencePaths)],requiresExternalContext:checkpoint.context?.source==="caller_reported",
     ...(data.previousCheckpoint?{previousCheckpoint:data.previousCheckpoint}:{}),

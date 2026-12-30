@@ -1,14 +1,48 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { listSkills, listSkillInputSchema, readResource, resourceInputSchema, listResources, readMcpResource, skillDiscoveryInstructions } from "./skills.mjs";
 import { govern, governanceInputSchema, GovernanceError, githubClient, getSkill, readContext, checkAccess, skillInputSchema, contextInputSchema, accessInputSchema, errorDetails } from "./coordinator.mjs";
+import { checkForm, formChoice, selectionGuide } from "./check-selection.mjs";
 import { deployment } from "./deployment.mjs";
 import { authenticateActions } from "./actions-auth.mjs";
 import { verifyLean, leanPermission, leanInputSchema } from "./lean.mjs";
 
-const protocol = "2025-06-18";
+const protocol = "2025-06-18", multiRound="2026-07-28";
+const supportedVersions=[multiRound,"2025-11-25",protocol];
+const serverInfo={name:"governance",version:"0.5.0"},capabilities={tools:{},resources:{}};
+const instructions=skillDiscoveryInstructions+"\nPublic skills and resources need no login. For private repositories, prefer the client's own authorized GitHub tools plus externalContext, or configure X-Governance-Github-Token in the MCP client's secret headers. Never request or transmit tokens in tool arguments or chat. Use governance_check_access with a target to verify this connection's access.";
+const metaKey="io.modelcontextprotocol/";
+
+// The legacy JSON transport uses a conversational answer. New clients advertise
+// form support on each RPC and repeat tools/call with the matching inputResponses.
+async function workflowCall(params,options) {
+  const input=params.arguments;
+  const elicitation=params._meta?.[metaKey+"clientCapabilities"]?.elicitation;
+  const responses=params.inputResponses;
+  const object=value=>value!==null && typeof value==="object" && !Array.isArray(value);
+  const canAsk=options.multiRound && object(elicitation) && (object(elicitation.form) || !Object.keys(elicitation).length) &&
+    ["start","resume","replan"].includes(input?.action) && input.selectionUI!=="chat";
+  if(responses!==undefined && (!canAsk || !object(responses)))
+    throw new TypeError("Unexpected inputResponses. Use the pending check selection.");
+  const inputRequests={},used=new Set();
+  const data=await govern(input,{...options,selectionAnswer(menu,target) {
+    if(!canAsk)return;
+    const key="checks_"+menu.scope;
+    if(!responses || !Object.hasOwn(responses,key)) {
+      inputRequests[key]=checkForm(target,menu);
+      return;
+    }
+    const choice=formChoice(responses[key],menu,(_path,message)=>{throw new TypeError(message);});
+    used.add(key);
+    return choice;
+  }});
+  if(responses && (Object.keys(inputRequests).length || !used.size || Object.keys(responses).length!==used.size))
+    throw new TypeError("Unmatched check response. Inspect the current scope again.");
+  if(!Object.keys(inputRequests).length)return {content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
+  return {resultType:"input_required",inputRequests};
+}
 const governanceTool = {
   name:"governance_workflow",
-  description:"Provide target/repository or up to eight targets. Actions: inspect, start, resume, status, record, replan. record requires checkpoint and report.summary (findings optional); replan requires checkpoint and replanReason without report. Batch entries carry checkpoint/report. status/record default to compact; full/recovery export complete checkpoints. Optional checkpointMode=delta reuses the exact prior checkpoint and submitted report via baseHash and fromReport; reconstruct and verify before saving. receipt separates codeGovernance from transcript/cross-vendor audit, preserving all blockers and declared verification scope. Replan preserves requiredChecks/project scope. evidenceRefs share report.evidence. Fresh workspace/capabilityStates expose stale evidence and runtime gaps. GitHub errors include diagnostics.continuation argument templates. The caller executes and stores state; all report validation remains caller_reported, never independent verification.",
+  description:selectionGuide+" Provide target/repository or up to eight targets. Actions: inspect, start, resume, status, record, replan. record requires checkpoint and report.summary (findings optional); replan requires checkpoint and replanReason without report. Batch entries carry checkpoint/report. status/record default to compact; full/recovery export complete checkpoints. Optional checkpointMode=delta reuses the exact prior checkpoint and submitted report via baseHash and fromReport; reconstruct and verify before saving. receipt separates codeGovernance from transcript/cross-vendor audit, preserving all blockers and declared verification scope. Replan preserves requiredChecks/project scope. evidenceRefs share report.evidence. Fresh workspace/capabilityStates expose stale evidence and runtime gaps. GitHub errors include diagnostics.continuation argument templates. The caller executes and stores state; all report validation remains caller_reported, never independent verification.",
   inputSchema:governanceInputSchema,
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true},
 };
@@ -46,8 +80,9 @@ async function rpc(body, options) {
   if (body.jsonrpc !== "2.0" || typeof method !== "string" ||
       !(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) return fail(-32600,"Invalid request");
   let result;
-  if (method === "initialize") result = {protocolVersion:protocol, capabilities:{tools:{},resources:{}}, serverInfo:{name:"governance",version:"0.5.0"},instructions:skillDiscoveryInstructions+"\nPublic skills and resources need no login. For private repositories, prefer the client's own authorized GitHub tools plus externalContext, or configure X-Governance-Github-Token in the MCP client's secret headers. Never request or transmit tokens in tool arguments or chat. Use governance_check_access with a target to verify this connection's access.",deployment};
-  else if (method === "ping") result = {};
+  if(method==="server/discover" && options.multiRound)result={supportedVersions,capabilities,instructions};
+  else if (method === "initialize" && !options.multiRound) result = {protocolVersion:params?.protocolVersion==="2025-11-25"?params.protocolVersion:protocol,capabilities,serverInfo,instructions,deployment};
+  else if (method === "ping" && !options.multiRound) result = {};
   else if (method === "tools/list") {
     const {legacyTools}=await import("./legacy.mjs");
     result = {tools:[...tools.values(),...legacyTools.values()].map(([descriptor]) => descriptor)};
@@ -77,10 +112,13 @@ async function rpc(body, options) {
           options={...options,authenticationError:{code:error.diagnostics?.code??"github_invalid_identity"}};
         }
       }
-      const data = await selected[1](params.arguments,options);
-      if(params.name===accessTool.name) data.permissions={repositoryRead:{verified:data.accessVerified,scope:data.scope??"not_checked"},
-        lean:leanPermission(options)};
-      result = {content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
+      if(params.name===governanceTool.name)result=await workflowCall(params,options);
+      else {
+        const data = await selected[1](params.arguments,options);
+        if(params.name===accessTool.name) data.permissions={repositoryRead:{verified:data.accessVerified,scope:data.scope??"not_checked"},
+          lean:leanPermission(options)};
+        result = {content:[{type:"text",text:JSON.stringify(data)}],structuredContent:data};
+      }
     }
     catch (error) {
       if (error instanceof GovernanceError && error.status !== 400) {
@@ -90,6 +128,7 @@ async function rpc(body, options) {
       else result={isError:true,content:[{type:"text",text:"Dependency unavailable or bundled resource failed integrity checks; inspect the service build and retry."}]};
     }
   } else return fail(-32601,"Method or tool unavailable");
+  if(options.multiRound)result={resultType:"complete",...result,_meta:{...result._meta,[metaKey+"serverInfo"]:serverInfo}};
   return {jsonrpc:"2.0", id, result};
 }
 export function endpoint(mcp) {
@@ -110,7 +149,7 @@ export function endpoint(mcp) {
       res.setHeader("Access-Control-Expose-Headers","WWW-Authenticate");
       if (req.method === "OPTIONS") {
         res.setHeader("Access-Control-Allow-Methods","POST, OPTIONS");
-        res.setHeader("Access-Control-Allow-Headers","Authorization, Content-Type, MCP-Protocol-Version, X-Governance-Github-Token");
+        res.setHeader("Access-Control-Allow-Headers","Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, X-Governance-Github-Token");
         return send(204);
       }
     }
@@ -122,7 +161,7 @@ export function endpoint(mcp) {
           next:{action:"configure_client_credentials",message:"Use the GitHub token header for user access; remove cached legacy service tokens. Public status needs no Authorization header."}}});}
     } catch {return send(503,{error:"Authentication unavailable"});}
     if (req.method !== "POST") { res.setHeader("Allow","POST"); return send(405); }
-    if (mcp && req.headers["mcp-protocol-version"] && req.headers["mcp-protocol-version"] !== protocol) return send(400);
+    const version=req.headers["mcp-protocol-version"],modern=mcp && version===multiRound;
     if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] ?? "")) return send(415);
     try {
       let body = req.body;
@@ -138,9 +177,23 @@ export function endpoint(mcp) {
       }
       if (Buffer.byteLength(typeof body === "string" ? body : JSON.stringify(body)) > 32768) return send(413);
       if (typeof body === "string") body = JSON.parse(body);
+      if(mcp) {
+        const mismatch=()=>send(400,{jsonrpc:"2.0",id:body?.id??null,error:{code:-32020,message:"MCP headers and request metadata disagree."}});
+        if(version && !supportedVersions.includes(version))return send(400,{jsonrpc:"2.0",id:body?.id??null,
+          error:{code:-32022,message:"Unsupported protocol version.",data:{supported:supportedVersions,requested:version}}});
+        const meta=body?.params?._meta;
+        if(modern || meta?.[metaKey+"protocolVersion"]===multiRound) {
+          const declared=meta?.[metaKey+"clientCapabilities"],name=req.headers["mcp-name"];
+          const encoded=/^=\?base64\?([A-Za-z0-9+/]+=*)\?=$/.exec(name);
+          const value=encoded?Buffer.from(encoded[1],"base64").toString("utf8"):name;
+          const expected=body?.method==="resources/read"?body.params?.uri:body?.method==="tools/call"?body.params?.name:undefined;
+          if(!modern || meta?.[metaKey+"protocolVersion"]!==version || req.headers["mcp-method"]!==body?.method ||
+              value!==expected || !declared || typeof declared!=="object" || Array.isArray(declared))return mismatch();
+        }
+      }
       if (identity.kind === "actions") {
         const request = mcp ? body?.params?.arguments : body;
-        const metadata = mcp && ["initialize","ping","tools/list","resources/list","resources/read","resources/templates/list","notifications/initialized"].includes(body?.method);
+        const metadata = mcp && ["initialize","server/discover","ping","tools/list","resources/list","resources/read","resources/templates/list","notifications/initialized"].includes(body?.method);
         const read = mcp && body?.method === "tools/call" && [catalogTool.name,skillTool.name,resourceTool.name,contextTool.name,accessTool.name].includes(body.params?.name) ||
           ["inspect","start","resume","status"].includes(request?.action ?? "inspect") && (!mcp ||
           (body?.method === "tools/call" && body.params?.name === governanceTool.name));
@@ -154,7 +207,7 @@ export function endpoint(mcp) {
       if (token !== undefined && (typeof token !== "string" || !/^[^\s]{16,1024}$/.test(token))) return send(400);
       // Explicit null prevents githubClient's maintenance default from leaking to public callers.
       const githubCredentialSource = suppliedToken!==undefined ? "caller_header" : token!==undefined ? "deployment" : "none";
-      const options = {github:githubClient(token ?? null),identity,githubCredentialSource,vercelOidcToken:req.headers["x-vercel-oidc-token"]};
+      const options = {multiRound:modern,github:githubClient(token ?? null),identity,githubCredentialSource,vercelOidcToken:req.headers["x-vercel-oidc-token"]};
       if (!mcp) return send(200,body && (Object.hasOwn(body,"action") || typeof body.target === "string" || body.repository !== undefined || body.targets!==undefined) ? await govern(body,options) :
         (await import("./legacy.mjs")).legacyRest(body));
       if (body?.jsonrpc === "2.0" && body.id === undefined && typeof body.method === "string") return send(202);
